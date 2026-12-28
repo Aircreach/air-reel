@@ -177,3 +177,48 @@ CLI：`bible-put/script-validate/shot-compile` 三命令（文件入口）。
   与 tail-head 同口径）。
 - 边界：姿态一致性仍靠生成通道与人工审批，模型只保证结构
   成对与提示词携带，不假装视觉判定（同 10.5）。
+
+## 10.8 视频生成质感检查表（ADR-021）
+
+教训（《东京闪景·夜》镜1 首版）：提示词写「缓缓回眸、温柔微笑、
+镜头缓推」，模型产出魅惑慢舞而非优雅轻盈的宅舞——质感靠形容词
+自觉必漂移。质感升为模型：生成镜必填 `quality` 规格，编译自动
+注入正/负面词，QA 记录逐项判定，不再靠人记性。
+
+检查表十项（domain/quality，单一事实源，QA 与编译共用）：
+1. `action-vocabulary` 动作词表具体化：舞步/动作名+方向+速度+
+   节拍数结构化声明（movement），禁「优雅地舞动」类空词。
+2. `expression-tone` 表情基调：tone 枚举（如 elegant-bright 优雅
+   明亮），编译注入对应负面词（魅惑/扭胯/身体波浪/慢动作/
+   回眸凝视/摸发）。
+3. `full-body-framing` 全身构图头脚完整：bodyFraming 声明，
+   full-body 与特写景别组合解析期拒绝。
+4. `subject-scale-position` 人物位置大小一致：subjectHeightPermille
+   （画面高占比千分比）+ 姿态锚点 screenPosition，相邻镜可比对。
+5. `camera-discipline` 运镜明确：static 即固定机位，编译写明
+   禁无意推镜/漂移；非 static 必须声明方向与幅度（既有校验）。
+6. `lighting-color` 光线色温统一：lighting 描述 + colorTempK，
+   编译注入、跨镜同值可校验。
+7. `wardrobe-hair-anchor` 服装发型锚点：圣经角色/换装模板 +
+   参考素材（既有），编译负面词含换装/发型变化。
+8. `hands-integrity` 手部完整：标准负面词（多余手指/手部畸变/
+   手消失）编译自动注入，不靠每镜手写。
+9. `background-restraint` 背景不抢戏：标准负面词（乱码文字/
+   假招牌/背景喧宾夺主/路人抢镜）自动注入。
+10. `cut-on-apex` 动作顶点切点：cutBeat 节拍顶点（ADR-020），
+    movement.beats 声明动作落拍。
+
+- 模型：`ShotSpec.quality` 生成镜必填、非生成镜禁止（无生成
+  提示词可约束 = 非法状态）；`quality{movement{name,direction,
+  speed,beats,description}, tone, bodyFraming,
+  subjectHeightPermille, lighting{description,colorTempK?},
+  negativeTerms[]}`。解析期校验枚举/范围/组合，指出位置。
+- 编译：quality 正面描述（动作词表/基调/构图/光线）与标准
+  负面词表（按 tone 与通用项合成）自动进提示词；每镜
+  negativeTerms 追加。负面词单一事实源在 domain/quality。
+- QA：连续性检查记录增 `qualityItems[{item,verdict}]` 必填
+  非空、item 必须在检查表内、不得重复；任一项 drift/fail
+  即 needsRetake。工具面 `continuity_record` 以
+  `qualityItems: ["item:verdict", …]` 传入，domain 解析校验。
+- 边界：检查表保证规格声明与提示词携带、QA 逐项留痕；画面
+  是否真达标仍靠人工/视觉 reviewer 判定，不假装自动质检。

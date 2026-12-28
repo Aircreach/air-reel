@@ -23,6 +23,7 @@ import {
   emptyTakeSet,
   flattenScript,
   isAssetRights,
+  parseQualityItemStrings,
   parseScriptIr,
   projectMusicClock,
   ticksPerBeat,
@@ -375,6 +376,8 @@ export class LongformModule {
       readonly referenceAsset: string;
       readonly frameAsset: string;
       readonly verdict: ContinuityCheck["verdict"];
+      /** 质感逐项判定字符串形 "item:verdict"（docs/10.8）。 */
+      readonly qualityItems: readonly string[];
       readonly reviewerKind: "human" | "vision-provider";
       readonly reviewerId: string;
       readonly note: string;
@@ -386,6 +389,8 @@ export class LongformModule {
     if (!referenceAsset.ok) return referenceAsset;
     const frameAsset = parseAssetHash(input.frameAsset);
     if (!frameAsset.ok) return frameAsset;
+    const qualityItems = parseQualityItemStrings(input.qualityItems);
+    if (!qualityItems.ok) return qualityItems;
     return this.ctx.idempotent(
       id, idempotencyKey, { tool: "continuity_record", ...input, expectedRevision },
       async () => {
@@ -400,7 +405,7 @@ export class LongformModule {
           id: input.checkId, shotId: input.shotId,
           referenceRole: input.referenceRole,
           referenceAsset: referenceAsset.value, frameAsset: frameAsset.value,
-          verdict: input.verdict,
+          verdict: input.verdict, qualityItems: qualityItems.value,
           reviewer: { kind: input.reviewerKind, id: input.reviewerId },
           note: input.note, checkedAtMs: this.ctx.now(),
         };

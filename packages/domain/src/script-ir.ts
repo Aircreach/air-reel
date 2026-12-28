@@ -16,6 +16,12 @@ import {
 import type { AssetRights } from "./asset.js";
 import { isAssetRights } from "./asset.js";
 import {
+  parseShotQuality,
+  qualityNegativeTerms,
+  qualityPromptText,
+  type ShotQuality,
+} from "./quality.js";
+import {
   bibleChangedEntries,
   type BibleEntryKey,
   type SeriesBible,
@@ -121,6 +127,8 @@ export interface ShotSpec {
   readonly cast: readonly CastEntry[];
   readonly propIds: readonly string[];
   readonly visual: ShotVisual;
+  /** 质感规格（docs/10.8）：生成镜必填、非生成镜禁止。 */
+  readonly quality?: ShotQuality;
   readonly anchors: readonly ShotAnchor[];
   /** 与上一镜的连续性边；全剧首镜必须缺省，其余必填。 */
   readonly continuity?: ContinuityEdge;
@@ -335,6 +343,10 @@ export function compileShotPrompt(
   }
   if (shot.danceMove) {
     subject = `${subject}。接缝舞步「${shot.danceMove.name}」跨切点连续完成：${shot.danceMove.description}，场景在舞步动作中瞬间切换、无额外转场特效、动作不断`;
+  }
+  if (shot.quality) {
+    subject = `${subject}。${qualityPromptText(shot.quality)}`;
+    negatives.push(...qualityNegativeTerms(shot.quality));
   }
   subject = applyTemplate(bible.style.prompt, subject);
   if (bible.style.negativePrompt) negatives.push(bible.style.negativePrompt);
@@ -665,6 +677,21 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
           }
           const visual = parseShotVisual(shotRaw["visual"], where);
           if (!visual.ok) return visual;
+          let quality: ShotQuality | undefined;
+          if (visual.value.kind === "generation") {
+            if (shotRaw["quality"] === undefined) {
+              return bad(`${where}.quality 生成镜必填（质感检查表 docs/10.8：动作词表/基调/构图/光线/负面词）`);
+            }
+            const parsedQuality = parseShotQuality(shotRaw["quality"], where);
+            if (!parsedQuality.ok) return parsedQuality;
+            quality = parsedQuality.value;
+            if (quality.bodyFraming === "full-body" &&
+                (framing.value === "close-up" || framing.value === "extreme-close-up" || framing.value === "medium-close-up")) {
+              return bad(`${where} bodyFraming=full-body 与 framing=${framing.value} 矛盾（全身头脚完整需 wide/medium-wide/medium）`);
+            }
+          } else if (shotRaw["quality"] !== undefined) {
+            return bad(`${where}.quality 只许生成镜声明（当前 visual=${visual.value.kind}，无生成提示词可约束）`);
+          }
           const anchors: ShotAnchor[] = [];
           if (shotRaw["anchors"] !== undefined) {
             if (!Array.isArray(shotRaw["anchors"])) return bad(`${where}.anchors 必须是数组`);
@@ -754,6 +781,7 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
             action: action.value,
             ...(targetDurationTicks !== undefined ? { targetDurationTicks } : {}),
             cast, propIds: shotPropIds, visual: visual.value, anchors,
+            ...(quality !== undefined ? { quality } : {}),
             ...(continuity.value !== undefined ? { continuity: continuity.value } : {}),
             ...(entryPose.value !== undefined ? { entryPose: entryPose.value } : {}),
             ...(exitPose.value !== undefined ? { exitPose: exitPose.value } : {}),

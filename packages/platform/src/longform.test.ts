@@ -23,6 +23,11 @@ const bible = (version: number, template = "短发少女，{prompt}") => ({
   props: [],
   style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "", referenceAssets: [] },
 });
+const QUALITY = {
+  movement: { name: "原地动作", direction: "in-place", speed: "moderate", beats: 4, description: "主体原地自然动作" },
+  tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
+  lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
+};
 const script = {
   episodes: [{
     id: "ep1", title: "第一集",
@@ -35,7 +40,7 @@ const script = {
             id: "shot1", framing: "wide", angle: "eye-level",
             camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
             action: "走进雨巷", cast: [{ characterId: "lin" }], propIds: [],
-            visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true },
+            visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true }, quality: QUALITY,
             anchors: [],
             beats: [{ kind: "dialogue", speaker: "lin", text: "走吧。" }],
           },
@@ -43,7 +48,7 @@ const script = {
             id: "shot2", framing: "close-up", angle: "eye-level",
             camera: { move: "static", speed: "normal", amplitudePermille: 0 },
             action: "回头", cast: [{ characterId: "lin" }], propIds: [],
-            visual: { kind: "generation", prompt: "回头特写", mediaKind: "image", keyframe: false },
+            visual: { kind: "generation", prompt: "回头特写", mediaKind: "image", keyframe: false }, quality: { ...QUALITY, bodyFraming: "close-up" },
             anchors: [{ role: "first", source: { kind: "previous-tail" } }],
             continuity: "tail-head",
             beats: [{ kind: "dialogue", speaker: "lin", text: "前面就是车站。" }],
@@ -143,7 +148,7 @@ test("longform 工具面：圣经版本/takes/连续性 QA 全链", async () => 
     const check = await tool("continuity_record").execute(service, {
       projectId: "demo", checkId: "chk1", shotId: "shot1",
       referenceRole: "character", referenceAsset: HASH, frameAsset: "b".repeat(64),
-      verdict: "drift", reviewerKind: "human", reviewerId: "air",
+      verdict: "drift", qualityItems: ["wardrobe-hair-anchor:drift", "hands-integrity:pass"], reviewerKind: "human", reviewerId: "air",
       note: "围巾漂移", idempotencyKey: "chk-1", expectedRevision: 0,
     });
     assert.ok(check.ok, check.ok ? "" : check.error.message);

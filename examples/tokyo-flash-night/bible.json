@@ -1,13 +1,13 @@
 {
   "id": "tokyo-flash-night",
-  "version": 2,
+  "version": 3,
   "title": "东京闪景·夜圣经",
   "characters": [
     {
       "id": "mio",
       "name": "澪",
       "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
-      "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服",
+      "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪",
       "referenceAssets": [],
       "outfits": [
         {
@@ -51,8 +51,8 @@
   ],
   "props": [],
   "style": {
-    "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，优雅轻盈的原创舞蹈，{prompt}",
-    "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风",
+    "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，轻盈弹跳的优雅宅舞与手势舞，明亮愉悦，{prompt}",
+    "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
     "referenceAssets": []
   }
 }

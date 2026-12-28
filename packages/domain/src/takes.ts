@@ -11,6 +11,11 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import type { CostVector } from "./asset.js";
+import {
+  parseQualityItemVerdicts,
+  qualityNeedsRetake,
+  type QualityItemVerdict,
+} from "./quality.js";
 
 export interface Take {
   readonly id: string;
@@ -75,6 +80,8 @@ export interface ContinuityCheck {
   /** 被查帧素材（抽帧冻结哈希）。 */
   readonly frameAsset: AssetHash;
   readonly verdict: ContinuityVerdict;
+  /** 质感逐项判定（docs/10.8）：必填非空，任一 drift/fail 重抽。 */
+  readonly qualityItems: readonly QualityItemVerdict[];
   /** human=人工批；vision-provider=视觉模型通道（接口预留，未接不假装）。 */
   readonly reviewer: { readonly kind: "human" | "vision-provider"; readonly id: string };
   readonly note: string;
@@ -82,7 +89,8 @@ export interface ContinuityCheck {
 }
 /** drift/fail 触发重抽建议（走既有生成请求管线，账本记 continuity-qa）。 */
 export const continuityNeedsRetake = (check: ContinuityCheck): boolean =>
-  check.verdict === "drift" || check.verdict === "fail";
+  check.verdict === "drift" || check.verdict === "fail" ||
+  qualityNeedsRetake(check.qualityItems);
 
 // ---- 跨边界解析（落盘读回）----
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -141,11 +149,14 @@ export function parseContinuityCheck(raw: unknown): Result<ContinuityCheck> {
   if (!referenceAsset.ok) return bad("continuityCheck.referenceAsset 非法");
   const frameAsset = parseAssetHash(raw["frameAsset"]);
   if (!frameAsset.ok) return bad("continuityCheck.frameAsset 非法");
+  const qualityItems = parseQualityItemVerdicts(raw["qualityItems"]);
+  if (!qualityItems.ok) return qualityItems;
   return ok({
     id: raw["id"], shotId: raw["shotId"],
     referenceRole: raw["referenceRole"] as ContinuityReferenceRole,
     referenceAsset: referenceAsset.value, frameAsset: frameAsset.value,
     verdict: raw["verdict"] as ContinuityVerdict,
+    qualityItems: qualityItems.value,
     reviewer: {
       kind: raw["reviewer"]["kind"] as "human" | "vision-provider",
       id: raw["reviewer"]["id"] as string,

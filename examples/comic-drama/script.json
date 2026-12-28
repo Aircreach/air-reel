@@ -42,6 +42,9 @@
                   "visual": { "kind": "generation",
                     "prompt": "小林撑伞走进雨巷，老周在巷口等她，霓虹倒影",
                     "mediaKind": "video", "keyframe": true },
+                  "quality": { "movement": { "name": "原地动作", "direction": "in-place", "speed": "moderate", "beats": 4, "description": "主体原地自然动作" },
+                    "tone": "neutral", "bodyFraming": "upper-body", "subjectHeightPermille": 700,
+                    "lighting": { "description": "均匀柔光", "colorTempK": 4500 }, "negativeTerms": [] },
                   "anchors": [],
                   "beats": [
                     { "kind": "dialogue", "speaker": "lin", "text": "周伯，你怎么在这里？" },
@@ -55,6 +58,9 @@
                   "visual": { "kind": "generation",
                     "prompt": "小林回头特写，雨滴滑落伞沿",
                     "mediaKind": "image", "keyframe": false },
+                  "quality": { "movement": { "name": "原地动作", "direction": "in-place", "speed": "moderate", "beats": 4, "description": "主体原地自然动作" },
+                    "tone": "neutral", "bodyFraming": "close-up", "subjectHeightPermille": 700,
+                    "lighting": { "description": "均匀柔光", "colorTempK": 4500 }, "negativeTerms": [] },
                   "anchors": [], "continuity": "cut",
                   "beats": [
                     { "kind": "dialogue", "speaker": "lin", "text": "那我们走吧，前面就是车站。" }

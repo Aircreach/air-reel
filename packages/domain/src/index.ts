@@ -8,5 +8,6 @@ export * from "./ledger.js";
 export * from "./generation.js";
 export * from "./bible.js";
 export * from "./script-ir.js";
+export * from "./quality.js";
 export * from "./takes.js";
 export * from "./music-clock.js";

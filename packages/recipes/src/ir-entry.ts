@@ -36,6 +36,11 @@ export function scenesToScriptIr(
             ...shotBase,
             id: scene.id, title: scene.title,
             cast: (scene.generation?.characterIds ?? []).map((characterId) => ({ characterId })),
+            ...(scene.generation ? { quality: {
+              movement: { name: "原地讲述", direction: "in-place", speed: "moderate", beats: 4, description: "主体原地自然动作配合讲述" },
+              tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
+              lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
+            }, } : {}),
             visual: scene.generation
               ? { kind: "generation", prompt: scene.generation.prompt, mediaKind: scene.generation.kind, keyframe: scene.generation.keyframe }
               : scene.visual

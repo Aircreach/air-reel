@@ -20,14 +20,14 @@
   },
   "bible": {
     "id": "tokyo-flash-night",
-    "version": 2,
+    "version": 3,
     "title": "东京闪景·夜圣经",
     "characters": [
       {
         "id": "mio",
         "name": "澪",
         "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
-        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服",
+        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪",
         "referenceAssets": [],
         "outfits": [
           {
@@ -71,8 +71,8 @@
     ],
     "props": [],
     "style": {
-      "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，优雅轻盈的原创舞蹈，{prompt}",
-      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风",
+      "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，轻盈弹跳的优雅宅舞与手势舞，明亮愉悦，{prompt}",
+      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
       "referenceAssets": []
     }
   },
@@ -92,15 +92,15 @@
               "shots": [
                 {
                   "id": "shot1",
-                  "title": "聚光回眸·抬手",
+                  "title": "聚光弹跳起舞",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 400
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
                   },
-                  "action": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点",
+                  "action": "暗调室内聚光下全身入镜，固定机位，音乐起时直立明亮微笑看镜头，小步左右弹跳踏步，双手胸前指点开掌手势舞卡点，裙摆轻弹",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -111,7 +111,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点",
+                    "prompt": "暗调室内聚光下全身入镜，固定机位，音乐起时直立明亮微笑看镜头，小步左右弹跳踏步，双手胸前指点开掌手势舞卡点，裙摆轻弹",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -119,28 +119,49 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点"
+                      "text": "暗调室内聚光下全身入镜，固定机位，音乐起时直立明亮微笑看镜头，小步左右弹跳踏步，双手胸前指点开掌手势舞卡点，裙摆轻弹"
                     }
                   ],
                   "exitPose": {
                     "poseId": "pose-a",
-                    "description": "回眸看向镜头，右手抬至头侧、指尖轻扬，身体微侧",
+                    "description": "双手胸前指点姿态，身体弹跳中，裙摆轻扬",
                     "screenPosition": "center",
                     "motionDirection": "up"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "弹跳侧步手势舞",
+                      "direction": "in-place",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；暗调室内聚光下全身入镜，固定机位，音乐起时直立明亮微笑看镜头，小步左右弹跳踏步，双手胸前指点开掌手势舞卡点，裙摆轻弹"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 },
                 {
                   "id": "shot2",
-                  "title": "划弧踏步",
+                  "title": "侧步腕花",
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "track",
+                    "move": "static",
                     "speed": "normal",
-                    "amplitudePermille": 500,
-                    "direction": "right"
+                    "amplitudePermille": 0
                   },
-                  "action": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆",
+                  "action": "从胸前指点姿态接续，继续小步左右弹跳侧移，双手腕花翻转接开掌，笑容明亮，裙摆随弹跳轻摆",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -151,7 +172,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆",
+                    "prompt": "从胸前指点姿态接续，继续小步左右弹跳侧移，双手腕花翻转接开掌，笑容明亮，裙摆随弹跳轻摆",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -159,19 +180,19 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆"
+                      "text": "从胸前指点姿态接续，继续小步左右弹跳侧移，双手腕花翻转接开掌，笑容明亮，裙摆随弹跳轻摆"
                     }
                   ],
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-a",
-                    "description": "回眸看向镜头，右手抬至头侧、指尖轻扬，身体微侧",
+                    "description": "双手胸前指点姿态，身体弹跳中，裙摆轻扬",
                     "screenPosition": "center",
                     "motionDirection": "up"
                   },
                   "exitPose": {
                     "poseId": "pose-b",
-                    "description": "右手划弧落至身前，指尖指向镜头方向，踏步侧移中",
+                    "description": "右手腕花翻转至身前，指尖指向镜头，弹跳侧移中",
                     "screenPosition": "center",
                     "motionDirection": "right"
                   },
@@ -181,20 +202,42 @@
                   },
                   "danceMove": {
                     "name": "划弧踏步",
-                    "description": "右手自头侧划弧落下并踏步侧移，动作顶点切入下一镜"
+                    "description": "胸前指点顺势腕花翻转并弹跳侧移，动作顶点切入下一镜"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "侧步腕花",
+                      "direction": "right",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；从胸前指点姿态接续，继续小步左右弹跳侧移，双手腕花翻转接开掌，笑容明亮，裙摆随弹跳轻摆"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 },
                 {
                   "id": "shot3",
-                  "title": "指尖点拍·挥手遮镜",
-                  "framing": "medium-close-up",
+                  "title": "指尖点拍挥手遮镜",
+                  "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
                     "move": "static",
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面",
+                  "action": "全身构图指尖随节拍在胸前轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面，脚下仍小步弹跳",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -205,7 +248,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面",
+                    "prompt": "全身构图指尖随节拍在胸前轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面，脚下仍小步弹跳",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -213,13 +256,13 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面"
+                      "text": "全身构图指尖随节拍在胸前轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面，脚下仍小步弹跳"
                     }
                   ],
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-b",
-                    "description": "右手划弧落至身前，指尖指向镜头方向，踏步侧移中",
+                    "description": "右手腕花翻转至身前，指尖指向镜头，弹跳侧移中",
                     "screenPosition": "center",
                     "motionDirection": "right"
                   },
@@ -235,7 +278,29 @@
                   },
                   "danceMove": {
                     "name": "指尖点拍",
-                    "description": "指尖点拍后顺势挥手向镜头，点拍顶点切入近景"
+                    "description": "指尖点拍后顺势挥手向镜头，点拍顶点切入"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "指尖点拍",
+                      "direction": "in-place",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；全身构图指尖随节拍在胸前轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面，脚下仍小步弹跳"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 }
               ]
@@ -247,16 +312,15 @@
               "shots": [
                 {
                   "id": "shot4",
-                  "title": "夜巷挥手收尾",
-                  "framing": "medium-wide",
+                  "title": "夜巷弹跳前行",
+                  "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "track",
+                    "move": "static",
                     "speed": "normal",
-                    "amplitudePermille": 500,
-                    "direction": "right"
+                    "amplitudePermille": 0
                   },
-                  "action": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙",
+                  "action": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手收尾接胸前手势舞，小步弹跳前行，湿地面倒影映着长裙",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -267,7 +331,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙",
+                    "prompt": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手收尾接胸前手势舞，小步弹跳前行，湿地面倒影映着长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -275,7 +339,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙"
+                      "text": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手收尾接胸前手势舞，小步弹跳前行，湿地面倒影映着长裙"
                     }
                   ],
                   "continuity": "occlusion-wipe",
@@ -297,20 +361,42 @@
                   },
                   "danceMove": {
                     "name": "挥手遮镜",
-                    "description": "挥手遮满画面的瞬间场景由室内换为夜巷，手移开时同一挥手动作收尾"
+                    "description": "挥手遮满画面的瞬间场景由室内换为夜巷，手移开时同一挥手动作收尾接手势舞"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "弹跳前行手势舞",
+                      "direction": "forward",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手收尾接胸前手势舞，小步弹跳前行，湿地面倒影映着长裙"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 },
                 {
                   "id": "shot5",
-                  "title": "夜巷提裙转半圈",
+                  "title": "夜巷提裙弹跳转",
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "orbit",
+                    "move": "static",
                     "speed": "normal",
-                    "amplitudePermille": 500
+                    "amplitudePermille": 0
                   },
-                  "action": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间",
+                  "action": "夜巷中双手轻提裙摆，小步弹跳转半圈，转到侧面、裙摆展开最快瞬间，笑容明亮",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -321,7 +407,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间",
+                    "prompt": "夜巷中双手轻提裙摆，小步弹跳转半圈，转到侧面、裙摆展开最快瞬间，笑容明亮",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -329,7 +415,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间"
+                      "text": "夜巷中双手轻提裙摆，小步弹跳转半圈，转到侧面、裙摆展开最快瞬间，笑容明亮"
                     }
                   ],
                   "continuity": "match-action",
@@ -351,7 +437,29 @@
                   },
                   "danceMove": {
                     "name": "提裙起旋",
-                    "description": "提裙起旋的动作跨切点连续，场景不变、舞步不断"
+                    "description": "提裙弹跳起旋的动作跨切点连续，场景不变、舞步不断"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "提裙弹跳转",
+                      "direction": "spin",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；夜巷中双手轻提裙摆，小步弹跳转半圈，转到侧面、裙摆展开最快瞬间，笑容明亮"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 }
               ]
@@ -363,15 +471,15 @@
               "shots": [
                 {
                   "id": "shot6",
-                  "title": "路口转圈落定",
+                  "title": "路口接转落定",
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 400
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
                   },
-                  "action": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰",
+                  "action": "同一弹跳转圈在雨后十字路口完成，裙摆落下，倒影中站定接胸前指点手势，抬手向头饰",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -382,7 +490,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰",
+                    "prompt": "同一弹跳转圈在雨后十字路口完成，裙摆落下，倒影中站定接胸前指点手势，抬手向头饰",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -390,7 +498,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰"
+                      "text": "同一弹跳转圈在雨后十字路口完成，裙摆落下，倒影中站定接胸前指点手势，抬手向头饰"
                     }
                   ],
                   "continuity": "match-action",
@@ -413,19 +521,41 @@
                   "danceMove": {
                     "name": "转圈换景",
                     "description": "转圈最快瞬间场景由夜巷换为雨后十字路口，同一转圈在路口完成"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "接转指点",
+                      "direction": "spin",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；同一弹跳转圈在雨后十字路口完成，裙摆落下，倒影中站定接胸前指点手势，抬手向头饰"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 },
                 {
                   "id": "shot7",
-                  "title": "路口扶头饰缓推",
-                  "framing": "medium-close-up",
+                  "title": "路口扶头饰手势舞",
+                  "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 500
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
                   },
-                  "action": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开",
+                  "action": "全身构图扶头饰明亮微笑，脚下小步弹跳不停，双手胸前开掌腕花手势舞，随后双臂展开准备旋转",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -436,7 +566,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开",
+                    "prompt": "全身构图扶头饰明亮微笑，脚下小步弹跳不停，双手胸前开掌腕花手势舞，随后双臂展开准备旋转",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -444,7 +574,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开"
+                      "text": "全身构图扶头饰明亮微笑，脚下小步弹跳不停，双手胸前开掌腕花手势舞，随后双臂展开准备旋转"
                     }
                   ],
                   "continuity": "match-action",
@@ -456,7 +586,7 @@
                   },
                   "exitPose": {
                     "poseId": "pose-g",
-                    "description": "双臂开始展开，身体微倾准备旋转，镜头推近中",
+                    "description": "双臂展开，身体弹跳微倾准备旋转",
                     "screenPosition": "center",
                     "motionDirection": "toward-camera"
                   },
@@ -466,7 +596,29 @@
                   },
                   "danceMove": {
                     "name": "裙摆落定扶头饰",
-                    "description": "裙摆落定后顺势抬手扶头饰，动作顶点切入近景缓推"
+                    "description": "裙摆落定后顺势抬手扶头饰接手势舞，动作顶点切入"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "扶头饰手势舞",
+                      "direction": "in-place",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；全身构图扶头饰明亮微笑，脚下小步弹跳不停，双手胸前开掌腕花手势舞，随后双臂展开准备旋转"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 }
               ]
@@ -478,15 +630,15 @@
               "shots": [
                 {
                   "id": "shot8",
-                  "title": "塔下推镜起旋",
+                  "title": "塔下弹跳起旋",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 500
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
                   },
-                  "action": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙",
+                  "action": "固定机位全身构图，背景已换东京塔下，她展开双臂小步弹跳开始完整转圈，塔身暖光映照长裙",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -497,7 +649,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙",
+                    "prompt": "固定机位全身构图，背景已换东京塔下，她展开双臂小步弹跳开始完整转圈，塔身暖光映照长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -505,13 +657,13 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙"
+                      "text": "固定机位全身构图，背景已换东京塔下，她展开双臂小步弹跳开始完整转圈，塔身暖光映照长裙"
                     }
                   ],
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-g",
-                    "description": "双臂开始展开，身体微倾准备旋转，镜头推近中",
+                    "description": "双臂展开，身体弹跳微倾准备旋转",
                     "screenPosition": "center",
                     "motionDirection": "toward-camera"
                   },
@@ -527,7 +679,29 @@
                   },
                   "danceMove": {
                     "name": "推镜起旋",
-                    "description": "镜头持续推近中场景换为东京塔下，展开双臂起旋的动作不断"
+                    "description": "双臂展开弹跳起旋的动作顶点场景换为东京塔下，动作不断"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "弹跳起旋",
+                      "direction": "spin",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；固定机位全身构图，背景已换东京塔下，她展开双臂小步弹跳开始完整转圈，塔身暖光映照长裙"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 },
                 {
@@ -536,11 +710,11 @@
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "pull-out",
-                    "speed": "slow",
-                    "amplitudePermille": 500
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
                   },
-                  "action": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸",
+                  "action": "塔下转圈收势接胸前交叠手势，小步弹跳不停，抬头看塔再转向镜头明亮微笑，头开始甩动",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -551,7 +725,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸",
+                    "prompt": "塔下转圈收势接胸前交叠手势，小步弹跳不停，抬头看塔再转向镜头明亮微笑，头开始甩动",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -559,7 +733,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸"
+                      "text": "塔下转圈收势接胸前交叠手势，小步弹跳不停，抬头看塔再转向镜头明亮微笑，头开始甩动"
                     }
                   ],
                   "continuity": "match-action",
@@ -581,7 +755,29 @@
                   },
                   "danceMove": {
                     "name": "转圈收势",
-                    "description": "同一转圈收势、双手交叠，动作顶点切入收势镜"
+                    "description": "同一转圈收势、双手交叠接手势舞，动作顶点切入收势镜"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "转圈收势手势",
+                      "direction": "spin",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；塔下转圈收势接胸前交叠手势，小步弹跳不停，抬头看塔再转向镜头明亮微笑，头开始甩动"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 }
               ]
@@ -594,14 +790,14 @@
                 {
                   "id": "shot10",
                   "title": "室内甩头定格",
-                  "framing": "close-up",
+                  "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
                     "move": "static",
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
+                  "action": "甩头瞬间切回暗调室内聚光，全身构图双手胸前指点定格，明亮微笑看镜头，顶光落在面庞与头饰",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -612,7 +808,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
+                    "prompt": "甩头瞬间切回暗调室内聚光，全身构图双手胸前指点定格，明亮微笑看镜头，顶光落在面庞与头饰",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -620,7 +816,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
+                      "text": "甩头瞬间切回暗调室内聚光，全身构图双手胸前指点定格，明亮微笑看镜头，顶光落在面庞与头饰",
                       "subtitle": "東京の夜に、踊る"
                     }
                   ],
@@ -633,7 +829,7 @@
                   },
                   "exitPose": {
                     "poseId": "pose-j",
-                    "description": "回眸定格微笑，双手交叠胸前，聚光落在面庞与头饰",
+                    "description": "全身指点定格明亮微笑，双手胸前指点，聚光落在面庞与头饰",
                     "screenPosition": "center"
                   },
                   "cutBeat": {
@@ -642,7 +838,29 @@
                   },
                   "danceMove": {
                     "name": "甩头回眸",
-                    "description": "甩头回眸最快瞬间场景由塔下换回室内聚光，回眸定格收尾"
+                    "description": "甩头最快瞬间场景由塔下换回室内聚光，指点定格收尾"
+                  },
+                  "quality": {
+                    "movement": {
+                      "name": "甩头指点定格",
+                      "direction": "in-place",
+                      "speed": "brisk",
+                      "beats": 10,
+                      "description": "轻盈弹跳宅舞：直立小步左右弹跳踏步、膝盖轻弹，双手胸前手势舞指点/开掌/腕花卡点，裙摆轻弹；甩头瞬间切回暗调室内聚光，全身构图双手胸前指点定格，明亮微笑看镜头，顶光落在面庞与头饰"
+                    },
+                    "tone": "elegant-bright",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 850,
+                    "lighting": {
+                      "description": "低调光单束聚光/夜色霓虹，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "慢动作",
+                      "回眸凝视",
+                      "摸头发",
+                      "性感姿态"
+                    ]
                   }
                 }
               ]

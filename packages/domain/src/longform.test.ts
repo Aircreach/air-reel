@@ -48,12 +48,17 @@ const bible = (): SeriesBible => {
   assert.ok(parsed.ok);
   return parsed.value;
 };
+const QUALITY = {
+  movement: { name: "原地动作", direction: "in-place", speed: "moderate", beats: 4, description: "主体原地自然动作" },
+  tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
+  lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
+};
 const shot = (id: string, extra: Record<string, unknown> = {}) => ({
   id, framing: "medium", angle: "eye-level",
   camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
   action: "走近", cast: [{ characterId: "lin", outfitId: "raincoat" }],
   propIds: ["umbrella"],
-  visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true },
+  visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true }, quality: QUALITY,
   anchors: [],
   beats: [{ kind: "dialogue", speaker: "lin", text: "走吧。" }],
   ...extra,
@@ -255,17 +260,66 @@ test("连续性 QA：记录解析、drift/fail 触发重抽、pending 不触发"
   const check = {
     id: "chk1", shotId: "shot1", referenceRole: "character",
     referenceAsset: HASH, frameAsset: "b".repeat(64),
-    verdict: "drift", reviewer: { kind: "human", id: "air" },
+    verdict: "drift", qualityItems: [{ item: "wardrobe-hair-anchor", verdict: "drift" }],
+    reviewer: { kind: "human", id: "air" },
     note: "围巾颜色漂移", checkedAtMs: 2000,
   };
   const parsed = parseContinuityCheck(check);
   assert.ok(parsed.ok);
   assert.equal(continuityNeedsRetake(parsed.value), true);
-  const pending = parseContinuityCheck({ ...check, verdict: "pending" });
+  const pending = parseContinuityCheck({ ...check, verdict: "pending",
+    qualityItems: [{ item: "hands-integrity", verdict: "pass" }] });
   assert.ok(pending.ok);
   assert.equal(continuityNeedsRetake(pending.value), false);
   assert.equal(parseContinuityCheck({ ...check, verdict: "maybe" }).ok, false);
   assert.equal(parseContinuityCheck({ ...check, frameAsset: "nope" }).ok, false);
+  // 质感逐项：缺失/空/表外 item/重复拒绝；总 pass 但逐项 drift 仍重抽
+  assert.equal(parseContinuityCheck({ ...check, qualityItems: undefined }).ok, false);
+  assert.equal(parseContinuityCheck({ ...check, qualityItems: [] }).ok, false);
+  assert.equal(parseContinuityCheck({ ...check,
+    qualityItems: [{ item: "vibe", verdict: "pass" }] }).ok, false);
+  assert.equal(parseContinuityCheck({ ...check, qualityItems: [
+    { item: "hands-integrity", verdict: "pass" },
+    { item: "hands-integrity", verdict: "fail" }] }).ok, false);
+  const itemDrift = parseContinuityCheck({ ...check, verdict: "pass",
+    qualityItems: [{ item: "expression-tone", verdict: "drift" }] });
+  assert.ok(itemDrift.ok);
+  assert.equal(continuityNeedsRetake(itemDrift.value), true);
+});
+
+test("质感规格：生成镜必填、非生成镜禁止、全身与特写矛盾拒绝、编译注入负面词", () => {
+  const b = bible();
+  const missing = scriptRaw();
+  delete (missing.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["quality"];
+  const missingResult = parseScriptIr(missing, b);
+  assert.equal(missingResult.ok, false);
+  if (!missingResult.ok) assert.match(missingResult.error.message, /quality 生成镜必填/);
+  const conflict = scriptRaw();
+  const shot0 = conflict.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>;
+  shot0["framing"] = "close-up";
+  shot0["quality"] = { ...QUALITY, bodyFraming: "full-body" };
+  assert.equal(parseScriptIr(conflict, b).ok, false);
+  const codeShot = scriptRaw();
+  const code0 = codeShot.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>;
+  code0["visual"] = { kind: "code" };
+  assert.equal(parseScriptIr(codeShot, b).ok, false);
+  const elegant = scriptRaw();
+  const e0 = elegant.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>;
+  e0["quality"] = { ...QUALITY, tone: "elegant-bright", bodyFraming: "full-body",
+    movement: { name: "弹跳侧步手势舞", direction: "in-place", speed: "brisk", beats: 10,
+      description: "小步左右弹跳踏步，双手胸前指点开掌腕花卡点" } };
+  const parsed = parseScriptIr(elegant, b);
+  assert.ok(parsed.ok);
+  const flat = flattenScript(parsed.value)[0];
+  assert.ok(flat);
+  const compiled = compileShotPrompt(flat, b, "subject-first");
+  assert.ok(compiled.ok);
+  assert.match(compiled.value.prompt, /弹跳侧步手势舞/);
+  assert.match(compiled.value.prompt, /优雅明亮/);
+  assert.match(compiled.value.prompt, /全身入镜/);
+  for (const term of ["魅惑表情", "扭胯", "多余手指", "乱码文字", "无意推镜"]) {
+    assert.match(compiled.value.negativePrompt, new RegExp(term));
+  }
 });
 
 test("动作匹配：姿态对跨场景合法、编译携带、失效沿匹配边；不成对/无节拍/非匹配边姿态拒绝", () => {

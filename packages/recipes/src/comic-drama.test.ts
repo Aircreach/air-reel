@@ -18,6 +18,11 @@ import {
   type GeneratedPorts,
 } from "./index.js";
 
+const QUALITY = {
+  movement: { name: "原地动作", direction: "in-place", speed: "moderate", beats: 4, description: "主体原地自然动作" },
+  tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
+  lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
+} as const;
 const clone = (v: unknown): Record<string, unknown> =>
   JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
 
@@ -68,7 +73,7 @@ const script = (projectId: string): ComicDramaScript => ({
               visual: {
                 kind: "generation", prompt: "小林撑伞走进雨巷，老周在巷口等她",
                 mediaKind: "video", keyframe: true,
-              },
+              }, quality: QUALITY,
               anchors: [],
               beats: [
                 { kind: "dialogue", speaker: "lin", text: "周伯，你怎么在这里？" },
@@ -83,7 +88,7 @@ const script = (projectId: string): ComicDramaScript => ({
               visual: {
                 kind: "generation", prompt: "小林回头特写，雨滴滑落伞沿",
                 mediaKind: "image", keyframe: false,
-              },
+              }, quality: { ...QUALITY, bodyFraming: "close-up" },
               anchors: [], continuity: "cut",
               beats: [{ kind: "dialogue", speaker: "lin", text: "那我们走吧。" }],
             },
@@ -270,7 +275,7 @@ test("音乐主时钟：动作镜合法、对白拒绝、摊平一镜一场景�
           id: "shot1", title: "回眸", framing: "wide", angle: "eye-level",
           camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
           action: "转身回眸", cast: [{ characterId: "lin" }], propIds: [],
-          visual: { kind: "generation", prompt: "天台回眸", mediaKind: "video", keyframe: true },
+          visual: { kind: "generation", prompt: "天台回眸", mediaKind: "video", keyframe: true }, quality: QUALITY,
           anchors: [],
           beats: [{ kind: "action", text: "转身回眸", subtitle: "東京の夜" }],
         }],

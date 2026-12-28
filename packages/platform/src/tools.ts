@@ -1005,7 +1005,7 @@ export const toolDefs: readonly ToolDef[] = [
       return service.continuityList(id.value, input["shotId"] as string | undefined);
     }),
   defineTool("continuity_record",
-    "记一条连续性 QA（参考 vs 抽帧，verdict pending|pass|drift|fail；drift/fail 记账触发重抽）",
+    "记一条连续性 QA（参考 vs 抽帧，verdict pending|pass|drift|fail + 质感逐项 qualityItems；drift/fail 记账触发重抽）",
     false,
     {
       projectId: projectField,
@@ -1015,6 +1015,7 @@ export const toolDefs: readonly ToolDef[] = [
       referenceAsset: { type: "string", required: true, description: "圣经参考素材哈希" },
       frameAsset: { type: "string", required: true, description: "被查帧素材哈希" },
       verdict: { type: "string", required: true, description: "pending|pass|drift|fail" },
+      qualityItems: { type: "string[]", required: true, description: "质感逐项判定 item:verdict 数组（item 见检查表 docs/10.8）" },
       reviewerKind: { type: "string", required: true, description: "human|vision-provider" },
       reviewerId: { type: "string", required: true, description: "审查者标识" },
       note: { type: "string", required: true, description: "检查备注" },
@@ -1036,6 +1037,7 @@ export const toolDefs: readonly ToolDef[] = [
         referenceRole: role as "character" | "location" | "style" | "prop",
         referenceAsset: str(input, "referenceAsset"), frameAsset: str(input, "frameAsset"),
         verdict: verdict as "pending" | "pass" | "drift" | "fail",
+        qualityItems: input["qualityItems"] as string[],
         reviewerKind, reviewerId: str(input, "reviewerId"), note: str(input, "note"),
       }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
