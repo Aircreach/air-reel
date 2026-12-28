@@ -30,6 +30,7 @@ const script = (projectId: string): ComicDramaScript => ({
     subtitle: { bottomPermille: 120, sidePermille: 80, fontPermille: 30 },
   }],
   budget: { quotaUnits: 100 },
+  clock: { kind: "narration" },
   bible: {
     id: "rain-alley", version: 1, title: "雨巷圣经",
     characters: [
@@ -253,4 +254,36 @@ test("漫剧端到端（假端口）：多音色配音、生成组单履约、�
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("音乐主时钟：动作镜合法、对白拒绝、摊平一镜一场景节拍定长", () => {
+  const raw = clone(script("dance-demo")) as Record<string, unknown>;
+  // 以 IR 形重构：圣经 + episodes（script() 夹具即此形经 parse 路径）
+  const parsedBase = parseComicDramaScript({
+    projectId: "dance-demo", title: "舞", seed: "s",
+    clock: { kind: "music", bpm: 100, beatsPerShot: 10, musicPrompt: "city-pop" },
+    bible: (script("x").bible as unknown),
+    episodes: [{
+      id: "ep1", title: "一", acts: [{ id: "act1", title: "幕", scenes: [{
+        id: "scene1", title: "天台", locationId: "alley",
+        shots: [{
+          id: "shot1", title: "回眸", framing: "wide", angle: "eye-level",
+          camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
+          action: "转身回眸", cast: [{ characterId: "lin" }], propIds: [],
+          visual: { kind: "generation", prompt: "天台回眸", mediaKind: "video", keyframe: true },
+          anchors: [],
+          beats: [{ kind: "action", text: "转身回眸", subtitle: "東京の夜" }],
+        }],
+      }] }],
+    }],
+  });
+  assert.ok(parsedBase.ok, JSON.stringify(parsedBase));
+  const flattened = flattenComicDramaScript(parsedBase.value);
+  assert.ok(flattened.ok);
+  assert.equal(flattened.value.generated.scenes.length, 1);
+  assert.equal(flattened.value.generated.scenes[0]?.durationTicks, 720000);
+  assert.equal(flattened.value.generated.scenes[0]?.narration, "");
+  assert.equal(flattened.value.generated.scenes[0]?.subtitle, "東京の夜");
+  assert.equal(flattened.value.generated.music?.clock.bpm, 100);
+  void raw;
 });

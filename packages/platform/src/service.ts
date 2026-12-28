@@ -282,6 +282,9 @@ export class AirReelService {
   continuityRecord(id: ProjectId, input: Parameters<LongformModule["continuityRecord"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
     return this.longform.continuityRecord(id, input, key, revision);
   }
+  musicTrackPut(id: ProjectId, input: Parameters<LongformModule["musicTrackPut"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.longform.musicTrackPut(id, input, key, revision);
+  }
 
   // ---- 配方（recipes，经注入 RecipePort）----
   runRecipe(

@@ -22,7 +22,12 @@ import {
   continuityNeedsRetake,
   emptyTakeSet,
   flattenScript,
+  isAssetRights,
   parseScriptIr,
+  projectMusicClock,
+  ticksPerBeat,
+  type AssetRights,
+  type Command,
   parseSeriesBible,
   projectScenes,
   recordTake,
@@ -417,6 +422,117 @@ export class LongformModule {
         return ok({
           checkId: input.checkId, shotId: input.shotId, verdict: input.verdict,
           needsRetake: continuityNeedsRetake(check),
+        });
+      },
+    );
+  }
+  /**
+   * 音乐轨交付（ADR-019）：字节登记为素材（出处/权利必填）+ musicTrack
+   * 意见层落项目。BPM 须与项目主时钟一致；换轨新层覆盖旧意见，
+   * concat 载荷含轨哈希故只失效 concat+qa。
+   */
+  async musicTrackPut(
+    id: ProjectId,
+    input: {
+      readonly bytesBase64: string;
+      readonly mediaType: string;
+      readonly source: string;
+      readonly license: string;
+      readonly rights: AssetRights;
+      readonly bpm: number;
+      readonly offsetTicks?: number;
+      readonly gainPermille?: number;
+      readonly deliveredBy: string;
+    },
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    if (!isAssetRights(input.rights)) {
+      return err({ kind: "validation", message: `rights 不合法: ${String(input.rights)}` });
+    }
+    const perBeat = ticksPerBeat(input.bpm);
+    if (!perBeat.ok) return perBeat;
+    const offsetTicks = input.offsetTicks ?? 0;
+    const gainPermille = input.gainPermille ?? 1000;
+    if (!Number.isInteger(offsetTicks) || offsetTicks < 0 ||
+        !Number.isInteger(gainPermille) || gainPermille < 0 || gainPermille > 1000) {
+      return err({ kind: "validation", message: "offsetTicks 非负整数、gainPermille 0..1000 整数" });
+    }
+    const bytes = Buffer.from(input.bytesBase64, "base64");
+    if (bytes.length === 0) {
+      return err({ kind: "validation", message: "bytesBase64 解码为空（音乐轨字节必填）" });
+    }
+    return this.ctx.idempotent(
+      id, idempotencyKey,
+      {
+        tool: "music_track_put", byteLength: bytes.length,
+        mediaType: input.mediaType, source: input.source, license: input.license,
+        rights: input.rights, bpm: input.bpm, offsetTicks, gainPermille,
+        deliveredBy: input.deliveredBy, expectedRevision,
+      },
+      async () => {
+        const revision = await this.ctx.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const state = await this.ctx.bus.state(id);
+        if (!state.ok) return state;
+        const clock = projectMusicClock(state.value);
+        if (!clock.ok) return clock;
+        if (!clock.value) {
+          return err({
+            kind: "conflict",
+            message: "项目未声明音乐主时钟（musicClock 意见缺失），音乐轨无处对齐；先以 clock.kind=music 跑配方",
+          });
+        }
+        if (clock.value.bpm !== input.bpm) {
+          return err({
+            kind: "conflict",
+            message: `音乐轨 BPM ${input.bpm} 与主时钟 ${clock.value.bpm} 不一致，拒绝交付`,
+          });
+        }
+        const hash = await this.ctx.store.putBlob(bytes);
+        if (!hash.ok) return hash;
+        const registered = await this.ctx.bus.registerAsset(id, {
+          hash: hash.value, mediaType: input.mediaType, byteLength: bytes.length,
+          provenance: {
+            source: input.source, license: input.license, rights: input.rights,
+            generator: input.deliveredBy,
+            cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 },
+          },
+        });
+        if (!registered.ok) return registered;
+        const layerId = parseLayerId(`music-track-${expectedRevision}`);
+        if (!layerId.ok) return layerId;
+        const layer: Layer = {
+          id: layerId.value,
+          strength: Math.max(0, ...state.value.layers.map((l) => l.strength)) + 10,
+          scope: "music", author: input.deliveredBy, locksScope: false,
+          opinions: {
+            musicTrack: {
+              assetHash: hash.value, bpm: input.bpm, offsetTicks, gainPermille,
+            },
+          },
+        };
+        const commandId = parseCommandId(`cmd-music-track-${expectedRevision}`);
+        if (!commandId.ok) return commandId;
+        const command: Command = {
+          id: commandId.value, expectedRevision, author: input.deliveredBy,
+          reason: "音乐轨交付（ADR-019）", scope: "music",
+          reversibility: "reversible", body: { kind: "add-layer", layer },
+        };
+        const next = await this.ctx.bus.dispatch(id, command);
+        if (!next.ok) return next;
+        const ledger = await this.ctx.store.appendLedger(id, {
+          id: `music-track-${hash.value.slice(0, 16)}`,
+          actionKind: "music-track", providerId: input.deliveredBy,
+          estimate: zeroCost,
+          actual: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 },
+          estimateSource: "unknown", outcome: "succeeded",
+          recordedAtMs: this.ctx.now(),
+        });
+        if (!ledger.ok) return ledger;
+        return ok({
+          assetHash: hash.value, bpm: input.bpm, offsetTicks, gainPermille,
+          revision: next.value.revision,
         });
       },
     );

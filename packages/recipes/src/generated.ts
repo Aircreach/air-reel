@@ -31,6 +31,7 @@ import {
   listVariants,
   projectCharacters,
   proposalHash,
+  type MusicClock,
   projectScenes,
   sceneToOpinionJson,
   stateHash,
@@ -83,6 +84,8 @@ export interface GeneratedCharacter {
   readonly rate?: string;
 }
 export interface GeneratedScene extends ExplainerScene {
+  /** 音乐节拍主时钟定长（ADR-019）：给定时跳过配音，narration 可空。 */
+  readonly durationTicks?: number;
   readonly generation?: {
     readonly prompt: string;
     readonly kind: "image" | "video";
@@ -104,6 +107,18 @@ export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
   readonly scenes: readonly GeneratedScene[];
   /** 指定生成 Provider；省略=协商选择。 */
   readonly generationProviderId?: string;
+  /** 音乐主时钟（ADR-019）：clock 意见 + 可选轨文件导入登记。 */
+  readonly music?: {
+    readonly clock: MusicClock;
+    readonly trackFile?: {
+      readonly file: string;
+      readonly source: string;
+      readonly license: string;
+      readonly rights?: AssetRights;
+      readonly offsetTicks?: number;
+      readonly gainPermille?: number;
+    };
+  };
   /** 附加意见（长视频模型 scriptIr/seriesBible 引用，docs/10）：随配方落层。 */
   readonly extraOpinions?: Readonly<Record<string, JsonValue>>;
 }
@@ -328,7 +343,8 @@ export interface RunGeneratedOptions {
 
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-  ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm",
+".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm",
+  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
 };
 
 async function dispatchLayer(
@@ -422,7 +438,7 @@ export async function runGeneratedRecipe(
 
   // 配音主时钟（顺序合成；讲解配方的并发在此不复制，生成配方以闭环为主）。
   // 与讲解配方同一管线（ADR-016）：注册表 + 协商/降级/权利门，不直调。
-  stage("narration", `${script.scenes.length} 句配音（主时钟）`);
+  stage("narration", script.music ? `${script.scenes.length} 镜音乐节拍主时钟（${script.music.clock.bpm} BPM）` : `${script.scenes.length} 句配音（主时钟）`);
   const narrationRegistry = new ProviderRegistry();
   const narrationRegistered = narrationRegistry.register(ports.narration);
   if (!narrationRegistered.ok) return narrationRegistered;
@@ -436,6 +452,17 @@ export async function runGeneratedRecipe(
     if (options.signal?.aborted) {
       return err({ kind: "capability", message: "配方运行已取消" });
     }
+    const entry: Record<string, JsonValue> = {};
+    if (scene.durationTicks !== undefined) {
+      // 音乐节拍主时钟定长（ADR-019）：无配音，时长由 BPM 网格给。
+      if (!Number.isInteger(scene.durationTicks) || scene.durationTicks <= 0) {
+        return err({ kind: "validation", message: `场景 ${scene.id} durationTicks 必须是正整数 tick` });
+      }
+      Object.assign(entry, {
+        id: scene.id, title: scene.title, subtitle: scene.subtitle,
+        narration: scene.narration, durationTicks: scene.durationTicks,
+      });
+    } else {
     const estimateResult = estimateCostSafe(ports.narration, {
       mediaKind: "narration", text: scene.narration, sceneId: scene.id,
     });
@@ -490,10 +517,10 @@ export async function runGeneratedRecipe(
     if (!durationSeconds.ok) return durationSeconds;
     const durationTicks =
       quantizeUpToFrame(Math.ceil(durationSeconds.value * 120000) as Tick, rate.value) + perFrame;
-    const entry: Record<string, JsonValue> = {
+    Object.assign(entry, {
       id: scene.id, title: scene.title, subtitle: scene.subtitle,
       narration: scene.narration, durationTicks, narrationAsset: narrationHash.value,
-    };
+    });
     if (
       synthesis.wordBoundaries.length > 0 &&
       synthesis.wordBoundaries.every(
@@ -502,6 +529,7 @@ export async function runGeneratedRecipe(
       )
     ) {
       entry["narrationWords"] = synthesis.wordBoundaries.map((w) => ({ ...w }));
+    }
     }
     if (scene.visual) {
       const loaded = await readContainedRecipeFile(baseDir, scene.visual.file, MEDIA_TYPES);
@@ -565,6 +593,36 @@ export async function runGeneratedRecipe(
   if (script.extraOpinions && Object.keys(script.extraOpinions).length > 0) {
     const r = await dispatchLayer(bus, meta.id, "longform", 25, "longform", author,
       script.extraOpinions, "长视频业务模型意见（剧本 IR/圣经引用）");
+    if (!r.ok) return r;
+  }
+  if (script.music) {
+    const opinions: Record<string, JsonValue> = {
+      musicClock: { ...script.music.clock },
+    };
+    if (script.music.trackFile) {
+      const track = script.music.trackFile;
+      const loaded = await readContainedRecipeFile(baseDir, track.file, MEDIA_TYPES);
+      if (!loaded.ok) return loaded;
+      const hash = await store.putBlob(loaded.value.bytes);
+      if (!hash.ok) return hash;
+      const registered = await bus.registerAsset(meta.id, {
+        hash: hash.value, mediaType: loaded.value.mediaType,
+        byteLength: loaded.value.bytes.length,
+        provenance: {
+          source: track.source, license: track.license,
+          rights: track.rights ?? "unknown",
+          cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
+        },
+      });
+      if (!registered.ok) return registered;
+      opinions["musicTrack"] = {
+        assetHash: hash.value, bpm: script.music.clock.bpm,
+        offsetTicks: track.offsetTicks ?? 0,
+        gainPermille: track.gainPermille ?? 1000,
+      };
+    }
+    const r = await dispatchLayer(bus, meta.id, "music", 26, "music", author,
+      opinions, "音乐节拍主时钟意见（ADR-019）");
     if (!r.ok) return r;
   }
   return continueGeneratedRecipe(store, bus, ports, {
@@ -798,6 +856,31 @@ export async function continueGeneratedRecipe(
       detail,
     });
   };
+
+  // 关键帧整批发单（ADR-019）：聊天中介无驱动时先为全部待生成组
+  // 发关键帧单再挂起，履约方一次拿到整批，不逐镜往返。组代表 =
+  // 组内首个待生成场景（同组共享一单）。
+  if (!ports.fulfillmentDriver &&
+      ports.generationProviders.every((p) => p.fulfillment !== "automatic-api")) {
+    const state = await bus.state(projectId);
+    if (!state.ok) return state;
+    const scenes = projectScenes(state.value);
+    if (!scenes.ok) return scenes;
+    const characters = projectCharacters(state.value);
+    if (!characters.ok) return characters;
+    const seenGroups = new Set<string>();
+    for (const scene of scenes.value) {
+      if (!scene.generation?.keyframe || scene.visualAsset) continue;
+      const groupKey = scene.generation.groupId ?? scene.id;
+      if (seenGroups.has(groupKey)) continue;
+      seenGroups.add(groupKey);
+      const composed = composeGenerationPrompt(scene, characters.value);
+      if (!composed.ok) return composed;
+      if (checkKeyframeGate(state.value, scene, composed.value).ok) continue;
+      const issued = await requestAndFulfill(scene.id, "keyframe");
+      if (!issued.ok) return issued;
+    }
+  }
 
   // 逐生成场景：关键帧（请求→履约→提案→审批→应用）→ 生成 → 收集成品。
   const generatedAssets = new Map<string, { asset: string; kind: string; keyframe?: string }>();

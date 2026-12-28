@@ -21,7 +21,7 @@ export const DELIVER_MAX_BODY_BYTES = 96 * 1024 * 1024;
 // keyframe_propose 放宽到 16MB，避免 98 场景提案撞 1MB 上限。
 export const PROPOSE_MAX_BODY_BYTES = 16 * 1024 * 1024;
 export const bodyLimitForTool = (toolName: string): number =>
-  toolName === "fulfillment_deliver"
+  toolName === "fulfillment_deliver" || toolName === "music_track_put"
     ? DELIVER_MAX_BODY_BYTES
     : toolName === "propose" || toolName === "edit_propose" || toolName === "keyframe_propose" ||
         toolName === "comic_drama_recipe" || toolName === "clip_recipe" ||
@@ -117,6 +117,7 @@ export const HTTP_WRITE_ROUTES: Readonly<Record<string, string>> = {
   take_record: "take_record",
   take_select: "take_select",
   continuity_record: "continuity_record",
+  music_track_put: "music_track_put",
 };
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);

@@ -61,6 +61,9 @@
   tail-head 链）与连续性 QA 记录（人工先行、视觉 reviewer 接口
   预留、drift 触发重抽）。生产状态不进意见层。禁止：删废片不记账、
   假装自动视觉判定。
+- `music-clock`：音乐节拍主时钟（bpm×拍数→tick 精确换算、帧对齐
+  校验、项目意见 musicClock/musicTrack 投影；ADR-019）。音乐轨是
+  登记素材引用，出处/权利同管线。禁止：浮点秒定镜长、无轨静默渲染。
 - `ledger`：成本账本模型（预估/实际三维向量、偏差、区间估计、预算判定），
   纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
@@ -119,7 +122,7 @@
   （配方工具面语义：revision/幂等/冲突，执行经 RecipePort）、
   `longform`（长视频业务：bible_put/get 注册表、script_validate/
   shot_compile/bible_invalidation 纯查询、take_record/select/list、
-  continuity_record/list；模型判定全在 domain，本模块只编排
+  continuity_record/list、music_track_put 音乐轨交付；模型判定全在 domain，本模块只编排
   store/账本）、`shared`
   （幂等/revision 校验/摘要形状）；`service.ts` 只剩
   AirReelService 门面组装与 RenderPort 类型。模块间只经

@@ -15,6 +15,7 @@ import {
 } from "@aircreach/air-reel-core";
 import { isAssetRights, type CostVector, type Provenance } from "./asset.js";
 import type { ProjectState } from "./command.js";
+import { projectMusicTrack } from "./music-clock.js";
 import { projectScenes, type Scene } from "./projection.js";
 
 export type GenerationStage = "keyframe" | "visual";
@@ -240,7 +241,7 @@ export function generationActionKeys(
 export interface AssetReference {
   readonly hash: AssetHash;
   readonly sceneId: string;
-  readonly role: "visual" | "narration" | "keyframe" | "character-reference";
+  readonly role: "visual" | "narration" | "keyframe" | "character-reference" | "music";
 }
 
 /**
@@ -281,6 +282,9 @@ export function collectReferencedAssets(
       }
     }
   }
+  const musicTrack = projectMusicTrack(state);
+  if (!musicTrack.ok) return musicTrack;
+  if (musicTrack.value) push(musicTrack.value.assetHash, "(music-track)", "music");
   return ok(out);
 }
 

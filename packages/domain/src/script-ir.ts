@@ -77,7 +77,7 @@ export type ShotVisual =
 export type Beat =
   | { readonly kind: "dialogue"; readonly speaker: string; readonly text: string; readonly subtitle?: string }
   | { readonly kind: "narration"; readonly text: string; readonly subtitle?: string }
-  | { readonly kind: "action"; readonly text: string };
+  | { readonly kind: "action"; readonly text: string; readonly subtitle?: string };
 export interface ShotSpec {
   readonly id: string;
   readonly title?: string;
@@ -637,7 +637,10 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
                 });
                 break;
               case "action":
-                beats.push({ kind: "action", text: text.value });
+                beats.push({
+                  kind: "action", text: text.value,
+                  ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
+                });
                 break;
               default:
                 return bad(`${bWhere}.kind 必须是 dialogue|narration|action`);

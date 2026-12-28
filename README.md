@@ -150,6 +150,10 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
   源音频保留、共享单 blob、改一段只重跑该条），证据
   `examples/comic-drama/evidence.json`、`examples/clip/evidence.json`；
   工具面 `comic_drama_recipe/clip_recipe/generation_resume` HTTP/MCP 同定义。
+- 音乐节拍主时钟（ADR-019，docs/10.6）：无对白/舞蹈片 BPM 网格定镜长
+  （tick 精确、帧对齐校验）、音乐轨登记素材 concat 混音、无轨拒绝渲染、
+  `music_track_put` 后到交付、关键帧整批发单；示例
+  `examples/tokyo-flash-night/`（脚本 IR+圣经+10 镜编译 evidence）。
 - 三期生成闭环后端（证据 `docs/phase3-generation-acceptance.md`、
   `examples/generated/evidence.json`）：聊天中介履约请求单状态机
   （挂起/交付回填/超时取消/幂等）、角色一致性意见、关键帧先批

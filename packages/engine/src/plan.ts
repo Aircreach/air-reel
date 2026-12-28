@@ -11,6 +11,7 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import {
+  projectMusicTrack,
   projectTimeline,
   projectVariant,
   type ProjectState,
@@ -104,8 +105,12 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
     integratedLufsX100: loudnessTarget.integratedLufsX100,
     truePeakMaxDbX100: loudnessTarget.truePeakMaxDbX100,
   };
+  const musicTrack = projectMusicTrack(state);
+  if (!musicTrack.ok) return musicTrack;
   const concatPayload: JsonValue = {
     totalDurationTicks: timeline.value.totalDuration,
+    // 音乐轨进 concat 载荷：换轨/改偏移只失效 concat+qa（ADR-019）。
+    ...(musicTrack.value ? { musicTrack: { ...musicTrack.value } } : {}),
     scenes: timeline.value.clips.map((c) => c.scene.id),
     sceneKeys: actions.map((a) => a.cacheKey),
     canvas,

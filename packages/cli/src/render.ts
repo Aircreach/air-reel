@@ -21,6 +21,8 @@ import {
   collectReferencedAssets,
   foldLog,
   isAssetRights,
+  projectMusicClock,
+  projectMusicTrack,
   projectRuntimeLock,
   projectScenes,
   projectSubtitles,
@@ -197,7 +199,11 @@ function parseScenePayload(payload: JsonValue): ScenePayload | null {
 
 function parseConcatPayload(
   payload: JsonValue,
-): { totalDurationTicks: number; loudness: LoudnessTarget } | null {
+): {
+  totalDurationTicks: number;
+  loudness: LoudnessTarget;
+  musicTrack?: { assetHash: string; offsetTicks: number; gainPermille: number };
+} | null {
   if (!isRecord(payload) || !isRecord(payload["loudness"])) return null;
   const totalDurationTicks = numField(payload, "totalDurationTicks");
   const integratedLufsX100 = numField(payload["loudness"], "integratedLufsX100");
@@ -205,7 +211,23 @@ function parseConcatPayload(
   if (totalDurationTicks === null || integratedLufsX100 === null || truePeakMaxDbX100 === null) {
     return null;
   }
-  return { totalDurationTicks, loudness: { integratedLufsX100, truePeakMaxDbX100 } };
+  let musicTrack: { assetHash: string; offsetTicks: number; gainPermille: number } | undefined;
+  if (payload["musicTrack"] !== undefined) {
+    const m = payload["musicTrack"];
+    if (!isRecord(m) || typeof m["assetHash"] !== "string" ||
+        typeof m["offsetTicks"] !== "number" || typeof m["gainPermille"] !== "number") {
+      return null;
+    }
+    musicTrack = {
+      assetHash: m["assetHash"], offsetTicks: m["offsetTicks"],
+      gainPermille: m["gainPermille"],
+    };
+  }
+  return {
+    totalDurationTicks,
+    loudness: { integratedLufsX100, truePeakMaxDbX100 },
+    ...(musicTrack ? { musicTrack } : {}),
+  };
 }
 
 /** 动作结果 blob 字段校验（runner 已验形状，消费处再验关键字段）。 */
@@ -436,6 +458,42 @@ export async function checkRenderGate(
           `拒绝渲染：场景 ${scene.id} 选段 ${scene.sourceClip.startTicks}..` +
           `${scene.sourceClip.startTicks + scene.durationTicks} 越出源素材时长 ${sourceTicks} ticks；` +
           `请收紧选段或换源素材`,
+      });
+    }
+  }
+  // 音乐主时钟硬门（ADR-019）：声明 musicClock 必须有音乐轨且轨长
+  // 覆盖全片（偏移后），无轨不静默出静音片。
+  const musicClock = projectMusicClock(state);
+  if (!musicClock.ok) return musicClock;
+  const musicTrack = projectMusicTrack(state);
+  if (!musicTrack.ok) return musicTrack;
+  if (musicClock.value && !musicTrack.value) {
+    return err({
+      kind: "conflict",
+      message:
+        `拒绝渲染：项目声明音乐主时钟（${musicClock.value.bpm} BPM）但无音乐轨；` +
+        `请经 music_track_put 交付音乐轨（出处/权利登记）后再渲染，不出静音片冒充成品`,
+    });
+  }
+  if (musicTrack.value) {
+    if (musicClock.value && musicTrack.value.bpm !== musicClock.value.bpm) {
+      return err({
+        kind: "conflict",
+        message:
+          `拒绝渲染：音乐轨 BPM ${musicTrack.value.bpm} 与主时钟 ${musicClock.value.bpm} 不一致；` +
+          `请交付同 BPM 轨或改主时钟意见`,
+      });
+    }
+    const seconds = await probeDurationSeconds(store.blobPath(musicTrack.value.assetHash));
+    if (!seconds.ok) return seconds;
+    const trackTicks = Math.round(seconds.value * 120000);
+    const totalTicks = scenes.reduce((a, sc) => a + sc.durationTicks, 0);
+    if (musicTrack.value.offsetTicks + totalTicks > trackTicks + tolerance) {
+      return err({
+        kind: "validation",
+        message:
+          `拒绝渲染：音乐轨时长 ${trackTicks} ticks 不足覆盖偏移 ${musicTrack.value.offsetTicks}` +
+          ` + 全片 ${totalTicks} ticks；请交付更长轨或调整偏移`,
       });
     }
   }
@@ -841,9 +899,24 @@ export async function renderProject(
         return err({ kind: "validation", message: "concat 载荷形状不合法" });
       }
       const seconds = (payload.totalDurationTicks / 120000).toFixed(6);
-      const filter =
-        inputs.map((_, i) => `[${i}:v][${i}:a]`).join("") +
-        `concat=n=${inputs.length}:v=1:a=1[v][a0];[a0]apad,atrim=0:${seconds}[a]`;
+      const musicInput = payload.musicTrack
+        ? (() => {
+            const h = parseAssetHash(payload.musicTrack.assetHash);
+            if (!h.ok) throw new Error(h.error.message);
+            return store.blobPath(h.value);
+          })()
+        : null;
+      const musicIndex = inputs.length;
+      const filter = musicInput && payload.musicTrack
+        ? inputs.map((_, i) => `[${i}:v][${i}:a]`).join("") +
+          `concat=n=${inputs.length}:v=1:a=1[v][a0];` +
+          `[${musicIndex}:a]atrim=start=${(payload.musicTrack.offsetTicks / 120000).toFixed(6)},` +
+          `asetpts=PTS-STARTPTS,apad,atrim=0:${seconds},aresample=48000,` +
+          `volume=${(payload.musicTrack.gainPermille / 1000).toFixed(3)}[mus];` +
+          `[a0]apad,atrim=0:${seconds}[a1];` +
+          `[a1][mus]amix=inputs=2:duration=first:normalize=0[a]`
+        : inputs.map((_, i) => `[${i}:v][${i}:a]`).join("") +
+          `concat=n=${inputs.length}:v=1:a=1[v][a0];[a0]apad,atrim=0:${seconds}[a]`;
       const totalFrames = Math.round(
         (payload.totalDurationTicks * spec.value.canvas.frameRate.num) /
           (120000 * spec.value.canvas.frameRate.den),
@@ -851,6 +924,7 @@ export async function renderProject(
       const concatenated = await runFfmpeg(
         [
           ...inputs.flatMap((p) => ["-i", p]),
+          ...(musicInput ? ["-i", musicInput] : []),
           "-filter_complex", filter,
           "-map", "[v]", "-map", "[a]",
           "-c:v", "libx264", "-pix_fmt", "yuv420p",

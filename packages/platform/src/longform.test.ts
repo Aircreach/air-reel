@@ -160,3 +160,64 @@ test("longform 工具面：圣经版本/takes/连续性 QA 全链", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("music_track_put：无主时钟拒绝、BPM 不一致拒绝、交付登记+意见+幂等", async () => {
+  const root = await mkdtemp(join(tmpdir(), "air-reel-music-"));
+  try {
+    const store = new FileStore(root);
+    await store.init();
+    const bus = new CommandBus(store);
+    const service = new AirReelService(store, bus, { now: () => 6_000_000 });
+    const projectId = parseProjectId("dance");
+    const seed = parseSeed("seed");
+    const rate = frameRate(30, 1);
+    assert.ok(projectId.ok && seed.ok && rate.ok);
+    assert.ok((await bus.createProject({
+      id: projectId.value, title: "舞", seed: seed.value,
+      canvas: { width: 720, height: 1280, frameRate: rate.value },
+    })).ok);
+    const tool = findTool("music_track_put");
+    assert.ok(tool);
+    const input = {
+      projectId: "dance",
+      bytesBase64: Buffer.from("fake-music-bytes").toString("base64"),
+      mediaType: "audio/mpeg", source: "生成式 city-pop（聊天履约）",
+      license: "AI-generated, personal use", rights: "unconfirmed",
+      bpm: 100, deliveredBy: "chat-mediated",
+      idempotencyKey: "music-1", expectedRevision: 0,
+    };
+    // 无 musicClock 意见：拒绝。
+    assert.equal((await tool.execute(service, input)).ok, false);
+    const dispatched = await bus.dispatch(projectId.value, {
+      id: "cmd-clock" as never, expectedRevision: 0, author: "air",
+      reason: "音乐主时钟", scope: "music", reversibility: "reversible",
+      body: {
+        kind: "add-layer",
+        layer: {
+          id: "music-clock" as never, strength: 26, scope: "music",
+          author: "air", locksScope: false,
+          opinions: { musicClock: { kind: "music", bpm: 100, beatsPerShot: 10 } },
+        },
+      },
+    });
+    assert.ok(dispatched.ok, dispatched.ok ? "" : dispatched.error.message);
+    // BPM 不一致拒绝（revision 已 1）。
+    assert.equal(
+      (await tool.execute(service, { ...input, bpm: 120, expectedRevision: 1 })).ok,
+      false,
+    );
+    const put = await tool.execute(service, { ...input, expectedRevision: 1 });
+    assert.ok(put.ok, put.ok ? "" : put.error.message);
+    assert.equal((put.value as { revision: number }).revision, 2);
+    // 幂等重放同键同参返回原结果，不重复落层。
+    const replay = await tool.execute(service, { ...input, expectedRevision: 1 });
+    assert.ok(replay.ok);
+    assert.deepEqual(replay.value, put.value);
+    const state = await bus.state(projectId.value);
+    assert.ok(state.ok);
+    assert.equal(state.value.revision, 2);
+    assert.ok(state.value.resolved["musicTrack"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

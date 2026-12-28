@@ -1,0 +1,64 @@
+{
+  "id": "tokyo-flash-night",
+  "version": 1,
+  "title": "东京闪景·夜圣经",
+  "characters": [
+    {
+      "id": "mio",
+      "name": "澪",
+      "promptTemplate": "优雅的东方少女澪，黑色长直发，珍珠耳钉，清秀面容，{prompt}",
+      "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印",
+      "referenceAssets": [],
+      "outfits": [
+        {
+          "id": "cream-knit",
+          "name": "米白针织长裙",
+          "promptTemplate": "米白针织长裙，{prompt}",
+          "referenceAssets": []
+        },
+        {
+          "id": "black-satin",
+          "name": "黑色缎面连衣裙",
+          "promptTemplate": "黑色缎面连衣裙，{prompt}",
+          "referenceAssets": []
+        }
+      ]
+    }
+  ],
+  "locations": [
+    {
+      "id": "rooftop-dusk",
+      "name": "黄昏天台",
+      "promptTemplate": "东京黄昏天台，城市天际线，暖金色余晖，{prompt}",
+      "negativePrompt": "白天正午，室内",
+      "referenceAssets": []
+    },
+    {
+      "id": "neon-alley",
+      "name": "霓虹街巷",
+      "promptTemplate": "东京霓虹街巷夜景，青蓝与暖黄灯光，{prompt}",
+      "negativePrompt": "白天，乡村",
+      "referenceAssets": []
+    },
+    {
+      "id": "rain-crossing",
+      "name": "雨后十字路口",
+      "promptTemplate": "雨后东京十字路口，湿润路面倒影，人流虚化，{prompt}",
+      "negativePrompt": "晴天干地",
+      "referenceAssets": []
+    },
+    {
+      "id": "tokyo-tower",
+      "name": "东京塔下",
+      "promptTemplate": "夜幕下东京塔，暖橙色塔身灯光，{prompt}",
+      "negativePrompt": "白天",
+      "referenceAssets": []
+    }
+  ],
+  "props": [],
+  "style": {
+    "prompt": "真人写实，电影感夜色，青蓝加暖黄，浅景深，优雅轻盈的原创舞蹈，{prompt}",
+    "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度",
+    "referenceAssets": []
+  }
+}

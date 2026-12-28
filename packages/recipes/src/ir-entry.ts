@@ -42,9 +42,13 @@ export function scenesToScriptIr(
                 ? { kind: "file", file: scene.visual.file, mediaKind: scene.visual.kind, source: scene.visual.source, license: scene.visual.license }
                 : { kind: "code" },
             ...(index > 0 ? { continuity: "cut" } : {}),
+            // 音乐主时钟场景无旁白（ADR-019）：动作节拍承载标题，
+            // 不塞假旁白文本。
             beats: [scene.speaker
               ? { kind: "dialogue", speaker: scene.speaker.id, text: scene.narration, subtitle: scene.subtitle }
-              : { kind: "narration", text: scene.narration, subtitle: scene.subtitle }],
+              : scene.narration === ""
+                ? { kind: "action", text: scene.title, ...(scene.subtitle ? { subtitle: scene.subtitle } : {}) }
+                : { kind: "narration", text: scene.narration, subtitle: scene.subtitle }],
           })),
         }],
       }],

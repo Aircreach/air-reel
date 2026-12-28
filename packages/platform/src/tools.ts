@@ -1039,6 +1039,41 @@ export const toolDefs: readonly ToolDef[] = [
         reviewerKind, reviewerId: str(input, "reviewerId"), note: str(input, "note"),
       }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
+  defineTool("music_track_put",
+    "音乐轨交付（ADR-019）：字节登记素材（出处/权利必填）+ musicTrack 意见；BPM 须与主时钟一致，换轨只失效 concat+qa",
+    false,
+    {
+      projectId: projectField,
+      bytesBase64: { type: "string", required: true, description: "音乐轨字节 base64" },
+      mediaType: { type: "string", required: true, description: "audio/mpeg|audio/wav|audio/mp4|audio/ogg" },
+      source: { type: "string", required: true, description: "出处" },
+      license: { type: "string", required: true, description: "许可声明" },
+      rights: { type: "string", required: true, description: "commercial-confirmed|unconfirmed|unknown" },
+      bpm: { type: "integer", required: true, description: "轨 BPM（须与主时钟一致）" },
+      offsetTicks: { type: "integer", required: false, description: "轨内对齐偏移 tick" },
+      gainPermille: { type: "integer", required: false, description: "混音增益千分比 0..1000" },
+      deliveredBy: { type: "string", required: true, description: "交付方标识" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const rights = str(input, "rights");
+      if (rights !== "commercial-confirmed" && rights !== "unconfirmed" && rights !== "unknown") {
+        return err({ kind: "validation", message: `rights 不合法: ${rights}` });
+      }
+      return service.musicTrackPut(id.value, {
+        bytesBase64: str(input, "bytesBase64"),
+        mediaType: str(input, "mediaType"),
+        source: str(input, "source"),
+        license: str(input, "license"),
+        rights,
+        bpm: int(input, "bpm"),
+        ...(input["offsetTicks"] !== undefined ? { offsetTicks: int(input, "offsetTicks") } : {}),
+        ...(input["gainPermille"] !== undefined ? { gainPermille: int(input, "gainPermille") } : {}),
+        deliveredBy: str(input, "deliveredBy"),
+      }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
+    }),
 ];
 
 export const findTool = (name: string): ToolDef | null =>
