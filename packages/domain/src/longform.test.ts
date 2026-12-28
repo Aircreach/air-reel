@@ -656,7 +656,7 @@ test("生成组拆分：复杂度超限拒绝提示拆分、段缝合校验、�
   const segB = segShot("seg-b", {
     segment: { groupId: "opening", index: 1 }, continuity: "segment-seam",
     entryPose: pose, cutBeat: { kind: "beat-peak", beat: 5 },
-    danceMove: { name: "指尖轻点接晃步", description: "落点姿态直接接晃步重音" },
+    danceMove: { name: "提腿点地接晃步", description: "提腿脚尖点地落点姿态直接接晃步重音" },
     beats: [cue(0, 6, "accent"), cue(6, 4, "hold")],
   });
   const parsed = parseScriptIr(raw([segA, segB]), bible());

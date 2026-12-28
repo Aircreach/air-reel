@@ -225,7 +225,7 @@
                 },
                 {
                   "id": "shot2a",
-                  "title": "开头段·踮脚磕跟指尖轻点",
+                  "title": "开头段·展臂抓裙提腿点地",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
@@ -233,7 +233,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "暗调室内聚光全身固定机位，开头姿势站定提裙垂眸，踮脚脚跟轻磕两下卡重音，指尖轻点裙侧，抬眼浅笑收住至 hold 落点",
+                  "action": "暗调室内聚光全身固定机位，双臂向两侧斜下展开，双手收回抓起裙身两侧提起，交替提腿：膝微弯、脚尖向下绷脚背，脚尖在身前微前方轻点地面后收回（非踢出、非磕脚跟），左右重心横移、裙摆随之荡开，头低看脚",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -244,7 +244,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "暗调室内聚光全身固定机位，开头姿势站定提裙垂眸，踮脚脚跟轻磕两下卡重音，指尖轻点裙侧，抬眼浅笑收住至 hold 落点",
+                    "prompt": "暗调室内聚光全身固定机位，双臂向两侧斜下展开，双手收回抓起裙身两侧提起，交替提腿：膝微弯、脚尖向下绷脚背，脚尖在身前微前方轻点地面后收回（非踢出、非磕脚跟），左右重心横移、裙摆随之荡开，头低看脚",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -255,17 +255,17 @@
                       "cue": {
                         "atBeat": 0,
                         "beats": 3,
-                        "name": "踮脚磕跟卡重音",
+                        "name": "展臂抓裙提腿点地",
                         "accent": "accent",
                         "body": [
-                          "feet",
-                          "skirt",
                           "arms",
+                          "skirt",
+                          "feet",
                           "head",
                           "gaze"
                         ],
                         "direction": "in-place",
-                        "description": "开头姿势站定双手指尖捏裙侧缝提裙垂眸，踮脚立起、脚跟轻磕地面两下卡重音，裙摆轻颤"
+                        "description": "双臂向两侧斜下展开为开头姿势，双手收回抓起裙身两侧提起；一腿膝微弯提起、脚尖向下绷脚背，脚尖在身前微前方轻点地面后收回，非踢出非磕脚跟，头低看脚"
                       }
                     },
                     {
@@ -273,17 +273,18 @@
                       "cue": {
                         "atBeat": 3,
                         "beats": 2,
-                        "name": "指尖轻点抬眼落点",
+                        "name": "交替提腿重心晃裙",
                         "accent": "hold",
                         "body": [
+                          "feet",
+                          "skirt",
                           "arms",
                           "shoulders",
                           "head",
-                          "gaze",
-                          "skirt"
+                          "gaze"
                         ],
-                        "direction": "in-place",
-                        "description": "右手指尖轻点裙侧一下代替响指，抬眼浅笑，肩头微沉收住至 hold 落点、裙摆沉降"
+                        "direction": "left",
+                        "description": "另一腿交替膝微弯提起、脚尖向下绷脚背在身前微前方轻点地面后收回，左右重心横移带裙摆荡开后沉降，双手保持抓裙两侧提起，头低看脚收住至落点姿态"
                       }
                     }
                   ],
@@ -300,13 +301,16 @@
                       "抓团裙布",
                       "提裙不等高",
                       "平掌落地",
-                      "直臂僵硬"
+                      "直臂僵硬",
+                      "踢腿",
+                      "磕脚跟",
+                      "响指"
                     ]
                   },
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-a",
-                    "description": "双手指尖轻捏裙身两侧侧缝提裙至露踝上约10cm、左右等高，右脚交叉在前脚尖点地，裙摆左荡后沉降回落至 hold 落点，低头浅笑",
+                    "description": "双臂向两侧斜下展开站定，双脚并拢，裙摆自然垂落，头低看脚（开头姿势）",
                     "screenPosition": "center",
                     "motionDirection": "left"
                   },
@@ -315,12 +319,12 @@
                     "beat": 10
                   },
                   "danceMove": {
-                    "name": "提裙晃步",
-                    "description": "提裙交叉步重心横移，裙摆荡至顶点瞬间切入下一镜，动作不断"
+                    "name": "展臂抓裙",
+                    "description": "双臂斜下展开后收回抓起裙身两侧提起，接交替提腿脚尖点地，动作不断"
                   },
                   "exitPose": {
                     "poseId": "pose-a2",
-                    "description": "站定提裙 hold 落点：双手指尖轻捏裙侧缝等高提裙露踝，右脚尖点地，裙摆沉降回落，抬眼浅笑看向镜头",
+                    "description": "双手抓裙身两侧提起，交替提腿后一脚膝微弯、脚尖向下绷脚背在身前微前方轻点地面，左右重心横移后裙摆荡开沉降，头低看脚",
                     "screenPosition": "center",
                     "motionDirection": "left"
                   },
@@ -413,7 +417,7 @@
                   "continuity": "segment-seam",
                   "entryPose": {
                     "poseId": "pose-a2",
-                    "description": "站定提裙 hold 落点：双手指尖轻捏裙侧缝等高提裙露踝，右脚尖点地，裙摆沉降回落，抬眼浅笑看向镜头",
+                    "description": "双手抓裙身两侧提起，交替提腿后一脚膝微弯、脚尖向下绷脚背在身前微前方轻点地面，左右重心横移后裙摆荡开沉降，头低看脚",
                     "screenPosition": "center",
                     "motionDirection": "left"
                   },
@@ -422,8 +426,8 @@
                     "beat": 15
                   },
                   "danceMove": {
-                    "name": "指尖轻点接晃步",
-                    "description": "段A hold 落点姿态直接接提裙晃步重音，同场景同构图顶点切缝合如一镜"
+                    "name": "提腿点地接晃步",
+                    "description": "段A交替提腿脚尖点地落点姿态直接接提裙晃步重音，同场景同构图顶点切缝合如一镜"
                   },
                   "exitPose": {
                     "poseId": "pose-b",

@@ -1,7 +1,7 @@
 {
   "projectId": "tokyo-flash-night",
   "bibleVersion": 5,
-  "storyboard": "7 生成单元/3 场景/39 秒（65 拍）：shot1 室内提裙、验证组 shot2a 3 秒开头段（站定提裙垂眸→踮脚磕跟→指尖轻点裙侧代响指→抬眼 hold 落点）+shot2b 6 秒提裙晃步 segment-seam 缝合、shot3 夜巷摊手、shot4 斜线展臂、shot5 塔下转身、shot6 行礼定格；match-action 接缝、尾锚 hold 落点（ADR-029）",
+  "storyboard": "7 生成单元/3 场景/39 秒（65 拍）：shot1 室内提裙、验证组 shot2a 3 秒开头段（双臂斜下展开→双手抓裙两侧提起→交替提腿膝微弯脚尖向下绷脚背、身前微前方轻点地面后收回，左右重心晃裙摆荡、头低看脚；非踢非磕跟）+shot2b 6 秒提裙晃步 segment-seam 缝合、shot3 夜巷摊手、shot4 斜线展臂、shot5 塔下转身、shot6 行礼定格；旧段A候选（踮脚磕跟/指尖轻点/抬眼hold发明动作）已作废",
   "scriptValidate": "script-validate 通过：7 shots/14 beats，verificationShotId=shot2a，beatMap 累计入拍对齐",
   "clock": {
     "kind": "music",
