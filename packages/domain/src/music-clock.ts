@@ -66,18 +66,21 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const bad = (message: string): Result<never> => err({ kind: "validation", message });
 
-/** 一拍 tick：120000×60/bpm 必须整数，否则节拍网格与 tick 域不对齐。 */
+/**
+ * 一拍 tick（ADR-031 有理拍长）：真实音乐 BPM 任意（原曲 98），
+ * 拍长是有理数 7200000/bpm，单拍量化到最近 tick（误差 <0.5 tick
+ * ≈4µs）；镜长按累计拍位量化到帧网格（见 musicShotDurationTicks），
+ * 不再拒绝非整除 BPM——旧口径逼人改 tempo 凑网格，音乐先行反了。
+ */
 export function ticksPerBeat(bpm: number): Result<number> {
   if (!Number.isInteger(bpm) || bpm <= 0 || bpm > 400) {
     return bad(`bpm 必须是 1..400 正整数: ${String(bpm)}`);
   }
-  const numerator = TICKS_PER_SECOND * 60;
-  if (numerator % bpm !== 0) {
-    return bad(
-      `bpm=${bpm} 一拍不是整数 tick（7200000/${bpm}）；出路：选能整除的 BPM（如 100/120/96）`,
-    );
-  }
-  return ok(numerator / bpm);
+  return ok(Math.round((TICKS_PER_SECOND * 60) / bpm));
+}
+/** 累计拍位 tick：beat×7200000/bpm 一次量化，误差不逐拍累积。 */
+export function beatTick(bpm: number, beat: number): number {
+  return Math.round((beat * TICKS_PER_SECOND * 60) / bpm);
 }
 
 /** BeatMap 跨边界解析：乐句升序不重叠、重音/呼吸拍在乐句内
@@ -193,14 +196,12 @@ export function musicShotDurationTicks(
   if (!Number.isInteger(beats) || beats <= 0 || beats > clock.beatsPerShot) {
     return bad(`生成单元拍数必须是 1..beatsPerShot(${clock.beatsPerShot}) 正整数: ${String(beats)}（超长先拆生成组段，ADR-029）`);
   }
-  const ticks = perBeat.value * beats;
-  // 帧网格：ticks × fpsNum 须被 120000×fpsDen 整除。
-  if ((ticks * frameRate.num) % (TICKS_PER_SECOND * frameRate.den) !== 0) {
-    return bad(
-      `音乐镜长 ${ticks} tick 不在 ${frameRate.num}/${frameRate.den}fps 帧网格；` +
-      `出路：调整 bpm/beatsPerShot 使每镜为整帧数`,
-    );
-  }
+  void perBeat;
+  // 帧网格量化：镜长秒数 beats×60/bpm 量化到最近整帧（误差 ≤半帧），
+  // tick=帧数×帧长；98BPM×10拍@30fps=184帧=736000tick。
+  const frames = Math.round((beats * 60 * frameRate.num) / (clock.bpm * frameRate.den));
+  if (frames < 1) return bad(`音乐镜长不足一帧（bpm=${clock.bpm} beats=${beats}）`);
+  const ticks = Math.round((frames * TICKS_PER_SECOND * frameRate.den) / frameRate.num);
   return ok(ticks);
 }
 

@@ -4,7 +4,7 @@ import { frameRate, hashBytes, parseLayerId, parseProjectId, parseSeed, type Jso
 import {
   cancelRecord, checkKeyframeGate, composeGenerationPrompt, expireRecord,
   foldLog, fulfillRecord, generationActionKeys, generationPromptHash,
-  parseFulfillmentRecord, projectCharacters, projectScenes, rejectRecord,
+  claimNextGeneration, generationQueue, parseFulfillmentRecord, projectCharacters, reportGenerationFailure, projectScenes, rejectRecord,
   type Command, type FulfillmentRecord, type GenerationDelivery,
   type GenerationRequest, type Layer, type ProjectMeta,
 } from "./index.js";
@@ -59,6 +59,7 @@ const request: GenerationRequest = {
   seed: "seed-1", seedControl: "none", handleTicks: { before: 0, after: 0 }, providerId: "fake-chat", fulfillment: "chat-mediated",
   estimate: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 },
   baseRevision: 2, createdAtMs: 1000, expiresAtMs: 2000,
+    queueAttempts: 0, queueNextAttemptAtMs: 0, queueClaimedBy: null, queueClaimedAtMs: null, queueLastFailure: null,
 };
 const delivery: GenerationDelivery = {
   assetHash: hashBytes(new TextEncoder().encode("img")),
@@ -252,4 +253,46 @@ test("生成组：规格不一致拒绝、角色增删只失效引用镜头、�
     scenes: [grouped[0] as never, { ...(grouped[1] as object), generation: { prompt: "别的", kind: "video", characterIds: ["hero"], keyframe: true, groupId: "shot1" } }],
   })]);
   assert.equal(generationActionKeys(inconsistent, "fake-chat").ok, false);
+});
+
+test("串行队列 ADR-031：一次只领队头、503退避回队头、超限拒绝", () => {
+  const mk = (id: string, createdAtMs: number): FulfillmentRecord => ({
+    status: "requested",
+    request: { ...request, id, createdAtMs, expiresAtMs: 10_000_000 },
+  });
+  const records = [mk("gen-b", 2000), mk("gen-a", 1000)];
+  const queue = generationQueue(records, 3000);
+  assert.equal(queue[0]?.record.request.id, "gen-a");
+  assert.equal(queue[0]?.state, "dispatchable");
+  assert.equal(queue[1]?.state, "queued");
+  const claimed = claimNextGeneration(records, "adapter", 3000);
+  assert.ok(claimed.ok && claimed.value.claimed?.request.id === "gen-a");
+  // 已有 in-flight 再领冲突
+  assert.equal(claimNextGeneration(claimed.value.records, "adapter", 3100).ok, false);
+  // 503 transport 退避：回队头、attempts+1、等待期内不可领
+  const failed = reportGenerationFailure(
+    claimed.value.claimed as FulfillmentRecord,
+    { kind: "transport", detail: "503" }, "adapter", 3200);
+  assert.ok(failed.ok && failed.value.action === "retry-backoff" && failed.value.delayMs === 5000);
+  const afterFail = claimed.value.records.map((r) =>
+    r.request.id === "gen-a" ? failed.value.record : r);
+  assert.equal(generationQueue(afterFail, 4000)[0]?.state, "backing-off");
+  assert.equal(claimNextGeneration(afterFail, "adapter", 4000).ok, false);
+  const reclaimed = claimNextGeneration(afterFail, "adapter", 8200);
+  assert.ok(reclaimed.ok && reclaimed.value.claimed?.request.queueAttempts === 1);
+  // 超上限（attempts=3）转 rejected
+  const exhausted: FulfillmentRecord = {
+    status: "requested",
+    request: { ...request, id: "gen-x", queueAttempts: 3, expiresAtMs: 10_000_000 },
+  };
+  const dead = reportGenerationFailure(exhausted, { kind: "transport", detail: "503" }, "adapter", 9000);
+  assert.ok(dead.ok && dead.value.record.status === "rejected" && dead.value.action === "escalate-human");
+  // policy 不重试直接拒绝；空队领取 claimed=null
+  const policy = reportGenerationFailure(mk("gen-p", 1000), { kind: "policy", detail: "blocked" }, "adapter", 3000);
+  assert.ok(policy.ok && policy.value.record.status === "rejected");
+  const empty = claimNextGeneration([], "adapter", 3000);
+  assert.ok(empty.ok && empty.value.claimed === null);
+  // 队列字段落盘往返
+  const roundTrip = parseFulfillmentRecord(JSON.parse(JSON.stringify(failed.value.record)));
+  assert.ok(roundTrip.ok && roundTrip.value.request.queueAttempts === 1);
 });

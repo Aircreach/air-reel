@@ -24,6 +24,9 @@ import {
 import {
   addCost,
   cancelRecord,
+  claimNextGeneration,
+  generationQueue,
+  reportGenerationFailure,
   classifyFailure,
   DEFAULT_HANDLE_TICKS,
   checkKeyframeGate,
@@ -119,6 +122,98 @@ export class GenerationModule {
       fulfillments: filtered.map(fulfillmentSummary),
       pending: records.filter((r) => r.status === "requested").length,
     });
+  }
+
+
+  /** 串行生成队列状态（ADR-031）：队头/位置/退避等待/in-flight 可见。 */
+  async generationQueueStatus(id: ProjectId): Promise<Result<JsonValue>> {
+    const state = await this.ctx.bus.state(id);
+    if (!state.ok) return state;
+    const swept = await this.sweepFulfillments(id);
+    if (!swept.ok) return swept;
+    const now = this.ctx.now();
+    const queue = generationQueue(swept.value, now);
+    return ok({
+      project: id,
+      revision: state.value.revision,
+      nowMs: now,
+      inFlight: queue.find((e) => e.state === "in-flight")?.record.request.id ?? null,
+      queue: queue.map((e) => ({
+        position: e.position,
+        state: e.state,
+        waitMs: e.waitMs,
+        attempts: e.record.request.queueAttempts,
+        nextAttemptAtMs: e.record.request.queueNextAttemptAtMs,
+        claimedBy: e.record.request.queueClaimedBy,
+        lastFailure: e.record.request.queueLastFailure
+          ? JSON.parse(JSON.stringify(e.record.request.queueLastFailure)) as JsonValue
+          : null,
+        fulfillment: fulfillmentSummary(e.record),
+      })),
+    });
+  }
+
+  /** 领取队头单（一次只发一个，ADR-031）；空队 claimed=null。 */
+  async claimNextGeneration(
+    id: ProjectId, claimedBy: string, idempotencyKey: string, expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    if (!claimedBy.trim()) return err({ kind: "validation", message: "claimedBy 必须是非空白领取者标识" });
+    return this.ctx.idempotent(id, idempotencyKey,
+      { tool: "generation_claim_next", claimedBy, expectedRevision },
+      async () => {
+        const revision = await this.ctx.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const swept = await this.sweepFulfillments(id);
+        if (!swept.ok) return swept;
+        const result = claimNextGeneration(swept.value, claimedBy, this.ctx.now());
+        if (!result.ok) return result;
+        if (result.value.claimed) {
+          const written = await this.ctx.store.writeFulfillments(id, result.value.records);
+          if (!written.ok) return written;
+        }
+        const queue = generationQueue(result.value.records, this.ctx.now());
+        return ok({
+          claimed: result.value.claimed ? fulfillmentSummary(result.value.claimed) : null,
+          queueLength: queue.length,
+          revision: expectedRevision,
+        });
+      });
+  }
+
+  /** 回报生成失败（503 transport 退避回队头，超限转 rejected，ADR-031）。 */
+  async reportGenerationFailure(
+    id: ProjectId, fulfillmentId: string, detail: string,
+    statusCode: number | null, reportedBy: string,
+    idempotencyKey: string, expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    if (!detail.trim() || !reportedBy.trim()) {
+      return err({ kind: "validation", message: "detail/reportedBy 必须是非空白" });
+    }
+    if (statusCode !== null && !Number.isInteger(statusCode)) {
+      return err({ kind: "validation", message: "statusCode 必须是整数或省略" });
+    }
+    return this.ctx.idempotent(id, idempotencyKey,
+      { tool: "generation_report_failure", fulfillmentId, detail, statusCode, reportedBy, expectedRevision },
+      async () => {
+        const revision = await this.ctx.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const swept = await this.sweepFulfillments(id);
+        if (!swept.ok) return swept;
+        const record = swept.value.find((r) => r.request.id === fulfillmentId);
+        if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
+        const failure = classifyFailure(detail, statusCode ?? undefined);
+        const result = reportGenerationFailure(record, failure, reportedBy, this.ctx.now());
+        if (!result.ok) return result;
+        const written = await this.ctx.store.writeFulfillments(
+          id, swept.value.map((r) => (r.request.id === fulfillmentId ? result.value.record : r)));
+        if (!written.ok) return written;
+        return ok({
+          fulfillment: fulfillmentSummary(result.value.record),
+          action: result.value.action,
+          delayMs: result.value.delayMs,
+          revision: expectedRevision,
+        });
+      });
   }
 
   /**
@@ -554,6 +649,11 @@ export class GenerationModule {
           baseRevision: expectedRevision,
           createdAtMs: now,
           expiresAtMs: now + (input.ttlMs ?? 86_400_000),
+          queueAttempts: 0,
+          queueNextAttemptAtMs: 0,
+          queueClaimedBy: null,
+          queueClaimedAtMs: null,
+          queueLastFailure: null,
         };
         const record: FulfillmentRecord = { status: "requested", request: ticket };
         const written = await this.ctx.store.writeFulfillments(id, [...records, record]);

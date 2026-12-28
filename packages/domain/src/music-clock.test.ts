@@ -26,13 +26,16 @@ test("节拍换算：100BPM×10拍=6s=720000tick，非整数拍/非帧对齐拒�
   );
   assert.ok(duration.ok);
   assert.equal(duration.value, 720000);
-  // 97 BPM 一拍非整数 tick。
-  assert.equal(ticksPerBeat(97).ok, false);
-  // 96BPM×1拍=75000tick，30fps 帧长4000，75000/4000 非整帧。
-  assert.equal(
-    musicShotDurationTicks({ kind: "music", bpm: 96, beatsPerShot: 1 }, rate.value).ok,
-    false,
+  // ADR-031 有理拍长：98BPM（原曲 tempo）可入，镜长帧网格量化。
+  const perBeat98 = ticksPerBeat(98);
+  assert.ok(perBeat98.ok);
+  assert.equal(perBeat98.value, Math.round(7200000 / 98));
+  const duration98 = musicShotDurationTicks(
+    { kind: "music", bpm: 98, beatsPerShot: 10 }, rate.value,
   );
+  assert.ok(duration98.ok);
+  assert.equal(duration98.value, 184 * 4000);
+  assert.equal(ticksPerBeat(0).ok, false);
   assert.equal(parseMasterClock(undefined).ok, true);
   assert.equal(parseMasterClock({ kind: "music", bpm: 100, beatsPerShot: 0 }).ok, false);
   assert.equal(parseMasterClock({ kind: "beat" }).ok, false);

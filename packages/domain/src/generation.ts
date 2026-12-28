@@ -40,6 +40,7 @@ import {
   DEFAULT_HANDLE_TICKS,
   isSeedControl,
   parseFailureClass,
+  retryDecision,
   type FailureClass,
   type SeedControl,
 } from "./mechanisms.js";
@@ -487,6 +488,14 @@ export interface GenerationRequest {
   readonly baseRevision: number;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
+  /** 串行生成队列（ADR-031）：仅 chat-mediated 入队；其余通道恒
+   * 0/null。attempts=已失败重试次数，nextAttemptAtMs=退避到期，
+   * claimedBy 非 null=已被适配层领取正在生成（全局至多一单）。 */
+  readonly queueAttempts: number;
+  readonly queueNextAttemptAtMs: number;
+  readonly queueClaimedBy: string | null;
+  readonly queueClaimedAtMs: number | null;
+  readonly queueLastFailure: FailureClass | null;
 }
 
 export interface GenerationDelivery {
@@ -711,6 +720,23 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
       (handle["before"] as number) < 0 || (handle["after"] as number) < 0) {
     return bad("handleTicks{before,after}（救场余量，ADR-030）");
   }
+  if (!isInt(r["queueAttempts"]) || (r["queueAttempts"] as number) < 0 ||
+      !isInt(r["queueNextAttemptAtMs"]) || (r["queueNextAttemptAtMs"] as number) < 0 ||
+      (r["queueClaimedBy"] !== null && (typeof r["queueClaimedBy"] !== "string" || r["queueClaimedBy"] === "")) ||
+      (r["queueClaimedAtMs"] !== null && !isInt(r["queueClaimedAtMs"])) ||
+      ((r["queueClaimedBy"] === null) !== (r["queueClaimedAtMs"] === null))) {
+    return bad("queue*（串行队列字段，ADR-031；旧单作废重建）");
+  }
+  let queueLastFailure: FailureClass | null = null;
+  if (r["queueLastFailure"] !== null) {
+    const f = parseFailureClass(r["queueLastFailure"], "request.queueLastFailure");
+    if (!f.ok) return f;
+    queueLastFailure = f.value;
+  }
+  if (r["fulfillment"] !== "chat-mediated" &&
+      ((r["queueAttempts"] as number) !== 0 || r["queueClaimedBy"] !== null || queueLastFailure !== null)) {
+    return bad("queue*（非聊天中介通道不入串行队列）");
+  }
   if (r["anchorMode"] === "first-only-degraded" && r["degradationNote"] === null) {
     return bad("degradationNote（降级必须明示说明，不假装）");
   }
@@ -749,6 +775,11 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
     baseRevision: r["baseRevision"] as number,
     createdAtMs: r["createdAtMs"] as number,
     expiresAtMs: r["expiresAtMs"] as number,
+    queueAttempts: r["queueAttempts"] as number,
+    queueNextAttemptAtMs: r["queueNextAttemptAtMs"] as number,
+    queueClaimedBy: r["queueClaimedBy"] as string | null,
+    queueClaimedAtMs: r["queueClaimedAtMs"] as number | null,
+    queueLastFailure,
   });
 }
 
@@ -880,4 +911,105 @@ export function findFlatShot(
 ): FlatShot | null {
   if (!script) return null;
   return flattenScript(script).find((f) => f.shot.id === shotId) ?? null;
+}
+
+// ---- 串行生成队列（ADR-031）：聊天中介一次只发一个 ----
+// 【炫技标注】队列状态全由请求单字段派生（无第二份队列真相落盘），
+// 消灭「队列表与履约单不一致」；FIFO 队头阻塞使退避不被后来单插队
+// 绕过配额节奏。适配层协议：claim_next 领取队头→生成→deliver 或
+// report_failure；未领取不得生成，领取后至多一单 in-flight。
+export type GenerationQueueState = "in-flight" | "backing-off" | "dispatchable" | "queued";
+export interface GenerationQueueEntry {
+  readonly record: FulfillmentRecord;
+  readonly position: number;
+  readonly state: GenerationQueueState;
+  readonly waitMs: number;
+}
+export function generationQueue(
+  records: readonly FulfillmentRecord[],
+  nowMs: number,
+): readonly GenerationQueueEntry[] {
+  const pending = records
+    .filter((r) => r.status === "requested" && r.request.fulfillment === "chat-mediated")
+    .sort((a, b) => a.request.createdAtMs - b.request.createdAtMs ||
+      a.request.id.localeCompare(b.request.id));
+  const inFlight = pending.some((r) => r.request.queueClaimedBy !== null);
+  return pending.map((record, position) => {
+    if (record.request.queueClaimedBy !== null) {
+      return { record, position, state: "in-flight" as const, waitMs: 0 };
+    }
+    if (inFlight || position > 0) {
+      return { record, position, state: "queued" as const, waitMs: 0 };
+    }
+    const waitMs = Math.max(0, record.request.queueNextAttemptAtMs - nowMs);
+    return {
+      record, position,
+      state: waitMs > 0 ? "backing-off" as const : "dispatchable" as const,
+      waitMs,
+    };
+  });
+}
+/** 领取队头（唯一可发单）；空队 claimed=null，忙/退避冲突拒绝。 */
+export function claimNextGeneration(
+  records: readonly FulfillmentRecord[],
+  claimedBy: string,
+  nowMs: number,
+): Result<{ readonly records: readonly FulfillmentRecord[]; readonly claimed: FulfillmentRecord | null }> {
+  const queue = generationQueue(records, nowMs);
+  const head = queue[0];
+  if (!head) return ok({ records, claimed: null });
+  if (head.state === "in-flight") {
+    return err({ kind: "conflict", message: `生成队列忙：单 ${head.record.request.id} 已被 ${head.record.request.queueClaimedBy} 领取，一次只发一个，等其交付/报失败后再 claim_next` });
+  }
+  if (head.state === "backing-off") {
+    return err({ kind: "conflict", message: `生成队列退避中：队头单 ${head.record.request.id} 第 ${head.record.request.queueAttempts} 次失败后退避，还需等 ${head.waitMs}ms（503 不立即重试）` });
+  }
+  const claimed: FulfillmentRecord = {
+    status: "requested",
+    request: { ...head.record.request, queueClaimedBy: claimedBy, queueClaimedAtMs: nowMs },
+  };
+  return ok({
+    records: records.map((r) => (r.request.id === claimed.request.id ? claimed : r)),
+    claimed,
+  });
+}
+/**
+ * 回报生成失败：transport/quota 按重试策略退避回队头（attempts+1、
+ * nextAttemptAtMs=now+指数退避、释放领取）；超上限或不可重试类
+ * （policy/quality/continuity/unknown）转 rejected 终态上报人。
+ */
+export function reportGenerationFailure(
+  record: FulfillmentRecord,
+  failure: FailureClass,
+  reportedBy: string,
+  nowMs: number,
+): Result<{ readonly record: FulfillmentRecord; readonly action: string; readonly delayMs: number }> {
+  if (record.status !== "requested") return illegal(record, "回报失败");
+  if (record.request.fulfillment !== "chat-mediated") {
+    return err({ kind: "validation", message: `单 ${record.request.id} 非聊天中介，不入串行队列，用 fulfillment_reject` });
+  }
+  const decision = retryDecision(failure, record.request.queueAttempts);
+  if (decision.action === "retry-backoff" || decision.action === "wait-quota") {
+    const delayMs = decision.delayMs > 0
+      ? decision.delayMs
+      : 5000 * 2 ** record.request.queueAttempts;
+    return ok({
+      record: {
+        status: "requested",
+        request: {
+          ...record.request,
+          queueAttempts: record.request.queueAttempts + 1,
+          queueNextAttemptAtMs: nowMs + delayMs,
+          queueClaimedBy: null,
+          queueClaimedAtMs: null,
+          queueLastFailure: failure,
+        },
+      },
+      action: decision.action,
+      delayMs,
+    });
+  }
+  const rejected = rejectRecord(record, failure.detail, failure, reportedBy, nowMs);
+  if (!rejected.ok) return rejected;
+  return ok({ record: rejected.value, action: decision.action, delayMs: 0 });
 }

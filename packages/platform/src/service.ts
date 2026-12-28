@@ -185,6 +185,15 @@ export class AirReelService {
   fulfillments(id: ProjectId, status?: string | null): Promise<Result<JsonValue>> {
     return this.generation.fulfillments(id, status);
   }
+  generationQueueStatus(id: ProjectId): Promise<Result<JsonValue>> {
+    return this.generation.generationQueueStatus(id);
+  }
+  claimNextGeneration(id: ProjectId, claimedBy: string, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.claimNextGeneration(id, claimedBy, key, revision);
+  }
+  reportGenerationFailure(id: ProjectId, fulfillmentId: string, detail: string, statusCode: number | null, reportedBy: string, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.reportGenerationFailure(id, fulfillmentId, detail, statusCode, reportedBy, key, revision);
+  }
   requestGeneration(id: ProjectId, input: Parameters<GenerationModule["requestGeneration"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
     return this.generation.requestGeneration(id, input, key, revision);
   }

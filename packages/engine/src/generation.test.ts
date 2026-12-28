@@ -97,6 +97,7 @@ test("降级执行：自动通道 down、聊天中介不进同步执行并留痕
     seed: "seed-1", seedControl: "declared", handleTicks: { before: 60000, after: 60000 }, providerId: "fake-auto-gen", fulfillment: "automatic-api",
     estimate: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 1000 },
     baseRevision: 1, createdAtMs: 0, expiresAtMs: 100000,
+    queueAttempts: 0, queueNextAttemptAtMs: 0, queueClaimedBy: null, queueClaimedAtMs: null, queueLastFailure: null,
   };
   // 自动通道 down + 聊天中介在可行集：挂起者 skipped 留痕、不假装自动，
   // 整体失败由调用方转请求单挂起交付。

@@ -598,6 +598,42 @@ export const toolDefs: readonly ToolDef[] = [
       }
       return service.fulfillments(id.value, status ?? null);
     }),
+  defineTool("generation_queue", "串行生成队列状态（ADR-031：队头/位置/in-flight/退避等待/失败次数，聊天中介一次只发一个）", true,
+    { projectId: projectField },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.generationQueueStatus(id.value);
+    }),
+  defineTool("generation_claim_next", "领取串行队列队头单开始生成（ADR-031：已有 in-flight 或队头退避中冲突拒绝；空队 claimed=null；未领取不得生成）", false,
+    {
+      projectId: projectField,
+      claimedBy: { type: "string", required: true, description: "领取者标识（适配层）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.claimNextGeneration(id.value, str(input, "claimedBy"),
+        str(input, "idempotencyKey"), int(input, "expectedRevision"));
+    }),
+  defineTool("generation_report_failure", "回报生成失败（ADR-031：503/transport 指数退避回队头重试，超上限/policy 等转 rejected 上报人）", false,
+    {
+      projectId: projectField,
+      fulfillmentId: { type: "string", required: true, description: "履约单 id" },
+      detail: { type: "string", required: true, description: "失败详情（错误文本）" },
+      statusCode: { type: "integer", required: false, description: "HTTP 状态码（如 503/429），供失败分类" },
+      reportedBy: { type: "string", required: true, description: "回报者标识" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.reportGenerationFailure(id.value, str(input, "fulfillmentId"),
+        str(input, "detail"),
+        input["statusCode"] !== undefined ? int(input, "statusCode") : null,
+        str(input, "reportedBy"), str(input, "idempotencyKey"), int(input, "expectedRevision"));
+    }),
   defineTool("generation_request",
     "发生成结构化请求单（协商选 Provider、双锚关键帧门、验证镜门、预算按 takesPerShot 预留；订单下发 cues/quality/首尾锚哈希/预算/幂等键/revision；聊天中介挂起等交付）",
     false,

@@ -491,5 +491,9 @@
       "warnings": null
     }
   ],
-  "qualityChecklist": "domain/quality 十五项（静态十项+动态五项 action-density/beat-accent/upper-body/cloth-physics/anchor-pose-keyframe），cue>3/accent>2 解析拒绝拆生成组（ADR-029）；救场/参考图组/失败分类/seed 声明 ADR-030"
+  "qualityChecklist": "domain/quality 十五项（静态十项+动态五项 action-density/beat-accent/upper-body/cloth-physics/anchor-pose-keyframe），cue>3/accent>2 解析拒绝拆生成组（ADR-029）；救场/参考图组/失败分类/seed 声明 ADR-030",
+  "singleSceneRevision": {
+    "date": "2026-12-28",
+    "decision": "Air 否定跨场景转场版（转场生硬/舞蹈味不足）：改单场景暗调室内聚光一镜到底，7 生成单元 segment-seam 同场景缝合；音乐按原曲 tempo 98 BPM 4/4 与乐句结构（入拍重音+第7拍呼吸）编排 beatMap，只借 tempo/结构不复制原曲旋律与音频；圣经 v6 删夜巷/东京塔地点。"
+  }
 }

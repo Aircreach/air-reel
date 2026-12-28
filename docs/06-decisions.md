@@ -543,3 +543,25 @@
 - 后果：旧 referenceAssets/旧履约单/旧 caps 零兼容作废；
   聊天中介 seedControl=none 如实标注。
 - 复审：救场真片观感、参考子集降级是否够用。
+
+## ADR-031 串行生成队列 + 有理拍长
+- 状态：已接受（Air 2026-12-28：生成不能一次多个，适配层做队列一次一个；转场生硬不如单场景；音乐按原曲 tempo）
+- 决策：①聊天中介履约单入串行队列：请求单带 queueAttempts/
+  queueNextAttemptAtMs/queueClaimedBy/queueClaimedAtMs/
+  queueLastFailure（非聊天中介恒 0/null，旧单零兼容作废）。
+  队列状态由单字段派生不另落盘（generationQueue FIFO 队头
+  阻塞）；工具面 generation_queue（状态可见：位置/in-flight/
+  退避等待/失败次数）、generation_claim_next（领取队头，
+  已有 in-flight 或队头退避中冲突拒绝，空队 claimed=null）、
+  generation_report_failure（503 transport/quota 指数退避
+  5s×2^attempts 回队头重试，超 maxAttempts=3 或 policy/
+  quality/continuity/unknown 转 rejected 上报人）。适配层
+  协议：claim→生成一个→deliver 或 report_failure，未领取
+  不得生成。②有理拍长：真实 BPM 任意（原曲 98），拍长
+  7200000/bpm 有理数，单拍/累计拍位量化到 tick，镜长量化
+  到帧网格（误差≤半帧）；删除「BPM 须整除 tick」拒绝——
+  旧口径逼人改 tempo 凑网格，与音乐先行相悖。
+- 后果：东京闪景脚本改单场景室内一镜到底（segment-seam
+  同场景缝合、无跨场景转场）、98 BPM 4/4 乐句 beatMap
+  （只借 tempo/乐句结构，不复制原曲旋律音频）。
+- 复审：队列领取超时回收（claimed 长时间无回报）触发再做。

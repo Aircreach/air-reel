@@ -156,6 +156,14 @@ export const fulfillmentSummary = (r: FulfillmentRecord): JsonValue => ({
   baseRevision: r.request.baseRevision,
   createdAtMs: r.request.createdAtMs,
   expiresAtMs: r.request.expiresAtMs,
+  queue: {
+    attempts: r.request.queueAttempts,
+    nextAttemptAtMs: r.request.queueNextAttemptAtMs,
+    claimedBy: r.request.queueClaimedBy,
+    claimedAtMs: r.request.queueClaimedAtMs,
+    lastFailure: r.request.queueLastFailure
+      ? JSON.parse(JSON.stringify(r.request.queueLastFailure)) as JsonValue : null,
+  },
   ...(r.status === "fulfilled"
     ? {
         delivery: {
