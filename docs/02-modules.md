@@ -32,6 +32,13 @@
   `variant.<name>.subtitle` 安全区），投影解析出该变体的画布与字幕安全区；
   场景结构可被 `variant.<name>.scenes` 覆盖，默认与基础规格同源。
   禁止：变体成为第二份项目真相、把规格写进 meta。
+- `generation`：生成请求单与履约状态机（requested/fulfilled/rejected/
+  expired/cancelled，判别联合、非法转移冲突拒绝）、角色/风格参考意见
+  投影（`characters`：参考素材哈希/提示词模板/负面约束）、关键帧审批
+  意见投影（`keyframes`）与放行判定、生成动作缓存键（角色意见只失效
+  引用它的生成动作）。确定性分级 generative：结果冻结为内容寻址素材
+  靠哈希引用，不承诺重跑一致。禁止：写死任何具体生成服务、墙钟
+  （时刻由调用方注入）、把履约状态写进意见层冒充项目真相。
 - `ledger`：成本账本模型（预估/实际三维向量、偏差、区间估计、预算判定），
   纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
@@ -57,10 +64,14 @@
 - `host`：插件加载、能力发放与回收、沙箱。禁止：环境权限（ambient authority）。
 - `bus`：命令总线（提案/审批/应用/部分接受）。部分接受以命令为粒度：
   接受子集重基后落日志，剩余自动重验，冲突标记 invalidated 不静默合并。
-- `service`：总线之上的工具面（status/preview/timeline/transcript/qa/
+- `service`：总线之上的工具面（status/preview/timeline/transcript/fulfillments/qa/
   cost_report/proposal_diff 读；edit_propose 把编辑意图经 domain 生成提案后
   走 propose，界面将来只是投影呈现；
-  create/propose/approve/apply/reject/render/cancel 写）。写工具一律带幂等键 +
+  create/propose/approve/apply/reject/render/cancel 写；生成履约：
+  generation_request 发请求单（关键帧未批不放行视频生成、超预算显式
+  拒绝）、fulfillment_deliver 回填冻结素材+出处+账本（幂等交付不
+  重复记账）、fulfillment_reject/cancel、keyframe_propose 把已交付
+  关键帧做成提案待审批）。审批记录绑定提案哈希+审批人+时间。写工具一律带幂等键 +
   前置 revision；渲染经注入的 RenderPort 执行（平台不认识具体 Provider），
   任务登记可取消并带进度。render 可带 variant / providerId / proposalId
   （提案预览渲染：模拟折叠后渲染，不落日志）；项目意见层锁定的 runtime
@@ -82,7 +93,10 @@ listVariants/resolveOpinions），其余值 import 即违规。
 技术选型见 ADR-011。禁止：界面状态成为真相、studio 独占功能。
 
 ## recipes（B 级）
-讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令。
+讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令；
+生成混排配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
+关键帧提案审批→生成镜头+代码镜头混排→多规格→QA。聊天中介通道无
+驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动。
 被 cli 与 studio 消费；TTS/渲染以端口注入（组合根组装），配方只组合
 公开能力（bus/engine 协商/账本），不加新原语、不认识具体 Provider 包。
 禁止：配方内藏第二份项目模型、绕过命令日志直接改状态。

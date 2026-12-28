@@ -30,11 +30,15 @@ import {
   edgeTtsProvenance,
 } from "@aircreach/air-reel-providers-edge-tts";
 import {
+  continueGeneratedRecipe,
   parseExplainerScript,
+  parseGeneratedScript,
   runExplainerFromFile,
   runExplainerRecipe,
+  runGeneratedFromFile,
   type ExplainerPorts,
   type ExplainerScript,
+  type GeneratedPorts,
 } from "@aircreach/air-reel-recipes";
 import { startStudioServer } from "@aircreach/air-reel-studio";
 import { probeDurationSeconds } from "./ffmpeg.js";
@@ -52,6 +56,8 @@ const USAGE =
   "用法: air-reel <init|recipe|apply|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
   "  init   <root> <projectId> <title> [width height]\n" +
   "  recipe <root> <script.json> [outputName]  讲解配方一条命令（脚本→分镜→配音→渲染→QA）\n" +
+  "  gen-recipe <root> <script.json> [outputName] 生成混排配方（聊天中介挂起待履约）\n" +
+  "  gen-resume <root> <projectId> [outputName]   外部交付/审批后继续生成闭环\n" +
   "  apply  <root> <projectId> <command.json>\n" +
   "  status <root> <projectId>\n" +
   "  cost   <root> <projectId>                 成本报告（账本实际/偏差/预算/区间）\n" +
@@ -202,6 +208,14 @@ function parseFlags(args: readonly string[]): {
   return { positional, flags };
 }
 
+/** 生成配方端口：无真生成 Provider 注册（聊天中介挂起，适配层履约）。 */
+function makeGeneratedPorts(
+  composition: Composition,
+  script: ExplainerScript,
+): GeneratedPorts {
+  return { ...makeRecipePorts(composition, script), generationProviders: [] };
+}
+
 async function main(argv: readonly string[]): Promise<void> {
   const [command, ...args] = argv;
   switch (command) {
@@ -241,6 +255,57 @@ async function main(argv: readonly string[]): Promise<void> {
       );
       console.log(JSON.stringify(report, null, 2));
       if (!report.renders.every((r) => r.qaPass)) process.exit(1);
+      return;
+    }
+    case "gen-recipe": {
+      const root = req(args[0], USAGE);
+      const scriptPath = req(args[1], USAGE);
+      const outputName = args[2];
+      const composition = makeComposition(root);
+      const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
+      const script = unwrap(parseGeneratedScript(raw));
+      const report = unwrap(
+        await runGeneratedFromFile(
+          composition.store, composition.bus, scriptPath,
+          makeGeneratedPorts(composition, script),
+          {
+            author: "air", approver: "air",
+            ...(outputName ? { outputName } : {}),
+            onStage: (stageName, detail) =>
+              console.error(`[gen-recipe] ${stageName}: ${detail}`),
+          },
+        ),
+      );
+      console.log(JSON.stringify(report, null, 2));
+      if (report.status === "completed" && !report.renders.every((r) => r.qaPass)) {
+        process.exit(1);
+      }
+      return;
+    }
+    case "gen-resume": {
+      const root = req(args[0], USAGE);
+      const projectId = req(args[1], USAGE);
+      const outputName = args[2];
+      const composition = makeComposition(root);
+      const report = unwrap(
+        await continueGeneratedRecipe(
+          composition.store, composition.bus,
+          makeGeneratedPorts(composition, {
+            projectId, title: projectId, seed: "resume", scenes: [],
+          }),
+          {
+            projectId: unwrap(parseProjectId(projectId)),
+            author: "air", approver: "air",
+            ...(outputName ? { outputName } : {}),
+            onStage: (stageName, detail) =>
+              console.error(`[gen-resume] ${stageName}: ${detail}`),
+          },
+        ),
+      );
+      console.log(JSON.stringify(report, null, 2));
+      if (report.status === "completed" && !report.renders.every((r) => r.qaPass)) {
+        process.exit(1);
+      }
       return;
     }
     case "apply": {

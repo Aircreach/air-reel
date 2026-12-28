@@ -53,6 +53,14 @@ export function negotiate(
         reason: `权利状态 ${provider.caps.rights} 不满足 commercial-confirmed 要求`,
       });
     } else if (
+      request.fulfillments !== undefined &&
+      !request.fulfillments.includes(provider.fulfillment)
+    ) {
+      rejected.push({
+        provider,
+        reason: `履约方式 ${provider.fulfillment} 不在允许集 ${request.fulfillments.join("/")}`,
+      });
+    } else if (
       request.licenseRequirement === "permissive-only" &&
       provider.caps.license.class !== "permissive"
     ) {

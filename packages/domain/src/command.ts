@@ -4,6 +4,7 @@ import {
   err,
   hashJson,
   ok,
+  parseAssetHash,
   parseCommandId,
   parseLayerId,
   parseProposalId,
@@ -107,6 +108,12 @@ export type ProposalStatus =
   | "invalidated";
 declare const proposalState: unique symbol;
 /** 幻影状态参数：未审批的提案在类型上无法 apply。 */
+/** 审批记录：绑定提案哈希 + 审批人 + 时间，哈希对不上审批无效（docs/08）。 */
+export interface ApprovalRecord {
+  readonly hash: AssetHash;
+  readonly approver: string;
+  readonly approvedAtMs: number;
+}
 export interface Proposal<S extends ProposalStatus = ProposalStatus> {
   readonly id: ProposalId;
   readonly baseRevision: number;
@@ -114,6 +121,7 @@ export interface Proposal<S extends ProposalStatus = ProposalStatus> {
   readonly commands: readonly Command[];
   readonly acceptedCommandIds: readonly CommandId[];
   readonly invalidReason?: string;
+  readonly approval?: ApprovalRecord;
   readonly status: S;
   readonly [proposalState]?: S;
 }
@@ -185,6 +193,24 @@ export function parseProposal(raw: unknown): Result<Proposal> {
   if (invalidReason !== undefined && typeof invalidReason !== "string") {
     return err({ kind: "validation", message: "invalidReason 必须是字符串" });
   }
+  let approval: ApprovalRecord | undefined;
+  if (r["approval"] !== undefined) {
+    const a = r["approval"] as Record<string, unknown> | null;
+    if (
+      !a || typeof a !== "object" || typeof a["approver"] !== "string" ||
+      a["approver"] === "" || typeof a["approvedAtMs"] !== "number" ||
+      !Number.isInteger(a["approvedAtMs"])
+    ) {
+      return err({ kind: "validation", message: "approval 形状不合法" });
+    }
+    const hash = parseAssetHash(a["hash"]);
+    if (!hash.ok) return hash;
+    approval = {
+      hash: hash.value,
+      approver: a["approver"] as string,
+      approvedAtMs: a["approvedAtMs"] as number,
+    };
+  }
   const status = r["status"];
   const statuses: readonly string[] = [
     "draft", "proposed", "approved", "partially-applied", "applied", "rejected", "invalidated",
@@ -199,6 +225,7 @@ export function parseProposal(raw: unknown): Result<Proposal> {
     commands,
     acceptedCommandIds,
     ...(invalidReason !== undefined ? { invalidReason } : {}),
+    ...(approval !== undefined ? { approval } : {}),
     status: status as ProposalStatus,
   });
 }

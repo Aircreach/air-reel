@@ -44,6 +44,11 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
   if (typeof p["estimateCost"] !== "function") return bad("estimateCost");
   if (typeof p["healthCheck"] !== "function") return bad("healthCheck");
   if (typeof p["mapError"] !== "function") return bad("mapError");
+  if (p["generate"] !== undefined && typeof p["generate"] !== "function") return bad("generate");
+  if (p["fulfillment"] === "automatic-api" && p["generate"] !== undefined &&
+      !(caps["mediaKinds"] as string[]).some((k) => k === "image" || k === "generated-video")) {
+    return bad("generate（非生成类 Provider 不许声明生成执行口）");
+  }
   return ok(raw as ProviderContract);
 }
 

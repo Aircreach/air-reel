@@ -24,6 +24,13 @@ export interface NarrationWord {
   readonly offsetTicks: number;
   readonly durationTicks: number;
 }
+export interface SceneGeneration {
+  readonly prompt: string;
+  readonly kind: VisualKind;
+  readonly characterIds: readonly string[];
+  /** true=先生成关键帧并经提案审批后才放行视频/图片生成请求。 */
+  readonly keyframe: boolean;
+}
 export interface Scene {
   readonly id: string;
   readonly title: string;
@@ -37,6 +44,9 @@ export interface Scene {
   readonly narrationWords?: readonly NarrationWord[];
   /** 配音文本已改、旧音频/词界失效，待重配音（不静默沿用）。 */
   readonly narrationStale?: boolean;
+  /** 生成镜头规格（与 visualAsset 成品分开：规格是意图，素材是冻结结果）。 */
+  readonly generation?: SceneGeneration;
+  readonly keyframeAsset?: AssetHash;
 }
 
 export interface TimelineClip {
@@ -149,6 +159,31 @@ export function projectScenes(
     }
     if ((withAssets.visualAsset === undefined) !== (withAssets.visualKind === undefined)) {
       return err({ kind: "validation", message: `scenes[${i}] visualAsset 与 visualKind 必须成对出现` });
+    }
+    const keyframeAsset = r["keyframeAsset"];
+    if (keyframeAsset !== undefined) {
+      const hash = parseAssetHash(keyframeAsset);
+      if (!hash.ok) return hash;
+      withAssets.keyframeAsset = hash.value;
+    }
+    const generation = r["generation"];
+    if (generation !== undefined) {
+      const g = asRecord(generation as JsonValue);
+      if (
+        !g || typeof g["prompt"] !== "string" || g["prompt"] === "" ||
+        (g["kind"] !== "image" && g["kind"] !== "video") ||
+        !Array.isArray(g["characterIds"]) ||
+        !g["characterIds"].every((c) => typeof c === "string" && c !== "") ||
+        typeof g["keyframe"] !== "boolean"
+      ) {
+        return err({ kind: "validation", message: `scenes[${i}].generation 形状不合法` });
+      }
+      withAssets.generation = {
+        prompt: g["prompt"] as string,
+        kind: g["kind"] as VisualKind,
+        characterIds: [...(g["characterIds"] as string[])],
+        keyframe: g["keyframe"] as boolean,
+      };
     }
     const stale = r["narrationStale"];
     if (stale !== undefined) {
@@ -401,7 +436,8 @@ export function parseEditIntent(raw: unknown): Result<EditIntent> {
   }
 }
 
-const sceneToJson = (scene: Scene): JsonValue => ({
+/** 场景→意见 JSON（编辑命令/生成回填共用同一序列化，防第二份形状）。 */
+export const sceneToOpinionJson = (scene: Scene): JsonValue => ({
   id: scene.id,
   title: scene.title,
   subtitle: scene.subtitle,
@@ -414,6 +450,10 @@ const sceneToJson = (scene: Scene): JsonValue => ({
     ? { narrationWords: scene.narrationWords.map((w) => ({ ...w })) }
     : {}),
   ...(scene.narrationStale !== undefined ? { narrationStale: scene.narrationStale } : {}),
+  ...(scene.generation
+    ? { generation: { ...scene.generation, characterIds: [...scene.generation.characterIds] } }
+    : {}),
+  ...(scene.keyframeAsset ? { keyframeAsset: scene.keyframeAsset } : {}),
 });
 
 function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<readonly Scene[]> {
@@ -470,6 +510,7 @@ function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<reado
       const cut = Math.min(subtitleChars.length,
         Math.round(subtitleChars.length * intent.atTick / scene.durationTicks));
       const { narrationAsset: _a, visualAsset: _v, visualKind: _k, narrationWords: _w, ...base } = scene;
+      const { generation: _g, keyframeAsset: _kf, ...secondBase } = base;
       const first: Scene = {
         ...base,
         subtitle: subtitleChars.slice(0, cut).join("") || scene.subtitle,
@@ -481,7 +522,7 @@ function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<reado
         narrationStale: true,
       };
       const second: Scene = {
-        ...base,
+        ...secondBase,
         id: intent.newSceneId,
         title: `${scene.title}（续）`,
         subtitle: subtitleChars.slice(cut).join("") || scene.subtitle,
@@ -578,7 +619,7 @@ export function generateEditProposal(
           scope,
           author: options.author,
           locksScope: false,
-          opinions: { [opinionKey]: current.map(sceneToJson) },
+          opinions: { [opinionKey]: current.map(sceneToOpinionJson) },
         },
       },
     });

@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-28",
+  "note": "假履约全链路：真 edge-tts 配音 + 真 HyperFrames/FFmpeg 渲染；生成交付为 ffmpeg 程序生成占位素材（非真生成），经聊天中介请求单交付回填",
+  "flow": [
+    "gen-recipe → awaiting-fulfillment（scene-2 keyframe 请求单，角色模板合成提示词）",
+    "fulfillment_deliver 关键帧 → keyframe_propose → approve（哈希+审批人 air+时间）→ apply（revision 4→5）",
+    "gen-resume → awaiting scene-2 visual（携带已审批关键帧参考）→ 交付",
+    "gen-resume → awaiting scene-3 visual → 交付",
+    "gen-resume → completed：混排回填 + base/vertical 双规格渲染"
+  ],
+  "renders": [
+    { "variant": null, "qaPass": true, "qa": "5/5", "durationTicks": 2040000,
+      "loudness": "-14.44 LUFS, TP -1.42 dBTP", "provenance": "6/6" },
+    { "variant": "vertical", "qaPass": true, "qa": "5/5" }
+  ],
+  "fulfillments": [
+    { "sceneId": "scene-2", "stage": "keyframe", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "scene-2", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "scene-3", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 }
+  ],
+  "ledger": { "entryCount": 25, "totalActualQuotaUnits": 75,
+    "actionKinds": ["narration", "generation-keyframe", "generation-visual", "render-scene", "concat", "qa"],
+    "overBudget": false },
+  "incremental": {
+    "change": "edit_propose 改 scene-3 字幕 → 审批 → 应用（revision 6→7）",
+    "executed": ["render:scene-3", "concat", "qa"],
+    "cached": ["render:scene-1", "render:scene-2"],
+    "qaPass": true
+  },
+  "replay": { "revision": 7,
+    "stateHash": "83ee3ab25a3776ce40a2b2eda346c5e486d6a81b539aaed56d20305346c84c62",
+    "replayEqual": true },
+  "bugFoundAndFixed": "竖屏 variant 混排 visual 镜头 SAR 不一致致 concat 失败，ffmpeg 视觉滤镜补 setsar=1",
+  "media": ".air-reel-generated/（gitignore，媒体不进仓）"
+}

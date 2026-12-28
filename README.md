@@ -43,8 +43,10 @@ curl -X POST localhost:8730/projects/dogfood/render \
   -d '{"outputName":"out.mp4","idempotencyKey":"r1","expectedRevision":1}'
 ```
 
-读工具 `status/preview/timeline/transcript/qa/cost_report/proposal_diff`；写工具
-`create_project/propose/edit_propose/approve/apply/reject/render/cancel` 一律带幂等键 +
+读工具 `status/preview/timeline/transcript/fulfillments/qa/cost_report/proposal_diff`；写工具
+`create_project/propose/edit_propose/approve/apply/reject/render/cancel` 与生成履约
+`generation_request/fulfillment_deliver/fulfillment_reject/fulfillment_cancel/keyframe_propose`
+一律带幂等键 +
 前置 revision，重复调用不重复花钱。`apply` 带 `acceptedCommandIds`
 即部分接受：剩余命令自动重验，冲突标记失效。`render` 可带
 `variant/providerId/proposalId/licenseRequirement/rightsRequirement`
@@ -113,8 +115,17 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 - 真 TTS 配音（词级边界、重试、错误分类、代理/CA）、代码/图片/视频
   镜头混排、LUFS 测量与 loudnorm 归一化进 QA、增量渲染、日志回放。
 - HTTP + MCP 工具面、提案部分接受、渲染任务取消。
+- 三期生成闭环后端（证据 `docs/phase3-generation-acceptance.md`、
+  `examples/generated/evidence.json`）：聊天中介履约请求单状态机
+  （挂起/交付回填/超时取消/幂等）、角色一致性意见、关键帧先批
+  （提案审批绑定哈希+审批人+时间，未批不生成）、生成混排配方
+  （`gen-recipe`/`gen-resume`，无驱动挂起 awaiting）、生成成本进
+  账本配额维、超预算显式拒绝；双假 Provider 契约证明零核心改动。
 
 尚未做 / 已知边界：
+
+- 真生成未跑：三期验收交付为程序生成占位素材；聊天中介真履约待
+  适配层在聊天里生成后回填，自动 API 生成 Provider 未接（需账号/Key）。
 
 - UI 后置（Air 决定，ADR-014）：Studio 只有 Storyboard 视图且样子未改，
   Timeline/Transcript 前端未做（后端投影/命令/工具面已备，不冒充三视图）。
@@ -143,7 +154,8 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 - `docs/spike-2026-12-28.md` 探针实测；`docs/phase1-acceptance.md` 一期骨架验收；
   `docs/productization-2026-12-28.md` 产品化补齐验收与自审；
   `docs/phase2-acceptance.md` 二期验收与自审；
-  `docs/backend-views-acceptance.md` Timeline/Transcript 后端地基验收。
+  `docs/backend-views-acceptance.md` Timeline/Transcript 后端地基验收；
+  `docs/phase3-generation-acceptance.md` 三期生成闭环后端验收。
 - `AGENTS.md` 开发铁律，任何在此仓库工作的 Agent 先读它。
 
 ## 许可证

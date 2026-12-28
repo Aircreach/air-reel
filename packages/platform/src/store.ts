@@ -22,6 +22,8 @@ import {
   type ProjectMeta,
   type Proposal,
   parseProposal,
+  parseFulfillmentRecord,
+  type FulfillmentRecord,
 } from "@aircreach/air-reel-domain";
 
 const ioErr = <T>(e: unknown): Result<T> =>
@@ -261,6 +263,32 @@ export class FileStore {
       return ok(entries);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return ok([]);
+      return ioErr(e);
+    }
+  }
+  /** 生成履约单登记表（生产状态，ADR-015）：读回逐条运行时校验。 */
+  async readFulfillments(id: ProjectId): Promise<Result<readonly FulfillmentRecord[]>> {
+    const raw = await this.readJsonArray(id, "fulfillments.json");
+    if (!raw.ok) return raw;
+    const out: FulfillmentRecord[] = [];
+    for (const item of raw.value) {
+      const parsed = parseFulfillmentRecord(item);
+      if (!parsed.ok) return parsed;
+      out.push(parsed.value);
+    }
+    return ok(out);
+  }
+  async writeFulfillments(
+    id: ProjectId,
+    records: readonly FulfillmentRecord[],
+  ): Promise<Result<void>> {
+    try {
+      await writeFile(
+        join(this.projectDir(id), "fulfillments.json"),
+        JSON.stringify(records, null, 2),
+      );
+      return ok(undefined);
+    } catch (e) {
       return ioErr(e);
     }
   }

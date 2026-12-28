@@ -5,8 +5,13 @@
 import { access } from "node:fs/promises";
 import {
   err,
+  hashBytes,
   hashJson,
   ok,
+  parseAssetHash,
+  parseCommandId,
+  parseLayerId,
+  parseProposalId,
   type CommandId,
   type JsonValue,
   type ProjectId,
@@ -33,11 +38,32 @@ import {
   stateHash,
   summarizeLedger,
   zeroCost,
+  cancelRecord,
+  checkKeyframeGate,
+  composeGenerationPrompt,
+  expireRecord,
+  fulfillRecord,
+  generationPromptHash,
+  projectCharacters,
+  projectKeyframes,
+  rejectRecord,
+  sceneToOpinionJson,
+  type CostVector,
   type EditIntent,
+  type FulfillmentRecord,
+  type GenerationDelivery,
+  type GenerationRequest,
+  type GenerationStage,
+  type Layer,
   type ProjectMeta,
   type Proposal,
   type Scene,
 } from "@aircreach/air-reel-domain";
+import {
+  cheapestPolicy,
+  negotiate,
+  type ProviderContract,
+} from "@aircreach/air-reel-engine";
 import type { CommandBus } from "./bus.js";
 import type { FileStore, JobRecord } from "./store.js";
 
@@ -75,6 +101,10 @@ export type RenderPort = (
 
 export interface ServicePorts {
   readonly render?: RenderPort;
+  /** 生成 Provider 注册表（组合根注入）；缺省时请求单按聊天中介挂起。 */
+  readonly generationProviders?: readonly ProviderContract[];
+  /** 时钟注入（履约超时/审批时刻）；缺省 Date.now。 */
+  readonly now?: () => number;
 }
 
 const proposalSummary = (p: Proposal): JsonValue => ({
@@ -86,6 +116,48 @@ const proposalSummary = (p: Proposal): JsonValue => ({
   pendingCommandIds: p.commands.map((c) => c.id),
   acceptedCommandIds: [...p.acceptedCommandIds],
   ...(p.invalidReason !== undefined ? { invalidReason: p.invalidReason } : {}),
+  ...(p.approval !== undefined
+    ? { approval: { hash: p.approval.hash, approver: p.approval.approver, approvedAtMs: p.approval.approvedAtMs } }
+    : {}),
+});
+
+const fulfillmentSummary = (r: FulfillmentRecord): JsonValue => ({
+  id: r.request.id,
+  status: r.status,
+  sceneId: r.request.sceneId,
+  stage: r.request.stage,
+  mediaKind: r.request.mediaKind,
+  providerId: r.request.providerId,
+  fulfillment: r.request.fulfillment,
+  prompt: r.request.prompt,
+  negativePrompt: r.request.negativePrompt,
+  promptHash: r.request.promptHash,
+  durationTicks: r.request.durationTicks,
+  width: r.request.width,
+  height: r.request.height,
+  referenceAssets: [...r.request.referenceAssets],
+  characterIds: [...r.request.characterIds],
+  ...(r.request.keyframeAsset ? { keyframeAsset: r.request.keyframeAsset } : {}),
+  seed: r.request.seed,
+  estimate: { ...r.request.estimate },
+  baseRevision: r.request.baseRevision,
+  createdAtMs: r.request.createdAtMs,
+  expiresAtMs: r.request.expiresAtMs,
+  ...(r.status === "fulfilled"
+    ? {
+        delivery: {
+          assetHash: r.delivery.assetHash,
+          mediaType: r.delivery.mediaType,
+          byteLength: r.delivery.byteLength,
+          deliveredBy: r.delivery.deliveredBy,
+          deliveredAtMs: r.delivery.deliveredAtMs,
+          provenance: JSON.parse(JSON.stringify(r.delivery.provenance)) as JsonValue,
+        },
+      }
+    : {}),
+  ...(r.status === "rejected" ? { reason: r.reason, rejectedBy: r.rejectedBy } : {}),
+  ...(r.status === "cancelled" ? { reason: r.reason, cancelledBy: r.cancelledBy } : {}),
+  ...(r.status === "expired" ? { expiredAtMs: r.expiredAtMs } : {}),
 });
 const jobSummary = (j: JobRecord): JsonValue => ({
   id: j.id,
@@ -114,6 +186,10 @@ export class AirReelService {
     private readonly bus: CommandBus,
     private readonly ports: ServicePorts,
   ) {}
+
+  private now(): number {
+    return this.ports.now ? this.ports.now() : Date.now();
+  }
 
   // ---- 读工具 ----
   async status(id: ProjectId): Promise<Result<JsonValue>> {
@@ -150,6 +226,9 @@ export class AirReelService {
       overBudget: budgetVerdict ? budgetVerdict.overBudget : false,
       proposals: proposals.value.map(proposalSummary),
       jobs: jobs.value.map(jobSummary),
+      pendingFulfillments: (await this.sweepFulfillments(id)).filter(
+        (r) => r.status === "requested",
+      ).length,
     });
   }
 
@@ -578,15 +657,20 @@ export class AirReelService {
     expectedHash: string,
     idempotencyKey: string,
     expectedRevision: number,
+    approver = "local-user",
+    approvedAtMs?: number,
   ): Promise<Result<JsonValue>> {
     return this.idempotent(
       id,
       idempotencyKey,
-      { tool: "approve", proposal: proposalId, expectedHash, expectedRevision },
+      { tool: "approve", proposal: proposalId, expectedHash, expectedRevision, approver },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
-        const approved = await this.bus.approve(id, proposalId, expectedHash);
+        const approved = await this.bus.approve(id, proposalId, expectedHash, {
+          approver,
+          approvedAtMs: approvedAtMs ?? this.now(),
+        });
         return approved.ok
           ? ok({ proposal: proposalSummary(approved.value), revision: expectedRevision })
           : approved;
@@ -792,6 +876,519 @@ export class AirReelService {
         });
       },
     );
+  }
+
+
+  // ---- 生成履约（ADR-015）：请求单挂起、交付回填、关键帧门 ----
+  /** 懒过期扫：requested 超 expiresAtMs → expired 并落盘（超时语义）。 */
+  async sweepFulfillments(id: ProjectId): Promise<readonly FulfillmentRecord[]> {
+    const records = await this.store.readFulfillments(id);
+    if (!records.ok) return [];
+    const now = this.now();
+    const swept = records.value.map((r) => expireRecord(r, now));
+    if (swept.some((r, i) => r !== records.value[i])) {
+      await this.store.writeFulfillments(id, swept);
+    }
+    return swept;
+  }
+
+  async fulfillments(
+    id: ProjectId,
+    status?: string | null,
+  ): Promise<Result<JsonValue>> {
+    const state = await this.bus.state(id);
+    if (!state.ok) return state;
+    const records = await this.sweepFulfillments(id);
+    const filtered = status ? records.filter((r) => r.status === status) : records;
+    return ok({
+      project: id,
+      revision: state.value.revision,
+      fulfillments: filtered.map(fulfillmentSummary),
+      pending: records.filter((r) => r.status === "requested").length,
+    });
+  }
+
+  /**
+   * 发生成请求单：协商选 Provider（权利/许可/履约方式硬过滤、健康降级
+   * 留痕）、关键帧门、预算门（账本实际+待履约预估+本单预估超预算显式
+   * 拒绝）。同场景同阶段同提示词已有待履约单则返回既有单，不重复花钱。
+   */
+  async requestGeneration(
+    id: ProjectId,
+    input: {
+      readonly sceneId: string;
+      readonly stage: GenerationStage;
+      readonly providerId?: string;
+      readonly variant?: string | null;
+      readonly ttlMs?: number;
+      readonly rightsRequirement?: "any" | "commercial-confirmed";
+      readonly licenseRequirement?: "any" | "permissive-only";
+      readonly fulfillments?: readonly ("automatic-api" | "chat-mediated" | "manual-upload")[];
+    },
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    return this.idempotent(
+      id,
+      idempotencyKey,
+      {
+        tool: "generation_request", sceneId: input.sceneId, stage: input.stage,
+        providerId: input.providerId ?? null, variant: input.variant ?? null,
+        expectedRevision,
+      },
+      async () => {
+        const revision = await this.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const state = await this.bus.state(id);
+        if (!state.ok) return state;
+        const scenes = projectScenes(state.value, input.variant ?? null);
+        if (!scenes.ok) return scenes;
+        const scene = scenes.value.find((s) => s.id === input.sceneId);
+        if (!scene) return err({ kind: "not-found", message: `场景不存在: ${input.sceneId}` });
+        if (!scene.generation) {
+          return err({ kind: "validation", message: `场景 ${scene.id} 没有 generation 规格` });
+        }
+        if (input.stage === "keyframe" && !scene.generation.keyframe) {
+          return err({
+            kind: "validation",
+            message: `场景 ${scene.id} 未声明 keyframe=true，不需要关键帧请求`,
+          });
+        }
+        const characters = projectCharacters(state.value);
+        if (!characters.ok) return characters;
+        const composed = composeGenerationPrompt(scene, characters.value);
+        if (!composed.ok) return composed;
+        let keyframeAsset: GenerationRequest["keyframeAsset"];
+        if (input.stage === "visual") {
+          const gate = checkKeyframeGate(state.value, scene, composed.value);
+          if (!gate.ok) return gate;
+          keyframeAsset = gate.value?.assetHash;
+        }
+        const spec = projectVariant(state.value, input.variant ?? null);
+        if (!spec.ok) return spec;
+        const mediaKind = input.stage === "keyframe"
+          ? "image" as const
+          : scene.generation.kind === "video" ? "generated-video" as const : "image" as const;
+        // Provider 选择：注入注册表时协商+健康降级；未注入且指定 providerId
+        // 时按聊天中介挂起（适配层履约），不假装自动。
+        const providers = this.ports.generationProviders ?? [];
+        let providerId: string;
+        let fulfillment: GenerationRequest["fulfillment"];
+        let estimate: CostVector;
+        const attempts: { providerId: string; outcome: string; detail: string }[] = [];
+        if (providers.length === 0) {
+          if (!input.providerId) {
+            return err({
+              kind: "capability",
+              message: "本进程未注入生成 Provider 注册表：请指定 providerId 按聊天中介挂起，或由组合根注入",
+            });
+          }
+          providerId = input.providerId;
+          fulfillment = "chat-mediated";
+          estimate = { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 };
+        } else {
+          const pool = input.providerId
+            ? providers.filter((p) => p.id === input.providerId)
+            : providers;
+          if (input.providerId && pool.length === 0) {
+            return err({ kind: "not-found", message: `生成 Provider 不存在: ${input.providerId}` });
+          }
+          const result = negotiate(
+            {
+              mediaKind,
+              width: spec.value.canvas.width,
+              height: spec.value.canvas.height,
+              rightsRequirement: input.rightsRequirement ?? "any",
+              licenseRequirement: input.licenseRequirement ?? "any",
+              ...(input.fulfillments ? { fulfillments: input.fulfillments } : {}),
+            },
+            pool,
+            cheapestPolicy,
+          );
+          let chosen: ProviderContract | null = null;
+          for (const candidate of result.feasible) {
+            const health = await candidate.healthCheck();
+            if (health.kind === "down") {
+              attempts.push({ providerId: candidate.id, outcome: "unhealthy", detail: health.detail });
+              continue;
+            }
+            attempts.push({ providerId: candidate.id, outcome: "selected", detail: health.kind });
+            chosen = candidate;
+            break;
+          }
+          if (!chosen) {
+            return err({
+              kind: "provider",
+              message:
+                `无可行生成通道（${mediaKind}）: ` +
+                JSON.stringify({
+                  rejected: result.rejected.map((r) => ({ id: r.provider.id, reason: r.reason })),
+                  attempts,
+                }),
+            });
+          }
+          providerId = chosen.id;
+          fulfillment = chosen.fulfillment;
+          estimate = chosen.estimateCost({
+            sceneId: scene.id, stage: input.stage, mediaKind,
+            durationTicks: scene.durationTicks,
+          });
+        }
+        const promptHash = generationPromptHash(composed.value);
+        const records = await this.sweepFulfillments(id);
+        const existing = records.find(
+          (r) => r.status === "requested" && r.request.sceneId === scene.id &&
+            r.request.stage === input.stage && r.request.promptHash === promptHash &&
+            r.request.providerId === providerId,
+        );
+        if (existing) {
+          return ok({
+            fulfillment: fulfillmentSummary(existing),
+            revision: expectedRevision,
+            deduplicated: true,
+            attempts,
+          });
+        }
+        // 预算门：账本实际 + 待履约预估 + 本单预估，任一维超预算显式拒绝。
+        const budget = projectBudget(state.value);
+        if (!budget.ok) return budget;
+        if (budget.value) {
+          const ledger = await this.store.readLedger(id);
+          if (!ledger.ok) return ledger;
+          let committed = summarizeLedger(ledger.value).totalActual;
+          for (const r of records) {
+            if (r.status === "requested") committed = addCost(committed, r.request.estimate);
+          }
+          const projected = addCost(committed, estimate);
+          const verdict = judgeBudget(budget.value, projected);
+          if (verdict.overBudget) {
+            return err({
+              kind: "capability",
+              message:
+                `超预算拒绝发单：维度 ${verdict.exceededDimensions.join(",")} ` +
+                `预计累计 ${JSON.stringify(projected)} > 预算 ${JSON.stringify(budget.value)}；` +
+                `请提高预算意见或减少生成请求`,
+            });
+          }
+        }
+        const now = this.now();
+        const ticket: GenerationRequest = {
+          id: `gen-${hashJson({ project: id, key: idempotencyKey }).slice(0, 16)}`,
+          sceneId: scene.id,
+          stage: input.stage,
+          mediaKind,
+          prompt: composed.value.prompt,
+          negativePrompt: composed.value.negativePrompt,
+          promptHash,
+          durationTicks: scene.durationTicks,
+          width: spec.value.canvas.width,
+          height: spec.value.canvas.height,
+          referenceAssets: [
+            ...composed.value.referenceAssets,
+            ...(keyframeAsset && !composed.value.referenceAssets.includes(keyframeAsset)
+              ? [keyframeAsset]
+              : []),
+          ],
+          characterIds: [...scene.generation.characterIds],
+          characterFingerprint: composed.value.characterFingerprint,
+          ...(keyframeAsset ? { keyframeAsset } : {}),
+          seed: state.value.meta.seed,
+          providerId,
+          fulfillment,
+          estimate,
+          baseRevision: expectedRevision,
+          createdAtMs: now,
+          expiresAtMs: now + (input.ttlMs ?? 86_400_000),
+        };
+        const record: FulfillmentRecord = { status: "requested", request: ticket };
+        const written = await this.store.writeFulfillments(id, [...records, record]);
+        if (!written.ok) return written;
+        return ok({
+          fulfillment: fulfillmentSummary(record),
+          revision: expectedRevision,
+          deduplicated: false,
+          attempts,
+        });
+      },
+    );
+  }
+
+  /**
+   * 交付回填：结果冻结为内容寻址素材 + 出处（提示词/参数/成本）+ 账本。
+   * 幂等交付（同键同素材）返回原记录，不重复登记素材、不重复记账。
+   */
+  async deliverFulfillment(
+    id: ProjectId,
+    fulfillmentId: string,
+    input: {
+      readonly bytesBase64?: string;
+      readonly assetHash?: string;
+      readonly mediaType?: string;
+      readonly license: string;
+      readonly deliveredBy: string;
+      readonly cost?: CostVector;
+      readonly params?: Readonly<Record<string, string>>;
+    },
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    return this.idempotent(
+      id,
+      idempotencyKey,
+      {
+        tool: "fulfillment_deliver", fulfillmentId,
+        assetHash: input.assetHash ?? null,
+        bytesHash: input.bytesBase64
+          ? hashBytes(Buffer.from(input.bytesBase64, "base64"))
+          : null,
+        expectedRevision,
+      },
+      async () => {
+        const revision = await this.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const records = await this.sweepFulfillments(id);
+        const record = records.find((r) => r.request.id === fulfillmentId);
+        if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
+        let bytes: Uint8Array | null = null;
+        let assetHash: GenerationDelivery["assetHash"];
+        let mediaType: string;
+        let byteLength: number;
+        if (input.bytesBase64) {
+          bytes = Buffer.from(input.bytesBase64, "base64");
+          if (bytes.length === 0) {
+            return err({ kind: "validation", message: "交付字节为空（base64 不合法或为空）" });
+          }
+          if (!input.mediaType) {
+            return err({ kind: "validation", message: "字节交付必须带 mediaType" });
+          }
+          assetHash = hashBytes(bytes);
+          mediaType = input.mediaType;
+          byteLength = bytes.length;
+        } else if (input.assetHash) {
+          const parsed = parseAssetHash(input.assetHash);
+          if (!parsed.ok) return parsed;
+          const assets = await this.bus.assets(id);
+          if (!assets.ok) return assets;
+          const asset = assets.value.find((a) => a.hash === parsed.value);
+          if (!asset) {
+            return err({
+              kind: "not-found",
+              message: `素材 ${parsed.value} 未登记：先登记出处或用字节交付`,
+            });
+          }
+          assetHash = asset.hash;
+          mediaType = asset.mediaType;
+          byteLength = asset.byteLength;
+        } else {
+          return err({ kind: "validation", message: "交付必须带 bytesBase64 或 assetHash" });
+        }
+        const cost = input.cost ?? record.request.estimate;
+        const delivery: GenerationDelivery = {
+          assetHash,
+          mediaType,
+          byteLength,
+          provenance: {
+            source: record.request.providerId,
+            license: input.license,
+            generator: record.request.providerId,
+            prompt: record.request.prompt,
+            seed: record.request.seed,
+            params: {
+              requestId: record.request.id,
+              sceneId: record.request.sceneId,
+              stage: record.request.stage,
+              mediaKind: record.request.mediaKind,
+              promptHash: record.request.promptHash,
+              negativePrompt: record.request.negativePrompt,
+              characterIds: record.request.characterIds.join(","),
+              fulfillment: record.request.fulfillment,
+              ...(input.params ?? {}),
+            },
+            cost,
+          },
+          deliveredBy: input.deliveredBy,
+          deliveredAtMs: this.now(),
+          idempotencyKey,
+        };
+        const transitioned = fulfillRecord(record, delivery);
+        if (!transitioned.ok) return transitioned;
+        const alreadyFulfilled = record.status === "fulfilled";
+        if (!alreadyFulfilled) {
+          if (bytes) {
+            const put = await this.store.putBlob(bytes);
+            if (!put.ok) return put;
+          }
+          const registered = await this.bus.registerAsset(id, {
+            hash: assetHash, mediaType, byteLength, provenance: delivery.provenance,
+          });
+          if (!registered.ok) return registered;
+          const ledger = await this.store.readLedger(id);
+          if (!ledger.ok) return ledger;
+          const ledgerId = `ledger-${record.request.id}`;
+          if (!ledger.value.some((e) => e.id === ledgerId)) {
+            const appended = await this.store.appendLedger(id, {
+              id: ledgerId,
+              actionKind: `generation-${record.request.stage}`,
+              providerId: record.request.providerId,
+              sceneId: record.request.sceneId,
+              estimate: record.request.estimate,
+              actual: cost,
+              estimateSource: "provider-estimate",
+              outcome: "succeeded",
+              recordedAtMs: this.now(),
+              detail: `fulfillment ${record.request.id} ${record.request.mediaKind} quota=${cost.quotaUnits}`,
+            });
+            if (!appended.ok) return appended;
+          }
+          const written = await this.store.writeFulfillments(
+            id,
+            records.map((r) => (r.request.id === fulfillmentId ? transitioned.value : r)),
+          );
+          if (!written.ok) return written;
+        }
+        return ok({
+          fulfillment: fulfillmentSummary(transitioned.value),
+          revision: expectedRevision,
+          deduplicated: alreadyFulfilled,
+        });
+      },
+    );
+  }
+
+  async rejectFulfillment(
+    id: ProjectId,
+    fulfillmentId: string,
+    reason: string,
+    rejectedBy: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    return this.transitionFulfillment(id, fulfillmentId, idempotencyKey, expectedRevision,
+      "fulfillment_reject",
+      (record) => rejectRecord(record, reason, rejectedBy, this.now()));
+  }
+
+  async cancelFulfillment(
+    id: ProjectId,
+    fulfillmentId: string,
+    reason: string,
+    cancelledBy: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    return this.transitionFulfillment(id, fulfillmentId, idempotencyKey, expectedRevision,
+      "fulfillment_cancel",
+      (record) => cancelRecord(record, reason, cancelledBy, this.now()));
+  }
+
+  private async transitionFulfillment(
+    id: ProjectId,
+    fulfillmentId: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+    tool: string,
+    transition: (record: FulfillmentRecord) => Result<FulfillmentRecord>,
+  ): Promise<Result<JsonValue>> {
+    return this.idempotent(
+      id,
+      idempotencyKey,
+      { tool, fulfillmentId, expectedRevision },
+      async () => {
+        const revision = await this.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const records = await this.sweepFulfillments(id);
+        const record = records.find((r) => r.request.id === fulfillmentId);
+        if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
+        const next = transition(record);
+        if (!next.ok) return next;
+        const written = await this.store.writeFulfillments(
+          id,
+          records.map((r) => (r.request.id === fulfillmentId ? next.value : r)),
+        );
+        if (!written.ok) return written;
+        return ok({ fulfillment: fulfillmentSummary(next.value), revision: expectedRevision });
+      },
+    );
+  }
+
+  /**
+   * 关键帧提案：已交付关键帧 → 提案（keyframes 意见 + 场景 keyframeAsset）。
+   * 审批（绑定哈希+审批人+时间）与应用走既有 approve/apply；拒绝后
+   * 改提示词重提新关键帧请求（旧单保留审计）。
+   */
+  async keyframePropose(
+    id: ProjectId,
+    fulfillmentId: string,
+    author: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+  ): Promise<Result<JsonValue>> {
+    const records = await this.sweepFulfillments(id);
+    const record = records.find((r) => r.request.id === fulfillmentId);
+    if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
+    if (record.status !== "fulfilled" || record.request.stage !== "keyframe") {
+      return err({
+        kind: "conflict",
+        message: `履约单 ${fulfillmentId} 状态 ${record.status}/${record.request.stage}，只有已交付关键帧可提案审批`,
+      });
+    }
+    const state = await this.bus.state(id);
+    if (!state.ok) return state;
+    const scenes = projectScenes(state.value);
+    if (!scenes.ok) return scenes;
+    const existing = projectKeyframes(state.value);
+    if (!existing.ok) return existing;
+    const keyframes: Record<string, JsonValue> = {};
+    for (const [sceneId, kf] of existing.value) {
+      keyframes[sceneId] = {
+        assetHash: kf.assetHash, requestId: kf.requestId, promptHash: kf.promptHash,
+      };
+    }
+    keyframes[record.request.sceneId] = {
+      assetHash: record.delivery.assetHash,
+      requestId: record.request.id,
+      promptHash: record.request.promptHash,
+    };
+    const nextScenes = scenes.value.map((s) =>
+      s.id === record.request.sceneId
+        ? { ...s, keyframeAsset: record.delivery.assetHash }
+        : s,
+    );
+    const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
+    const proposalId = parseProposalId(`prop-keyframe-${suffix}`);
+    if (!proposalId.ok) return proposalId;
+    const commandId = parseCommandId(`keyframe-${suffix}-cmd-1`);
+    if (!commandId.ok) return commandId;
+    const layerId = parseLayerId(`keyframe-${suffix}-layer-1`);
+    if (!layerId.ok) return layerId;
+    const layer: Layer = {
+      id: layerId.value,
+      strength: Math.max(0, ...state.value.layers.map((l) => l.strength)) + 10,
+      scope: "generation",
+      author,
+      locksScope: false,
+      opinions: {
+        keyframes,
+        scenes: nextScenes.map(sceneToOpinionJson),
+      },
+    };
+    const proposal: Proposal<"proposed"> = {
+      id: proposalId.value,
+      baseRevision: expectedRevision,
+      author,
+      commands: [{
+        id: commandId.value,
+        expectedRevision,
+        author,
+        reason: `关键帧审批：场景 ${record.request.sceneId} 素材 ${record.delivery.assetHash}`,
+        scope: "generation",
+        reversibility: "reversible",
+        body: { kind: "add-layer", layer },
+      }],
+      acceptedCommandIds: [],
+      status: "proposed",
+    };
+    return this.propose(id, proposal, idempotencyKey, expectedRevision);
   }
 
   /** 等待本进程任务完成（CLI/测试用；跨进程请轮询 status）。 */

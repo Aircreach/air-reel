@@ -15,6 +15,7 @@ import {
   proposalHash,
   stateHash,
   validateAsset,
+  type ApprovalRecord,
   type Asset,
   type Command,
   type ProjectMeta,
@@ -74,6 +75,7 @@ export class CommandBus {
     id: ProjectId,
     proposalId: ProposalId,
     expectedHash: string,
+    approval?: Omit<ApprovalRecord, "hash">,
   ): Promise<Result<Proposal<"approved">>> {
     const proposals = await this.store.readProposals(id);
     if (!proposals.ok) return proposals;
@@ -92,6 +94,9 @@ export class CommandBus {
       commands: target.commands,
       acceptedCommandIds: target.acceptedCommandIds,
       status: "approved",
+      ...(approval
+        ? { approval: { hash: proposalHash(target), ...approval } }
+        : {}),
     };
     const written = await this.store.writeProposals(
       id,

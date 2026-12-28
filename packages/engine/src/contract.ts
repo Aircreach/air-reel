@@ -3,7 +3,7 @@
 // 权利状态进 caps 而非文档注释：协商机制据此硬过滤，商用导出不可能静默
 // 用上权利未明示的通道（消灭"靠人记得换通道"这类流程错误）。
 import type { CapabilityKind, CoreError, JsonValue } from "@aircreach/air-reel-core";
-import type { CostVector } from "@aircreach/air-reel-domain";
+import type { CostVector, GenerationRequest } from "@aircreach/air-reel-domain";
 
 export type Determinism = "deterministic" | "seeded" | "generative";
 export type Fulfillment = "automatic-api" | "chat-mediated" | "manual-upload";
@@ -66,6 +66,19 @@ export interface CodeSceneInput {
   readonly layout: import("./layout.js").SceneLayout;
 }
 
+/**
+ * 自动 API 生成的交付输入：字节 + 媒体类型 + 实际成本 + 许可声明。
+ * 聊天中介/人工上传 Provider 不实现 generate——履约经请求单挂起交付，
+ * 不假装自动（ADR-015）。出处其余字段由平台凭请求单组装。
+ */
+export interface GenerationOutput {
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+  readonly license: string;
+  readonly cost: CostVector;
+  readonly params?: Readonly<Record<string, string>>;
+}
+
 export interface ProviderContract {
   readonly id: string;
   readonly caps: ProviderCaps;
@@ -78,6 +91,13 @@ export interface ProviderContract {
   readonly healthCheck: () => Promise<HealthStatus>;
   /** 错误分类映射：Provider 私有错误 → 平台 CoreError，不泄漏私有形状。 */
   readonly mapError: (error: unknown) => CoreError;
+  /** 仅 automatic-api 生成 Provider 实现；其余履约方式缺省即挂起交付。 */
+  readonly generate?: (
+    request: GenerationRequest,
+  ) => Promise<
+    | { readonly ok: true; readonly value: GenerationOutput }
+    | { readonly ok: false; readonly error: unknown }
+  >;
 }
 
 export type HealthStatus =
@@ -104,4 +124,6 @@ export interface RenderRequest {
   readonly rightsRequirement: RightsRequirement;
   /** 许可要求必填：同上，下游组织可一键排除受限许可通道。 */
   readonly licenseRequirement: LicenseRequirement;
+  /** 履约方式过滤（可选）：如只要 automatic-api 同步生成，或只要聊天中介。 */
+  readonly fulfillments?: readonly Fulfillment[];
 }

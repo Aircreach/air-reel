@@ -1,0 +1,820 @@
+// generated 配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
+// 关键帧提案审批→生成镜头+代码镜头混排→多规格→QA（ADR-015）。
+// 配方是组合不是新原语：生成经 platform service 工具面（与 HTTP/MCP
+// 同一语义），Provider 以端口注入，配方不认识具体生成服务。
+// 聊天中介通道：有 fulfillmentDriver（适配层注入）则同步履约；无驱动
+// 返回 awaiting-fulfillment，外部经工具面交付+审批后 resume 继续，
+// 不假装自动、不阻塞进程等聊天。
+import { readFile } from "node:fs/promises";
+import { dirname, extname, join, resolve } from "node:path";
+import {
+  err,
+  frameRate,
+  hashJson,
+  ok,
+  parseLayerId,
+  parseProjectId,
+  parseSeed,
+  quantizeUpToFrame,
+  ticksPerFrame,
+  type JsonValue,
+  type ProjectId,
+  type Result,
+  type Tick,
+} from "@aircreach/air-reel-core";
+import {
+  checkKeyframeGate,
+  composeGenerationPrompt,
+  listVariants,
+  projectCharacters,
+  projectScenes,
+  sceneToOpinionJson,
+  stateHash,
+  type Command,
+  type CostVector,
+  type FulfillmentRecord,
+  type GenerationRequest,
+  type Layer,
+  type ProjectMeta,
+} from "@aircreach/air-reel-domain";
+import type { ProviderContract } from "@aircreach/air-reel-engine";
+import {
+  AirReelService,
+  type CommandBus,
+  type FileStore,
+} from "@aircreach/air-reel-platform";
+import type {
+  ExplainerPorts,
+  ExplainerScene,
+  ExplainerScript,
+  ExplainerVariant,
+} from "./explainer.js";
+import { parseExplainerScript } from "./explainer.js";
+
+export interface GeneratedCharacter {
+  readonly id: string;
+  readonly name: string;
+  readonly referenceFiles?: readonly {
+    readonly file: string;
+    readonly source: string;
+    readonly license: string;
+  }[];
+  readonly promptTemplate: string;
+  readonly negativePrompt: string;
+}
+export interface GeneratedScene extends ExplainerScene {
+  readonly generation?: {
+    readonly prompt: string;
+    readonly kind: "image" | "video";
+    readonly characterIds: readonly string[];
+    readonly keyframe: boolean;
+  };
+}
+export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
+  readonly characters?: readonly GeneratedCharacter[];
+  readonly scenes: readonly GeneratedScene[];
+  /** 指定生成 Provider；省略=协商选择。 */
+  readonly generationProviderId?: string;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 脚本校验：基础字段复用讲解配方解析，生成/角色字段在此增量校验。 */
+export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
+  const base = parseExplainerScript(raw);
+  if (!base.ok) return base;
+  if (!isRecord(raw)) return err({ kind: "validation", message: "script 必须是对象" });
+  const rawScenes = raw["scenes"] as Record<string, unknown>[];
+  const scenes: GeneratedScene[] = [];
+  for (const [i, scene] of base.value.scenes.entries()) {
+    const g = rawScenes[i]?.["generation"];
+    if (g === undefined) {
+      scenes.push(scene);
+      continue;
+    }
+    if (
+      !isRecord(g) || typeof g["prompt"] !== "string" || g["prompt"] === "" ||
+      (g["kind"] !== "image" && g["kind"] !== "video") ||
+      !Array.isArray(g["characterIds"]) ||
+      !g["characterIds"].every((c) => typeof c === "string" && c !== "") ||
+      typeof g["keyframe"] !== "boolean"
+    ) {
+      return err({ kind: "validation", message: `scenes[${i}].generation 形状不合法` });
+    }
+    if (scene.visual) {
+      return err({
+        kind: "validation",
+        message: `scenes[${i}] visual 与 generation 二选一（成品素材或生成规格）`,
+      });
+    }
+    scenes.push({
+      ...scene,
+      generation: {
+        prompt: g["prompt"] as string,
+        kind: g["kind"] as "image" | "video",
+        characterIds: [...(g["characterIds"] as string[])],
+        keyframe: g["keyframe"] as boolean,
+      },
+    });
+  }
+  const characters: GeneratedCharacter[] = [];
+  if (raw["characters"] !== undefined) {
+    if (!Array.isArray(raw["characters"])) {
+      return err({ kind: "validation", message: "script.characters 必须是数组" });
+    }
+    for (const [i, item] of raw["characters"].entries()) {
+      if (
+        !isRecord(item) || typeof item["id"] !== "string" || item["id"] === "" ||
+        typeof item["name"] !== "string" ||
+        typeof item["promptTemplate"] !== "string" ||
+        typeof item["negativePrompt"] !== "string"
+      ) {
+        return err({ kind: "validation", message: `characters[${i}] 形状不合法` });
+      }
+      const referenceFiles: NonNullable<GeneratedCharacter["referenceFiles"]>[number][] = [];
+      if (item["referenceFiles"] !== undefined) {
+        if (!Array.isArray(item["referenceFiles"])) {
+          return err({ kind: "validation", message: `characters[${i}].referenceFiles 必须是数组` });
+        }
+        for (const ref of item["referenceFiles"]) {
+          if (
+            !isRecord(ref) || typeof ref["file"] !== "string" ||
+            typeof ref["source"] !== "string" || typeof ref["license"] !== "string"
+          ) {
+            return err({
+              kind: "validation",
+              message: `characters[${i}].referenceFiles 须含 file/source/license（出处即数据）`,
+            });
+          }
+          referenceFiles.push({
+            file: ref["file"] as string,
+            source: ref["source"] as string,
+            license: ref["license"] as string,
+          });
+        }
+      }
+      characters.push({
+        id: item["id"] as string,
+        name: item["name"] as string,
+        ...(referenceFiles.length > 0 ? { referenceFiles } : {}),
+        promptTemplate: item["promptTemplate"] as string,
+        negativePrompt: item["negativePrompt"] as string,
+      });
+    }
+  }
+  const characterIds = new Set(characters.map((c) => c.id));
+  for (const scene of scenes) {
+    for (const id of scene.generation?.characterIds ?? []) {
+      if (!characterIds.has(id)) {
+        return err({ kind: "validation", message: `场景 ${scene.id} 引用未声明角色: ${id}` });
+      }
+    }
+  }
+  return ok({
+    ...base.value,
+    scenes,
+    ...(characters.length > 0 ? { characters } : {}),
+    ...(typeof raw["generationProviderId"] === "string" && raw["generationProviderId"] !== ""
+      ? { generationProviderId: raw["generationProviderId"] }
+      : {}),
+  });
+}
+
+/** 聊天中介履约驱动：适配层注入（聊天里生成后回填）；测试用假驱动。 */
+export type FulfillmentDriver = (request: GenerationRequest) => Promise<
+  Result<{
+    readonly bytes: Uint8Array;
+    readonly mediaType: string;
+    readonly license: string;
+    readonly deliveredBy: string;
+    readonly cost?: CostVector;
+  }>
+>;
+
+export interface GeneratedPorts extends ExplainerPorts {
+  readonly generationProviders: readonly ProviderContract[];
+  readonly fulfillmentDriver?: FulfillmentDriver;
+}
+
+export type GeneratedReport =
+  | {
+      readonly status: "awaiting-fulfillment";
+      readonly project: string;
+      readonly revision: number;
+      readonly pending: readonly {
+        readonly id: string;
+        readonly sceneId: string;
+        readonly stage: string;
+        readonly providerId: string;
+        readonly prompt: string;
+      }[];
+      readonly detail: string;
+    }
+  | {
+      readonly status: "completed";
+      readonly project: string;
+      readonly revision: number;
+      readonly stateHash: string;
+      readonly totalDurationTicks: number;
+      readonly generated: readonly {
+        readonly sceneId: string;
+        readonly keyframeAsset?: string;
+        readonly visualAsset: string;
+        readonly visualKind: string;
+      }[];
+      readonly renders: readonly {
+        readonly variant: string | null;
+        readonly outputPath: string;
+        readonly qaPass: boolean;
+        readonly providerId: string;
+        readonly executed: readonly string[];
+        readonly cached: readonly string[];
+        readonly finalHash: string;
+      }[];
+    };
+
+export interface RunGeneratedOptions {
+  readonly baseDir?: string;
+  readonly outputName?: string;
+  readonly renderVariants?: boolean;
+  readonly author?: string;
+  /** 关键帧审批人（绑定哈希+审批人+时间）；缺省 author。 */
+  readonly approver?: string;
+  readonly generationProviderId?: string;
+  readonly signal?: AbortSignal;
+  readonly onStage?: (stage: string, detail: string) => void;
+}
+
+const MEDIA_TYPES: Readonly<Record<string, string>> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm",
+};
+
+async function dispatchLayer(
+  bus: CommandBus,
+  projectId: ProjectId,
+  layerIdRaw: string,
+  strength: number,
+  scope: string,
+  author: string,
+  opinions: Readonly<Record<string, JsonValue>>,
+  reason: string,
+): Promise<Result<number>> {
+  const state = await bus.state(projectId);
+  if (!state.ok) return state;
+  const layerId = parseLayerId(layerIdRaw);
+  if (!layerId.ok) return layerId;
+  const layer: Layer = {
+    id: layerId.value, strength, scope, author, locksScope: false, opinions,
+  };
+  const command: Command = {
+    id: `cmd-${layerIdRaw}` as Command["id"],
+    expectedRevision: state.value.revision,
+    author, reason, scope, reversibility: "reversible",
+    body: { kind: "add-layer", layer },
+  };
+  const next = await bus.dispatch(projectId, command);
+  return next.ok ? ok(next.value.revision) : next;
+}
+
+export async function runGeneratedRecipe(
+  store: FileStore,
+  bus: CommandBus,
+  script: GeneratedScript,
+  ports: GeneratedPorts,
+  options: RunGeneratedOptions = {},
+): Promise<Result<GeneratedReport>> {
+  const author = options.author ?? "recipe";
+  const stage = (s: string, d: string): void => options.onStage?.(s, d);
+  const projectId = parseProjectId(script.projectId);
+  if (!projectId.ok) return projectId;
+  const seed = parseSeed(script.seed);
+  if (!seed.ok) return seed;
+  const canvasSpec = script.canvas ?? { width: 1280, height: 720, fpsNum: 30, fpsDen: 1 };
+  const rate = frameRate(canvasSpec.fpsNum, canvasSpec.fpsDen);
+  if (!rate.ok) return rate;
+  const meta: ProjectMeta = {
+    id: projectId.value, title: script.title, seed: seed.value,
+    canvas: { width: canvasSpec.width, height: canvasSpec.height, frameRate: rate.value },
+  };
+  const created = await bus.createProject(meta);
+  if (!created.ok) return created;
+  const baseDir = options.baseDir ?? process.cwd();
+  const now = ports.now ?? (() => Date.now());
+
+  // 角色参考素材登记（出处即数据）→ characters 意见层。
+  if (script.characters && script.characters.length > 0) {
+    const characterEntries: JsonValue[] = [];
+    for (const character of script.characters) {
+      const refs: string[] = [];
+      for (const ref of character.referenceFiles ?? []) {
+        const bytes = await readFile(join(baseDir, ref.file));
+        const hash = await store.putBlob(bytes);
+        if (!hash.ok) return hash;
+        const mediaType = MEDIA_TYPES[extname(ref.file).toLowerCase()];
+        if (!mediaType) {
+          return err({ kind: "validation", message: `角色参考素材扩展名不支持: ${ref.file}` });
+        }
+        const registered = await bus.registerAsset(meta.id, {
+          hash: hash.value, mediaType, byteLength: bytes.length,
+          provenance: {
+            source: ref.source, license: ref.license,
+            cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
+          },
+        });
+        if (!registered.ok) return registered;
+        refs.push(hash.value);
+      }
+      characterEntries.push({
+        id: character.id, name: character.name, referenceAssets: refs,
+        promptTemplate: character.promptTemplate,
+        negativePrompt: character.negativePrompt,
+      });
+    }
+    const r = await dispatchLayer(bus, meta.id, "characters", 12, "characters", author,
+      { characters: characterEntries }, "生成配方角色一致性意见");
+    if (!r.ok) return r;
+  }
+
+  // 配音主时钟（顺序合成；讲解配方的并发在此不复制，生成配方以闭环为主）。
+  stage("narration", `${script.scenes.length} 句配音（主时钟）`);
+  const perFrame = ticksPerFrame(rate.value);
+  const sceneEntries: JsonValue[] = [];
+  for (const scene of script.scenes) {
+    if (options.signal?.aborted) {
+      return err({ kind: "capability", message: "配方运行已取消" });
+    }
+    const estimate = ports.narration.contract.estimateCost({ text: scene.narration });
+    const started = now();
+    const synthesis = await ports.narration.synthesize(scene.narration);
+    if (!synthesis.ok) return synthesis;
+    await store.appendLedger(meta.id, {
+      id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
+      actionKind: "narration",
+      providerId: ports.narration.contract.id,
+      sceneId: scene.id,
+      estimate,
+      actual: synthesis.value.cost,
+      estimateSource: "provider-estimate",
+      outcome: "succeeded",
+      recordedAtMs: now(),
+    });
+    const narrationHash = await store.putBlob(synthesis.value.audio);
+    if (!narrationHash.ok) return narrationHash;
+    const registered = await bus.registerAsset(meta.id, {
+      hash: narrationHash.value,
+      mediaType: synthesis.value.mediaType,
+      byteLength: synthesis.value.audio.length,
+      provenance: synthesis.value.provenance,
+    });
+    if (!registered.ok) return registered;
+    const durationSeconds = await ports.probeDurationSeconds(store.blobPath(narrationHash.value));
+    if (!durationSeconds.ok) return durationSeconds;
+    const durationTicks =
+      quantizeUpToFrame(Math.ceil(durationSeconds.value * 120000) as Tick, rate.value) + perFrame;
+    const entry: Record<string, JsonValue> = {
+      id: scene.id, title: scene.title, subtitle: scene.subtitle,
+      narration: scene.narration, durationTicks, narrationAsset: narrationHash.value,
+    };
+    if (
+      synthesis.value.wordBoundaries.length > 0 &&
+      synthesis.value.wordBoundaries.every(
+        (w) => w.offsetTicks >= 0 && w.durationTicks > 0 &&
+          w.offsetTicks + w.durationTicks <= durationTicks,
+      )
+    ) {
+      entry["narrationWords"] = synthesis.value.wordBoundaries.map((w) => ({ ...w }));
+    }
+    if (scene.visual) {
+      const bytes = await readFile(join(baseDir, scene.visual.file));
+      const visualHash = await store.putBlob(bytes);
+      if (!visualHash.ok) return visualHash;
+      const mediaType = MEDIA_TYPES[extname(scene.visual.file).toLowerCase()];
+      if (!mediaType) {
+        return err({ kind: "validation", message: `视觉素材扩展名不支持: ${scene.visual.file}` });
+      }
+      const visualRegistered = await bus.registerAsset(meta.id, {
+        hash: visualHash.value, mediaType, byteLength: bytes.length,
+        provenance: {
+          source: scene.visual.source, license: scene.visual.license,
+          ...(scene.visual.generator ? { generator: scene.visual.generator } : {}),
+          ...(scene.visual.prompt ? { prompt: scene.visual.prompt } : {}),
+          cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
+        },
+      });
+      if (!visualRegistered.ok) return visualRegistered;
+      entry["visualAsset"] = visualHash.value;
+      entry["visualKind"] = scene.visual.kind;
+    }
+    if (scene.generation) {
+      entry["generation"] = {
+        prompt: scene.generation.prompt,
+        kind: scene.generation.kind,
+        characterIds: [...scene.generation.characterIds],
+        keyframe: scene.generation.keyframe,
+      };
+    }
+    sceneEntries.push(entry);
+  }
+  const structure = await dispatchLayer(bus, meta.id, "structure", 10, "structure", author,
+    { scenes: sceneEntries }, "生成配方分镜结构（配音主时钟定长）");
+  if (!structure.ok) return structure;
+
+  if (script.variants && script.variants.length > 0) {
+    const opinions: Record<string, JsonValue> = {};
+    for (const variant of script.variants as readonly ExplainerVariant[]) {
+      opinions[`variant.${variant.name}.canvas`] = { width: variant.width, height: variant.height };
+      opinions[`variant.${variant.name}.subtitle`] = { ...variant.subtitle };
+    }
+    const r = await dispatchLayer(bus, meta.id, "variants", 15, "variants", author,
+      opinions, "生成配方多规格派生意见");
+    if (!r.ok) return r;
+  }
+  const configOpinions: Record<string, JsonValue> = {};
+  if (script.providerId) configOpinions["runtime"] = { providerId: script.providerId };
+  if (script.generationProviderId) {
+    configOpinions["generation"] = { providerId: script.generationProviderId };
+  }
+  if (script.budget) configOpinions["budget"] = { ...script.budget };
+  if (Object.keys(configOpinions).length > 0) {
+    const r = await dispatchLayer(bus, meta.id, "config", 20, "config", author,
+      configOpinions, "生成配方 runtime 锁定/预算意见");
+    if (!r.ok) return r;
+  }
+  return continueGeneratedRecipe(store, bus, ports, {
+    projectId: meta.id,
+    outputName: options.outputName ?? "generated.mp4",
+    renderVariants: options.renderVariants ?? true,
+    author,
+    approver: options.approver ?? author,
+    ...((options.generationProviderId ?? script.generationProviderId)
+      ? { generationProviderId: (options.generationProviderId ?? script.generationProviderId) as string }
+      : {}),
+    rightsRequirement: script.rightsRequirement ?? "any",
+    licenseRequirement: script.licenseRequirement ?? "any",
+    ...(script.providerId ? { renderProviderId: script.providerId } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.onStage ? { onStage: options.onStage } : {}),
+  });
+}
+
+export interface ContinueGeneratedOptions {
+  readonly projectId: ProjectId;
+  readonly outputName?: string;
+  readonly renderVariants?: boolean;
+  readonly author?: string;
+  readonly approver?: string;
+  readonly generationProviderId?: string;
+  readonly rightsRequirement?: "any" | "commercial-confirmed";
+  readonly licenseRequirement?: "any" | "permissive-only";
+  readonly renderProviderId?: string;
+  readonly signal?: AbortSignal;
+  readonly onStage?: (stage: string, detail: string) => void;
+}
+
+/**
+ * 继续生成闭环（外部交付/审批后 resume 入口）：关键帧→审批→生成→
+ * 混排回填→多规格渲染→QA。已完成的阶段凭状态跳过（幂等续跑）。
+ */
+export async function continueGeneratedRecipe(
+  store: FileStore,
+  bus: CommandBus,
+  ports: GeneratedPorts,
+  options: ContinueGeneratedOptions,
+): Promise<Result<GeneratedReport>> {
+  const author = options.author ?? "recipe";
+  const approver = options.approver ?? author;
+  const projectId = options.projectId;
+  const service = new AirReelService(store, bus, {
+    generationProviders: ports.generationProviders,
+    ...(ports.now ? { now: ports.now } : {}),
+  });
+  const revision = async (): Promise<Result<number>> => {
+    const state = await bus.state(projectId);
+    return state.ok ? ok(state.value.revision) : state;
+  };
+
+  const fulfillOne = async (
+    record: FulfillmentRecord,
+  ): Promise<Result<FulfillmentRecord | "awaiting">> => {
+    if (record.status === "fulfilled") return ok(record);
+    if (record.status !== "requested") {
+      return err({
+        kind: "conflict",
+        message: `履约单 ${record.request.id} 状态 ${record.status}，请改提示词后重发或处理后 resume`,
+      });
+    }
+    const provider = ports.generationProviders.find((p) => p.id === record.request.providerId);
+    let delivery: {
+      bytes: Uint8Array; mediaType: string; license: string;
+      deliveredBy: string; cost?: CostVector;
+    } | null = null;
+    if (provider?.generate) {
+      const outcome = await provider.generate(record.request);
+      if (!outcome.ok) {
+        return err({
+          kind: "provider",
+          message: `生成 Provider ${provider.id} 失败: ${provider.mapError(outcome.error).message}`,
+        });
+      }
+      delivery = {
+        bytes: outcome.value.bytes,
+        mediaType: outcome.value.mediaType,
+        license: outcome.value.license,
+        deliveredBy: provider.id,
+        cost: outcome.value.cost,
+      };
+    } else if (ports.fulfillmentDriver) {
+      const driven = await ports.fulfillmentDriver(record.request);
+      if (!driven.ok) return driven;
+      delivery = driven.value;
+    } else {
+      return ok("awaiting");
+    }
+    const rev = await revision();
+    if (!rev.ok) return rev;
+    const delivered = await service.deliverFulfillment(
+      projectId,
+      record.request.id,
+      {
+        bytesBase64: Buffer.from(delivery.bytes).toString("base64"),
+        mediaType: delivery.mediaType,
+        license: delivery.license,
+        deliveredBy: delivery.deliveredBy,
+        ...(delivery.cost ? { cost: delivery.cost } : {}),
+      },
+      `deliver-${record.request.id}`,
+      rev.value,
+    );
+    if (!delivered.ok) return delivered;
+    const records = await store.readFulfillments(projectId);
+    if (!records.ok) return records;
+    const updated = records.value.find((r) => r.request.id === record.request.id);
+    return updated ? ok(updated) : err({ kind: "not-found", message: "交付后履约单消失" });
+  };
+
+  const generationProviderId = async (): Promise<string | undefined> => {
+    if (options.generationProviderId) return options.generationProviderId;
+    const state = await bus.state(projectId);
+    if (!state.ok) return undefined;
+    const raw = state.value.resolved["generation"];
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const pid = (raw as Record<string, JsonValue>)["providerId"];
+      if (typeof pid === "string" && pid !== "") return pid;
+    }
+    return undefined;
+  };
+
+  const requestAndFulfill = async (
+    sceneId: string,
+    stage: "keyframe" | "visual",
+  ): Promise<Result<FulfillmentRecord | "awaiting">> => {
+    const records = await service.sweepFulfillments(projectId);
+    const prior = records.filter(
+      (r) => r.request.sceneId === sceneId && r.request.stage === stage,
+    );
+    const reusable = [...prior].reverse().find(
+      (r) => r.status === "requested" || r.status === "fulfilled",
+    );
+    // 已交付但提示词已变（promptHash 与当前合成不一致）不可复用，须新单。
+    let record: FulfillmentRecord | undefined;
+    if (reusable) {
+      const state = await bus.state(projectId);
+      if (!state.ok) return state;
+      const scenes = projectScenes(state.value);
+      if (!scenes.ok) return scenes;
+      const scene = scenes.value.find((s) => s.id === sceneId);
+      const characters = projectCharacters(state.value);
+      if (!characters.ok) return characters;
+      const composed = scene ? composeGenerationPrompt(scene, characters.value) : null;
+      if (composed?.ok && reusable.request.promptHash ===
+          hashJson({
+            prompt: composed.value.prompt,
+            negativePrompt: composed.value.negativePrompt,
+            referenceAssets: [...composed.value.referenceAssets],
+            characterFingerprint: composed.value.characterFingerprint,
+          })) {
+        record = reusable;
+      }
+    }
+    if (!record) {
+      const rev = await revision();
+      if (!rev.ok) return rev;
+      const requested = await service.requestGeneration(
+        projectId,
+        {
+          sceneId, stage,
+          ...((await generationProviderId())
+            ? { providerId: (await generationProviderId()) as string } : {}),
+          rightsRequirement: options.rightsRequirement ?? "any",
+          licenseRequirement: options.licenseRequirement ?? "any",
+        },
+        `gen-req-${sceneId}-${stage}-${prior.length}-${rev.value}`,
+        rev.value,
+      );
+      if (!requested.ok) return requested;
+      const summary = (requested.value as { fulfillment: { id: string } }).fulfillment;
+      const all = await store.readFulfillments(projectId);
+      if (!all.ok) return all;
+      record = all.value.find((r) => r.request.id === summary.id);
+      if (!record) return err({ kind: "not-found", message: "请求单落盘后消失" });
+    }
+    return fulfillOne(record);
+  };
+
+  const awaitingReport = async (
+    pending: readonly FulfillmentRecord[],
+    detail: string,
+  ): Promise<Result<GeneratedReport>> => {
+    const rev = await revision();
+    if (!rev.ok) return rev;
+    return ok({
+      status: "awaiting-fulfillment",
+      project: projectId,
+      revision: rev.value,
+      pending: pending.map((r) => ({
+        id: r.request.id, sceneId: r.request.sceneId, stage: r.request.stage,
+        providerId: r.request.providerId, prompt: r.request.prompt,
+      })),
+      detail,
+    });
+  };
+
+  // 逐生成场景：关键帧（请求→履约→提案→审批→应用）→ 生成 → 收集成品。
+  const generatedAssets = new Map<string, { asset: string; kind: string; keyframe?: string }>();
+  for (;;) {
+    const state = await bus.state(projectId);
+    if (!state.ok) return state;
+    const scenes = projectScenes(state.value);
+    if (!scenes.ok) return scenes;
+    const pendingScenes = scenes.value.filter(
+      (s) => s.generation && !s.visualAsset && !generatedAssets.has(s.id),
+    );
+    if (pendingScenes.length === 0) break;
+    const scene = pendingScenes[0] as (typeof pendingScenes)[number];
+    if (options.signal?.aborted) {
+      return err({ kind: "capability", message: "配方运行已取消" });
+    }
+    let keyframeAsset: string | undefined;
+    if (scene.generation?.keyframe) {
+      const characters = projectCharacters(state.value);
+      if (!characters.ok) return characters;
+      const composed = composeGenerationPrompt(scene, characters.value);
+      if (!composed.ok) return composed;
+      const gate = checkKeyframeGate(state.value, scene, composed.value);
+      if (!gate.ok) {
+        options.onStage?.("keyframe", `场景 ${scene.id} 关键帧请求`);
+        const keyframe = await requestAndFulfill(scene.id, "keyframe");
+        if (!keyframe.ok) return keyframe;
+        if (keyframe.value === "awaiting") {
+          const records = await service.sweepFulfillments(projectId);
+          return awaitingReport(
+            records.filter((r) => r.status === "requested"),
+            "关键帧待聊天中介履约：经 fulfillment_deliver 交付后 resume（审批仍走提案）",
+          );
+        }
+        if (keyframe.value.status !== "fulfilled") {
+          return err({ kind: "conflict", message: `关键帧履约单状态 ${keyframe.value.status}` });
+        }
+        // 提案 → 审批（哈希+审批人+时间）→ 应用，未批不放行。
+        let rev = await revision();
+        if (!rev.ok) return rev;
+        const proposed = await service.keyframePropose(
+          projectId, keyframe.value.request.id, author,
+          `keyframe-propose-${keyframe.value.request.id}`, rev.value,
+        );
+        if (!proposed.ok) return proposed;
+        const proposal = (proposed.value as {
+          proposal: { id: string; hash: string };
+        }).proposal;
+        rev = await revision();
+        if (!rev.ok) return rev;
+        const approved = await service.approve(
+          projectId, proposal.id as never, proposal.hash,
+          `keyframe-approve-${keyframe.value.request.id}`, rev.value, approver,
+        );
+        if (!approved.ok) return approved;
+        rev = await revision();
+        if (!rev.ok) return rev;
+        const applied = await service.apply(
+          projectId, proposal.id as never, null,
+          `keyframe-apply-${keyframe.value.request.id}`, rev.value,
+        );
+        if (!applied.ok) return applied;
+        keyframeAsset = keyframe.value.delivery.assetHash;
+      } else {
+        keyframeAsset = gate.value?.assetHash;
+      }
+    }
+    options.onStage?.("generation", `场景 ${scene.id} 生成请求`);
+    const visual = await requestAndFulfill(scene.id, "visual");
+    if (!visual.ok) return visual;
+    if (visual.value === "awaiting") {
+      const records = await service.sweepFulfillments(projectId);
+      return awaitingReport(
+        records.filter((r) => r.status === "requested"),
+        "生成镜头待聊天中介履约：经 fulfillment_deliver 交付后 resume",
+      );
+    }
+    if (visual.value.status !== "fulfilled") {
+      return err({ kind: "conflict", message: `生成履约单状态 ${visual.value.status}` });
+    }
+    generatedAssets.set(scene.id, {
+      asset: visual.value.delivery.assetHash,
+      kind: scene.generation?.kind ?? "image",
+      ...(keyframeAsset ? { keyframe: keyframeAsset } : {}),
+    });
+  }
+
+  // 混排回填：生成成品进场景意见（代码镜头不动），一层命令可回滚。
+  if (generatedAssets.size > 0) {
+    const state = await bus.state(projectId);
+    if (!state.ok) return state;
+    const scenes = projectScenes(state.value);
+    if (!scenes.ok) return scenes;
+    const nextScenes = scenes.value.map((s) => {
+      const gen = generatedAssets.get(s.id);
+      return gen
+        ? { ...s, visualAsset: gen.asset as never, visualKind: gen.kind as "image" | "video" }
+        : s;
+    });
+    const strength = Math.max(0, ...state.value.layers.map((l) => l.strength)) + 10;
+    const r = await dispatchLayer(
+      bus, projectId, `generated-${state.value.revision}`, strength, "generation", author,
+      { scenes: nextScenes.map(sceneToOpinionJson) },
+      "生成配方混排回填（生成镜头冻结素材进分镜）",
+    );
+    if (!r.ok) return r;
+  }
+
+  const state = await bus.state(projectId);
+  if (!state.ok) return state;
+  const scenes = projectScenes(state.value);
+  if (!scenes.ok) return scenes;
+  const totalDurationTicks = scenes.value.reduce((a, s) => a + s.durationTicks, 0);
+  const variantNames: readonly (string | null)[] = options.renderVariants === false
+    ? [null]
+    : [null, ...listVariants(state.value)];
+  const outputName = options.outputName ?? "generated.mp4";
+  const renders: Extract<GeneratedReport, { status: "completed" }>["renders"][number][] = [];
+  for (const variant of variantNames) {
+    if (options.signal?.aborted) {
+      return err({ kind: "capability", message: "配方运行已取消" });
+    }
+    options.onStage?.("render", variant ?? "base");
+    const outcome = await ports.render(
+      projectId,
+      variant === null ? outputName : `${variant}-${outputName}`,
+      {
+        variant,
+        ...(options.renderProviderId ? { providerId: options.renderProviderId } : {}),
+        licenseRequirement: options.licenseRequirement ?? "any",
+        rightsRequirement: options.rightsRequirement ?? "any",
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
+    );
+    if (!outcome.ok) return outcome;
+    renders.push({
+      variant,
+      outputPath: outcome.value.outputPath,
+      qaPass: outcome.value.qaPass,
+      providerId: outcome.value.providerId,
+      executed: outcome.value.executed,
+      cached: outcome.value.cached,
+      finalHash: outcome.value.finalHash,
+    });
+  }
+  const finalState = await bus.state(projectId);
+  if (!finalState.ok) return finalState;
+  return ok({
+    status: "completed",
+    project: projectId,
+    revision: finalState.value.revision,
+    stateHash: stateHash(finalState.value),
+    totalDurationTicks,
+    generated: [...generatedAssets.entries()].map(([sceneId, gen]) => ({
+      sceneId,
+      ...(gen.keyframe ? { keyframeAsset: gen.keyframe } : {}),
+      visualAsset: gen.asset,
+      visualKind: gen.kind,
+    })),
+    renders,
+  });
+}
+
+export async function runGeneratedFromFile(
+  store: FileStore,
+  bus: CommandBus,
+  scriptPath: string,
+  ports: GeneratedPorts,
+  options: RunGeneratedOptions = {},
+): Promise<Result<GeneratedReport>> {
+  const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
+  const script = parseGeneratedScript(raw);
+  if (!script.ok) return script;
+  return runGeneratedRecipe(store, bus, script.value, ports, {
+    baseDir: dirname(resolve(scriptPath)),
+    ...options,
+  });
+}

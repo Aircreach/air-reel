@@ -252,7 +252,7 @@ export async function renderVisualScene(
     `:x=(w-text_w)/2:y=h-text_h-${input.subtitleBottomPx}`;
   const filter =
     `scale=${input.width}:${input.height}:force_original_aspect_ratio=increase,` +
-    `crop=${input.width}:${input.height},fps=${fps},format=yuv420p,${drawtext}`;
+    `crop=${input.width}:${input.height},setsar=1,fps=${fps},format=yuv420p,${drawtext}`;
   const inputArgs =
     input.visualKind === "image"
       ? ["-loop", "1", "-t", seconds, "-i", input.assetPath]

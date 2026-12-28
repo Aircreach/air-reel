@@ -356,6 +356,8 @@ export const toolDefs: readonly ToolDef[] = [
       projectId: projectField,
       proposalId: { type: "string", required: true, description: "提案 id" },
       expectedHash: { type: "string", required: true, description: "提案哈希（status 可查）" },
+      approver: { type: "string", required: false, description: "审批人（默认 local-user）" },
+      approvedAtMs: { type: "integer", required: false, description: "审批时刻毫秒（默认服务端时钟）" },
       ...writeFields,
     },
     async (service, input) => {
@@ -369,6 +371,8 @@ export const toolDefs: readonly ToolDef[] = [
         str(input, "expectedHash"),
         str(input, "idempotencyKey"),
         int(input, "expectedRevision"),
+        (input["approver"] as string | undefined) ?? "local-user",
+        input["approvedAtMs"] as number | undefined,
       );
     },
   ),
@@ -535,6 +539,173 @@ export const toolDefs: readonly ToolDef[] = [
       );
     },
   ),
+  defineTool("fulfillments", "生成履约单列表（待履约/已交付/拒绝/过期/取消，懒过期扫）", true,
+    {
+      projectId: projectField,
+      status: { type: "string", required: false, description: "按状态过滤 requested|fulfilled|rejected|expired|cancelled" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const status = input["status"] as string | undefined;
+      if (status !== undefined &&
+          !["requested", "fulfilled", "rejected", "expired", "cancelled"].includes(status)) {
+        return err({ kind: "validation", message: `status 不合法: ${status}` });
+      }
+      return service.fulfillments(id.value, status ?? null);
+    }),
+  defineTool("generation_request",
+    "发生成请求单（协商选 Provider、关键帧门、预算门；聊天中介挂起等交付）",
+    false,
+    {
+      projectId: projectField,
+      sceneId: { type: "string", required: true, description: "场景 id（须有 generation 规格）" },
+      stage: { type: "string", required: true, description: "keyframe | visual" },
+      providerId: { type: "string", required: false, description: "指定生成 Provider；省略=协商选择" },
+      variant: { type: "string", required: false, description: "变体名（画幅），省略=基础规格" },
+      ttlMs: { type: "integer", required: false, description: "履约有效期毫秒（默认 24h）" },
+      rightsRequirement: { type: "string", required: false, description: "any | commercial-confirmed" },
+      licenseRequirement: { type: "string", required: false, description: "any | permissive-only" },
+      fulfillments: { type: "string[]", required: false, description: "允许的履约方式 automatic-api|chat-mediated|manual-upload" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const stage = str(input, "stage");
+      if (stage !== "keyframe" && stage !== "visual") {
+        return err({ kind: "validation", message: `stage 不合法: ${stage}` });
+      }
+      const rights = input["rightsRequirement"] as string | undefined;
+      if (rights !== undefined && rights !== "any" && rights !== "commercial-confirmed") {
+        return err({ kind: "validation", message: `rightsRequirement 不合法: ${rights}` });
+      }
+      const license = input["licenseRequirement"] as string | undefined;
+      if (license !== undefined && license !== "any" && license !== "permissive-only") {
+        return err({ kind: "validation", message: `licenseRequirement 不合法: ${license}` });
+      }
+      const fulfillments = input["fulfillments"] as readonly string[] | undefined;
+      if (fulfillments !== undefined &&
+          !fulfillments.every((f) => ["automatic-api", "chat-mediated", "manual-upload"].includes(f))) {
+        return err({ kind: "validation", message: "fulfillments 含不合法履约方式" });
+      }
+      return service.requestGeneration(
+        id.value,
+        {
+          sceneId: str(input, "sceneId"),
+          stage,
+          ...((input["providerId"] as string | undefined)
+            ? { providerId: input["providerId"] as string } : {}),
+          variant: (input["variant"] as string | undefined) ?? null,
+          ...(input["ttlMs"] !== undefined ? { ttlMs: int(input, "ttlMs") } : {}),
+          rightsRequirement: (rights as "any" | "commercial-confirmed" | undefined) ?? "any",
+          licenseRequirement: (license as "any" | "permissive-only" | undefined) ?? "any",
+          ...(fulfillments
+            ? { fulfillments: fulfillments as readonly ("automatic-api" | "chat-mediated" | "manual-upload")[] }
+            : {}),
+        },
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+      );
+    }),
+  defineTool("fulfillment_deliver",
+    "交付生成结果（字节 base64 或已登记素材哈希；冻结为内容寻址素材+出处+账本，幂等）",
+    false,
+    {
+      projectId: projectField,
+      fulfillmentId: { type: "string", required: true, description: "履约单 id（generation_request 返回）" },
+      bytesBase64: { type: "string", required: false, description: "生成结果字节 base64" },
+      assetHash: { type: "string", required: false, description: "已登记素材哈希（与 bytesBase64 二选一）" },
+      mediaType: { type: "string", required: false, description: "字节交付的媒体类型，如 image/png" },
+      license: { type: "string", required: true, description: "产出物许可声明（出处即数据）" },
+      deliveredBy: { type: "string", required: true, description: "交付者标识" },
+      costCurrencyMinor: { type: "integer", required: false, description: "实际货币成本（最小单位，默认=预估）" },
+      costQuotaUnits: { type: "integer", required: false, description: "实际配额（图片张数/视频段数，默认=预估）" },
+      costWallClockMs: { type: "integer", required: false, description: "实际墙钟毫秒（默认=预估）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const hasCost = ["costCurrencyMinor", "costQuotaUnits", "costWallClockMs"]
+        .some((k) => input[k] !== undefined);
+      return service.deliverFulfillment(
+        id.value,
+        str(input, "fulfillmentId"),
+        {
+          ...((input["bytesBase64"] as string | undefined)
+            ? { bytesBase64: input["bytesBase64"] as string } : {}),
+          ...((input["assetHash"] as string | undefined)
+            ? { assetHash: input["assetHash"] as string } : {}),
+          ...((input["mediaType"] as string | undefined)
+            ? { mediaType: input["mediaType"] as string } : {}),
+          license: str(input, "license"),
+          deliveredBy: str(input, "deliveredBy"),
+          ...(hasCost
+            ? {
+                cost: {
+                  currencyMinor: (input["costCurrencyMinor"] as number | undefined) ?? 0,
+                  quotaUnits: (input["costQuotaUnits"] as number | undefined) ?? 0,
+                  wallClockMs: (input["costWallClockMs"] as number | undefined) ?? 0,
+                },
+              }
+            : {}),
+        },
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+      );
+    }),
+  defineTool("fulfillment_reject", "拒绝履约单（终态，保留审计；改提示词后重发新单）", false,
+    {
+      projectId: projectField,
+      fulfillmentId: { type: "string", required: true, description: "履约单 id" },
+      reason: { type: "string", required: true, description: "拒绝原因" },
+      rejectedBy: { type: "string", required: true, description: "拒绝者" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.rejectFulfillment(
+        id.value, str(input, "fulfillmentId"), str(input, "reason"),
+        str(input, "rejectedBy"), str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+      );
+    }),
+  defineTool("fulfillment_cancel", "取消待履约单（终态，保留审计）", false,
+    {
+      projectId: projectField,
+      fulfillmentId: { type: "string", required: true, description: "履约单 id" },
+      reason: { type: "string", required: true, description: "取消原因" },
+      cancelledBy: { type: "string", required: true, description: "取消者" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.cancelFulfillment(
+        id.value, str(input, "fulfillmentId"), str(input, "reason"),
+        str(input, "cancelledBy"), str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+      );
+    }),
+  defineTool("keyframe_propose",
+    "已交付关键帧做成提案待审批（approve 绑定哈希+审批人+时间，apply 后放行生成）",
+    false,
+    {
+      projectId: projectField,
+      fulfillmentId: { type: "string", required: true, description: "已交付关键帧履约单 id" },
+      author: { type: "string", required: true, description: "提案作者" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.keyframePropose(
+        id.value, str(input, "fulfillmentId"), str(input, "author"),
+        str(input, "idempotencyKey"), int(input, "expectedRevision"),
+      );
+    }),
 ];
 
 export const findTool = (name: string): ToolDef | null =>

@@ -1,0 +1,30 @@
+{
+  "projectId": "generated-demo",
+  "title": "AirReel 生成闭环演示",
+  "seed": "air-reel-generated",
+  "canvas": { "width": 1280, "height": 720, "fpsNum": 30, "fpsDen": 1 },
+  "voice": "zh-CN-XiaoxiaoNeural",
+  "generationProviderId": "chat-mediated-external",
+  "budget": { "quotaUnits": 1000 },
+  "variants": [
+    { "name": "vertical", "width": 720, "height": 1280,
+      "subtitle": { "bottomPermille": 140, "sidePermille": 80, "fontPermille": 28 } }
+  ],
+  "characters": [
+    { "id": "hero", "name": "主角",
+      "promptTemplate": "水彩动画风，同一主角红色围巾，{prompt}",
+      "negativePrompt": "多余手指，文字水印" }
+  ],
+  "scenes": [
+    { "id": "scene-1", "title": "生成闭环", "subtitle": "代码镜头与生成镜头同一动作图。",
+      "narration": "这一条片子把代码镜头和生成镜头拼在同一条动作图里。" },
+    { "id": "scene-2", "title": "雨巷", "subtitle": "关键帧先批，未批不生成。",
+      "narration": "第二个镜头先生成关键帧，审批通过后才放行视频生成。",
+      "generation": { "prompt": "主角撑伞走进雨巷，霓虹倒影", "kind": "video",
+        "characterIds": ["hero"], "keyframe": true } },
+    { "id": "scene-3", "title": "特写", "subtitle": "生成图片与字幕混排。",
+      "narration": "第三个镜头是生成图片，角色参考保证前后一致。",
+      "generation": { "prompt": "主角回头特写，雨滴滑落伞沿", "kind": "image",
+        "characterIds": ["hero"], "keyframe": false } }
+  ]
+}
