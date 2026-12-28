@@ -8,7 +8,7 @@ import { err, ok, type Result } from "@aircreach/air-reel-core";
 /** 质感检查表十项（id 稳定，QA 记录与编译共用）。 */
 export const QUALITY_ITEMS = [
   { id: "action-vocabulary", label: "动作词表具体化（舞步名/方向/速度/节拍）" },
-  { id: "expression-tone", label: "表情基调（优雅明亮禁魅惑）" },
+  { id: "expression-tone", label: "表情基调（优雅含蓄禁魅惑/弹跳）" },
   { id: "full-body-framing", label: "全身构图头脚完整" },
   { id: "subject-scale-position", label: "人物位置大小一致" },
   { id: "camera-discipline", label: "固定/明确运镜禁无意推镜" },
@@ -23,7 +23,7 @@ export const isQualityItemId = (v: unknown): v is QualityItemId =>
   typeof v === "string" && QUALITY_ITEMS.some((i) => i.id === v);
 
 export type ExpressionTone =
-  | "elegant-bright" | "joyful" | "neutral" | "serious" | "melancholic";
+  | "elegant-demure" | "joyful" | "neutral" | "serious" | "melancholic";
 export type MovementSpeed = "brisk" | "moderate" | "slow";
 export type MovementDirection =
   | "left" | "right" | "forward" | "backward" | "in-place" | "spin";
@@ -52,15 +52,16 @@ export interface ShotQuality {
 }
 
 const TONE_ZH: Readonly<Record<ExpressionTone, string>> = {
-  "elegant-bright": "优雅明亮、端庄愉悦的表情基调，直视镜头自然微笑",
+  "elegant-demure": "优雅含蓄的表情基调：低头浅笑、眼神按拍调度偶尔抬眼看镜头，害羞俏皮不夸张",
   joyful: "明朗欢快的表情基调",
   neutral: "平静自然的表情基调",
   serious: "严肃专注的表情基调",
   melancholic: "忧郁沉静的表情基调",
 };
-/** 按基调的标准负面词：elegant-bright 明禁魅惑系漂移。 */
+/** 按基调的标准负面词：elegant-demure 明禁魅惑/弹跳/手势舞系漂移（ADR-022）。 */
 const TONE_NEGATIVES: Readonly<Record<ExpressionTone, readonly string[]>> = {
-  "elegant-bright": ["魅惑表情", "扭胯", "身体波浪", "慢动作抒情", "回眸凝视", "摸头发", "性感姿态"],
+  "elegant-demure": ["魅惑表情", "扭胯", "身体波浪", "慢动作抒情", "回眸凝视", "摸头发", "性感姿态",
+    "弹跳", "跳跃", "手势舞", "直臂僵硬", "抓团裙布", "提裙不等高", "平掌落地", "锁膝", "夸张大笑"],
   joyful: ["阴郁表情", "呆滞"],
   neutral: ["夸张表情"],
   serious: ["嬉笑", "卖萌"],
@@ -159,8 +160,8 @@ export function parseShotQuality(raw: unknown, where: string): Result<ShotQualit
       typeof m["beats"] !== "number" || !Number.isInteger(m["beats"]) || m["beats"] < 1) {
     return bad(`${where}.quality.movement 必须是 {name, direction, speed:brisk|moderate|slow, beats:正整数, description}（动作词表具体化）`);
   }
-  if (!["elegant-bright", "joyful", "neutral", "serious", "melancholic"].includes(raw["tone"] as string)) {
-    return bad(`${where}.quality.tone 必须是 elegant-bright|joyful|neutral|serious|melancholic`);
+  if (!["elegant-demure", "joyful", "neutral", "serious", "melancholic"].includes(raw["tone"] as string)) {
+    return bad(`${where}.quality.tone 必须是 elegant-demure|joyful|neutral|serious|melancholic`);
   }
   if (!["full-body", "upper-body", "close-up", "not-applicable"].includes(raw["bodyFraming"] as string)) {
     return bad(`${where}.quality.bodyFraming 必须是 full-body|upper-body|close-up|not-applicable`);

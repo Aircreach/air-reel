@@ -188,9 +188,9 @@ CLI：`bible-put/script-validate/shot-compile` 三命令（文件入口）。
 检查表十项（domain/quality，单一事实源，QA 与编译共用）：
 1. `action-vocabulary` 动作词表具体化：舞步/动作名+方向+速度+
    节拍数结构化声明（movement），禁「优雅地舞动」类空词。
-2. `expression-tone` 表情基调：tone 枚举（如 elegant-bright 优雅
-   明亮），编译注入对应负面词（魅惑/扭胯/身体波浪/慢动作/
-   回眸凝视/摸发）。
+2. `expression-tone` 表情基调：tone 枚举（如 elegant-demure 优雅
+   含蓄：低头浅笑偶抬眼，ADR-022），编译注入对应负面词
+   （魅惑/扭胯/身体波浪/慢动作/回眸凝视/摸发/弹跳/手势舞）。
 3. `full-body-framing` 全身构图头脚完整：bodyFraming 声明，
    full-body 与特写景别组合解析期拒绝。
 4. `subject-scale-position` 人物位置大小一致：subjectHeightPermille

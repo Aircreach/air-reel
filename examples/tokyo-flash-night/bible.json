@@ -1,13 +1,13 @@
 {
   "id": "tokyo-flash-night",
-  "version": 3,
+  "version": 4,
   "title": "东京闪景·夜圣经",
   "characters": [
     {
       "id": "mio",
       "name": "澪",
       "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
-      "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪",
+      "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪，弹跳，手势舞，夸张大笑",
       "referenceAssets": [],
       "outfits": [
         {
@@ -29,30 +29,23 @@
     },
     {
       "id": "neon-alley",
-      "name": "东京霓虹夜巷",
-      "promptTemplate": "东京深夜霓虹街巷，雨后湿地面倒影，深蓝夜色与暖黄灯笼光，低调光，{prompt}",
-      "negativePrompt": "白天，黄昏天光，明亮天空",
-      "referenceAssets": []
-    },
-    {
-      "id": "rain-crossing",
-      "name": "雨后十字路口",
-      "promptTemplate": "东京雨后深夜十字路口，湿润路面霓虹倒影，人流虚化，深蓝夜色低调光，{prompt}",
-      "negativePrompt": "晴天干地，白天",
+      "name": "东京夜巷",
+      "promptTemplate": "东京深夜小巷，深蓝夜色，暖黄灯笼光，雨后湿地面倒影，背景虚化无可读招牌，低调光，{prompt}",
+      "negativePrompt": "白天，黄昏天光，明亮天空，可读招牌文字，霓虹招牌，乱码文字",
       "referenceAssets": []
     },
     {
       "id": "tokyo-tower",
       "name": "东京塔下",
-      "promptTemplate": "深夜东京塔下，暖橙色塔身灯光，深蓝夜幕，低调光，{prompt}",
+      "promptTemplate": "深夜东京塔下，暖橙色塔身在背景上方虚化，深蓝夜幕，低调光，{prompt}",
       "negativePrompt": "白天，黄昏",
       "referenceAssets": []
     }
   ],
   "props": [],
   "style": {
-    "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，轻盈弹跳的优雅宅舞与手势舞，明亮愉悦，{prompt}",
-    "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
+    "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，提裙左右晃步的大小姐舞，重心连续横向钟摆不弹跳，裙摆钟形摆动滞后身体半拍，低头浅笑偶抬眼，{prompt}",
+    "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯，弹跳，手势舞",
     "referenceAssets": []
   }
 }

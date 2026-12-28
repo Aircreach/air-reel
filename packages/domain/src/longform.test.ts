@@ -305,7 +305,7 @@ test("质感规格：生成镜必填、非生成镜禁止、全身与特写矛�
   assert.equal(parseScriptIr(codeShot, b).ok, false);
   const elegant = scriptRaw();
   const e0 = elegant.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>;
-  e0["quality"] = { ...QUALITY, tone: "elegant-bright", bodyFraming: "full-body",
+  e0["quality"] = { ...QUALITY, tone: "elegant-demure", bodyFraming: "full-body",
     movement: { name: "弹跳侧步手势舞", direction: "in-place", speed: "brisk", beats: 10,
       description: "小步左右弹跳踏步，双手胸前指点开掌腕花卡点" } };
   const parsed = parseScriptIr(elegant, b);
@@ -315,7 +315,7 @@ test("质感规格：生成镜必填、非生成镜禁止、全身与特写矛�
   const compiled = compileShotPrompt(flat, b, "subject-first");
   assert.ok(compiled.ok);
   assert.match(compiled.value.prompt, /弹跳侧步手势舞/);
-  assert.match(compiled.value.prompt, /优雅明亮/);
+  assert.match(compiled.value.prompt, /优雅含蓄/);
   assert.match(compiled.value.prompt, /全身入镜/);
   for (const term of ["魅惑表情", "扭胯", "多余手指", "乱码文字", "无意推镜"]) {
     assert.match(compiled.value.negativePrompt, new RegExp(term));
