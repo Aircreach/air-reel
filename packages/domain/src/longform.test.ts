@@ -267,3 +267,45 @@ test("连续性 QA：记录解析、drift/fail 触发重抽、pending 不触发"
   assert.equal(parseContinuityCheck({ ...check, verdict: "maybe" }).ok, false);
   assert.equal(parseContinuityCheck({ ...check, frameAsset: "nope" }).ok, false);
 });
+
+test("动作匹配：姿态对跨场景合法、编译携带、失效沿匹配边；不成对/无节拍/非匹配边姿态拒绝", () => {
+  const pose = { poseId: "pose-a", description: "右手抬至头侧", screenPosition: "center", motionDirection: "up" };
+  const raw = {
+    episodes: [{ id: "ep1", title: "集", acts: [{ id: "act1", title: "幕", scenes: [
+      { id: "s1", title: "雨巷", locationId: "alley", shots: [shot("shot1", { exitPose: pose })] },
+      { id: "s2", title: "车站", locationId: "station", shots: [
+        shot("shot2", { continuity: "match-action", entryPose: pose, cutBeat: { kind: "beat-peak", beat: 10 }, danceMove: { name: "转圈", description: "转圈中场景切换" } }),
+        shot("shot3", { continuity: "cut" }),
+      ] },
+    ] }] }],
+  };
+  const parsed = parseScriptIr(raw, bible());
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  const flat = flattenScript(parsed.value);
+  const compiled = compileShotPrompt(flat[1] as never, bible(), "subject-first");
+  assert.ok(compiled.ok);
+  assert.match(compiled.value.prompt, /首帧姿态.*右手抬至头侧/);
+  assert.match(compiled.value.prompt, /第 10 拍节拍顶点/);
+  assert.match(compiled.value.prompt, /接缝舞步「转圈」跨切点连续完成/);
+  const deps = continuityDependents(parsed.value, "shot1");
+  assert.ok(deps.ok);
+  assert.deepEqual(deps.value, ["shot1", "shot2"]);
+  type Raw = { episodes: { acts: { scenes: { shots: Record<string, unknown>[] }[] }[] }[] };
+  const shotAt = (r: Raw, scene: number, i: number) =>
+    (r.episodes[0] as Raw["episodes"][number]).acts[0]!.scenes[scene]!.shots[i] as Record<string, unknown>;
+  const badPair = structuredClone(raw) as Raw;
+  shotAt(badPair, 1, 0)["entryPose"] = { ...pose, poseId: "pose-b" };
+  assert.equal(parseScriptIr(badPair, bible()).ok, false);
+  const noBeat = structuredClone(raw) as Raw;
+  delete shotAt(noBeat, 1, 0)["cutBeat"];
+  assert.equal(parseScriptIr(noBeat, bible()).ok, false);
+  const noMove = structuredClone(raw) as Raw;
+  delete shotAt(noMove, 1, 0)["danceMove"];
+  assert.equal(parseScriptIr(noMove, bible()).ok, false);
+  const stray = structuredClone(raw) as Raw;
+  shotAt(stray, 1, 1)["entryPose"] = pose;
+  assert.equal(parseScriptIr(stray, bible()).ok, false);
+  const badPos = structuredClone(raw) as Raw;
+  shotAt(badPos, 1, 0)["entryPose"] = { ...pose, screenPosition: "left" };
+  assert.equal(parseScriptIr(badPos, bible()).ok, false);
+});

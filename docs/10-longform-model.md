@@ -75,7 +75,9 @@ tick、出镜角色与站位（blocking）、道具、画面来源判别联合
 尾帧（previous-tail）、已有视频尾帧（source-video：素材哈希+时刻，
 接续生成）、上集尾帧（prior-episode-tail：素材哈希，续集锚定）。
 镜头间连续性边显式：`tail-head`（尾帧接续）/ `same-scene`（同场
-延续）/ `cut`（切镜）/ `jump-cut`（跳切）。校验：tail-head 与
+延续）/ `cut`（切镜）/ `jump-cut`（跳切）/ `match-action`
+（动作匹配：上镜出姿态=本镜入姿态，切点在动作顶点，场景可瞬间
+切换）/ `occlusion-wipe`（遮挡转场：手/道具遮满画面瞬间换场景）。校验：tail-head 与
 首尾帧锚定要求同场景（locationId 相同），跨场景首尾帧 = morph
 误用，解析期拒绝并给出路（改 cut + 同圣经参考）；previous-tail
 锚点必须与 tail-head 边一致出现；首镜不得声明 previous-tail；
@@ -145,3 +147,33 @@ CLI：`bible-put/script-validate/shot-compile` 三命令（文件入口）。
   不足覆盖全片在渲染前置检查拒绝。
 - 关键帧批量发单：生成闭环先为全部待生成组发关键帧单再挂起
   （组间独立），聊天中介一次拿到整批订单，不逐镜往返。
+
+## 10.7 动作匹配剪辑：姿态锚点对（ADR-020）
+
+舞蹈/短视频常用手法：场景瞬间切换、动作连贯不断。成立条件
+（社区实践）：上镜结尾姿态 = 下镜开头姿态、切点钉在动作最快/
+顶点瞬间、人物画面位置与运动方向一致、切点落在音乐节拍顶点。
+此前模型只有锚点图与连续性边，姿态接缝靠提示词自觉——分镜
+各摆各的姿势，硬切必然跳。本节把接缝升为模型：
+
+- 姿态锚点 `PoseAnchor{poseId, description, screenPosition,
+  motionDirection?}`：每镜可声明 `entryPose`（入姿态，首帧锚点）
+  与 `exitPose`（出姿态，尾帧锚点）。`match-action` /
+  `occlusion-wipe` 边要求上镜 exitPose 与本镜 entryPose 成对：
+  同 poseId、同 screenPosition、同 motionDirection；跨场景
+  合法且正是目的（与 tail-head 跨场景 morph 拒绝相反：这里
+  是剪辑切点不是首尾帧生成过渡）。非匹配边声明 entryPose
+  拒绝（姿态对无边承载 = 非法状态）。
+- 接缝即舞步 `danceMove{name, description}`：匹配边必填——场景
+  切换的接缝本身必须是舞步的一部分（转圈/挥手遮镜/提裙/甩头
+  回眸/踏步），不是额外转场特效；非匹配边声明拒绝。编译提示词
+  写明该舞步跨切点连续完成、场景在动作中瞬间切换。
+- 切点节拍 `cutBeat{kind:"beat-peak", beat}`：匹配边必填，
+  beat 为本镜入点在主时钟节拍网格上的拍序（正整数），切点
+  绑节拍顶点而非任意时刻；非匹配边声明 cutBeat 拒绝。
+- 编译：入/出姿态与切点写入生成提示词（首帧=入姿态、尾帧=
+  出姿态），关键帧订单按首帧锚点生成、相邻镜关键帧同姿态
+  不同场景成对审批。换选/重抽失效沿匹配边传播（姿态链依赖，
+  与 tail-head 同口径）。
+- 边界：姿态一致性仍靠生成通道与人工审批，模型只保证结构
+  成对与提示词携带，不假装视觉判定（同 10.5）。

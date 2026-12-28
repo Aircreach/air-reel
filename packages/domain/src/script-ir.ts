@@ -54,8 +54,39 @@ export interface ShotAnchor {
   readonly role: AnchorRole;
   readonly source: AnchorSource;
 }
-/** 镜头间连续性边（与上一镜的关系；首镜无边）。 */
-export type ContinuityEdge = "tail-head" | "same-scene" | "cut" | "jump-cut";
+/**
+ * 姿态锚点（docs/10.7，ADR-020）：动作匹配剪辑的接缝。上镜 exitPose
+ * 与本镜 entryPose 同 poseId 成对，切点在动作顶点、场景瞬间切换而
+ * 动作连贯。screenPosition/motionDirection 是匹配成立的构图条件，
+ * 结构化声明而非提示词自觉。
+ */
+export interface PoseAnchor {
+  readonly poseId: string;
+  readonly description: string;
+  readonly screenPosition: "center" | "left" | "right";
+  readonly motionDirection?: "left" | "right" | "up" | "down" | "toward-camera" | "spin";
+}
+/**
+ * 接缝舞步（ADR-020 补充）：场景切换的接缝本身必须是舞步的一部分
+ * （转圈/挥手遮镜/提裙/甩头回眸/踏步），不是额外转场特效。
+ * 匹配边必填并标注舞步名，编译进提示词体现动作跨切点连续。
+ */
+export interface DanceMove {
+  readonly name: string;
+  readonly description: string;
+}
+/** 切点绑节拍顶点：beat 为本镜入点在主时钟节拍网格上的拍序。 */
+export interface CutBeat {
+  readonly kind: "beat-peak";
+  readonly beat: number;
+}
+/** 镜头间连续性边（与上一镜的关系；首镜无边）。match-action /
+ * occlusion-wipe 跨场景合法（剪辑切点，非首尾帧生成过渡）。 */
+export type ContinuityEdge =
+  | "tail-head" | "same-scene" | "cut" | "jump-cut"
+  | "match-action" | "occlusion-wipe";
+export const isPoseMatchEdge = (edge: ContinuityEdge | undefined): boolean =>
+  edge === "match-action" || edge === "occlusion-wipe";
 export type ShotVisual =
   | {
       readonly kind: "generation";
@@ -93,6 +124,15 @@ export interface ShotSpec {
   readonly anchors: readonly ShotAnchor[];
   /** 与上一镜的连续性边；全剧首镜必须缺省，其余必填。 */
   readonly continuity?: ContinuityEdge;
+  /** 入姿态（首帧锚点）：仅 match-action/occlusion-wipe 边可声明，
+   * 必须与上镜 exitPose 成对。 */
+  readonly entryPose?: PoseAnchor;
+  /** 出姿态（尾帧锚点）：下一镜匹配边时与之成对；末镜为定格姿态。 */
+  readonly exitPose?: PoseAnchor;
+  /** 切点节拍顶点：匹配边必填，非匹配边禁止。 */
+  readonly cutBeat?: CutBeat;
+  /** 接缝舞步：匹配边必填（转场与舞蹈动作融合），非匹配边禁止。 */
+  readonly danceMove?: DanceMove;
   readonly beats: readonly Beat[];
 }
 export interface ScriptScene {
@@ -176,8 +216,9 @@ export function bibleInvalidation(
   return { changedEntries: changed, visualShots, narrationShots };
 }
 /**
- * 换选/重抽失效范围：该镜 + 经 tail-head 边（传递）依赖它的下游镜。
- * cut/same-scene 不传播——切镜后画面独立，失效不越过剪辑点。
+ * 换选/重抽失效范围：该镜 + 经 tail-head / 姿态匹配边（传递）依赖
+ * 它的下游镜。cut/same-scene 不传播——切镜后画面独立，失效不越过
+ * 剪辑点；匹配边是姿态链依赖，上镜姿态变下镜接缝即失效。
  */
 export function continuityDependents(
   script: ScriptIr,
@@ -188,7 +229,8 @@ export function continuityDependents(
   if (start < 0) return err({ kind: "not-found", message: `镜头不存在: ${shotId}` });
   const out = [shotId];
   for (let i = start + 1; i < flat.length; i++) {
-    if ((flat[i] as FlatShot).shot.continuity === "tail-head") {
+    const edge = (flat[i] as FlatShot).shot.continuity;
+    if (edge === "tail-head" || isPoseMatchEdge(edge)) {
       out.push((flat[i] as FlatShot).shot.id);
     } else break;
   }
@@ -280,6 +322,20 @@ export function compileShotPrompt(
     refs.push(...prop.referenceAssets);
   }
   if (shot.action) subject = `${subject}。${shot.action}`;
+  // 姿态锚点对进提示词（ADR-020）：首帧=入姿态、尾帧=出姿态，
+  // 关键帧按首帧锚点生成、相邻镜同姿态不同场景成对。
+  if (shot.entryPose) {
+    subject = `${subject}。首帧姿态（与上一镜尾帧同姿态、场景已切换）：${shot.entryPose.description}`;
+  }
+  if (shot.exitPose) {
+    subject = `${subject}。尾帧姿态（下一镜以同姿态接续）：${shot.exitPose.description}`;
+  }
+  if (shot.cutBeat) {
+    subject = `${subject}。入点切在第 ${shot.cutBeat.beat} 拍节拍顶点、动作最快瞬间`;
+  }
+  if (shot.danceMove) {
+    subject = `${subject}。接缝舞步「${shot.danceMove.name}」跨切点连续完成：${shot.danceMove.description}，场景在舞步动作中瞬间切换、无额外转场特效、动作不断`;
+  }
   subject = applyTemplate(bible.style.prompt, subject);
   if (bible.style.negativePrompt) negatives.push(bible.style.negativePrompt);
   refs.push(...bible.style.referenceAssets);
@@ -396,6 +452,26 @@ function parseAnchor(raw: unknown, where: string): Result<ShotAnchor> {
     default:
       return bad(`${where}.source.kind 必须是 asset|previous-tail|source-video|prior-episode-tail`);
   }
+}
+
+function parsePoseAnchor(raw: unknown, where: string): Result<PoseAnchor> {
+  if (!isRecord(raw)) return bad(`${where} 必须是对象`);
+  const poseId = reqStr(raw, "poseId", where);
+  if (!poseId.ok) return poseId;
+  if (!isIdString(poseId.value)) return bad(`${where}.poseId 不合法（ID 规则）`);
+  const description = reqStr(raw, "description", where);
+  if (!description.ok) return description;
+  const screenPosition = oneOf(raw["screenPosition"], ["center", "left", "right"] as const, `${where}.screenPosition`);
+  if (!screenPosition.ok) return screenPosition;
+  const motionDirection = raw["motionDirection"] === undefined
+    ? ok(undefined)
+    : oneOf(raw["motionDirection"], ["left", "right", "up", "down", "toward-camera", "spin"] as const, `${where}.motionDirection`);
+  if (!motionDirection.ok) return motionDirection;
+  return ok({
+    poseId: poseId.value, description: description.value,
+    screenPosition: screenPosition.value,
+    ...(motionDirection.value !== undefined ? { motionDirection: motionDirection.value } : {}),
+  });
 }
 
 function parseShotVisual(raw: unknown, where: string): Result<ShotVisual> {
@@ -604,8 +680,33 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
           }
           const continuity = shotRaw["continuity"] === undefined
             ? ok(undefined)
-            : oneOf(shotRaw["continuity"], ["tail-head", "same-scene", "cut", "jump-cut"] as const, `${where}.continuity`);
+            : oneOf(shotRaw["continuity"], ["tail-head", "same-scene", "cut", "jump-cut", "match-action", "occlusion-wipe"] as const, `${where}.continuity`);
           if (!continuity.ok) return continuity;
+          const entryPose = shotRaw["entryPose"] === undefined
+            ? ok(undefined) : parsePoseAnchor(shotRaw["entryPose"], `${where}.entryPose`);
+          if (!entryPose.ok) return entryPose;
+          const exitPose = shotRaw["exitPose"] === undefined
+            ? ok(undefined) : parsePoseAnchor(shotRaw["exitPose"], `${where}.exitPose`);
+          if (!exitPose.ok) return exitPose;
+          let cutBeat: CutBeat | undefined;
+          if (shotRaw["cutBeat"] !== undefined) {
+            const cb = shotRaw["cutBeat"];
+            if (!isRecord(cb) || cb["kind"] !== "beat-peak" ||
+                typeof cb["beat"] !== "number" || !Number.isInteger(cb["beat"]) || cb["beat"] < 1) {
+              return bad(`${where}.cutBeat 必须是 {kind:"beat-peak", beat:正整数}（切点绑节拍顶点）`);
+            }
+            cutBeat = { kind: "beat-peak", beat: cb["beat"] };
+          }
+          let danceMove: DanceMove | undefined;
+          if (shotRaw["danceMove"] !== undefined) {
+            const dm = shotRaw["danceMove"];
+            if (!isRecord(dm)) return bad(`${where}.danceMove 必须是对象`);
+            const dmName = reqStr(dm, "name", `${where}.danceMove`);
+            if (!dmName.ok) return dmName;
+            const dmDesc = reqStr(dm, "description", `${where}.danceMove`);
+            if (!dmDesc.ok) return dmDesc;
+            danceMove = { name: dmName.value, description: dmDesc.value };
+          }
           if (!Array.isArray(shotRaw["beats"]) || shotRaw["beats"].length === 0) {
             return bad(`${where}.beats 必须是非空数组（对白/旁白/动作节拍）`);
           }
@@ -654,6 +755,10 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
             ...(targetDurationTicks !== undefined ? { targetDurationTicks } : {}),
             cast, propIds: shotPropIds, visual: visual.value, anchors,
             ...(continuity.value !== undefined ? { continuity: continuity.value } : {}),
+            ...(entryPose.value !== undefined ? { entryPose: entryPose.value } : {}),
+            ...(exitPose.value !== undefined ? { exitPose: exitPose.value } : {}),
+            ...(cutBeat !== undefined ? { cutBeat } : {}),
+            ...(danceMove !== undefined ? { danceMove } : {}),
             beats,
           };
           shots.push(shot);
@@ -681,7 +786,7 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
       return bad(`${where} 全剧首镜不得声明 continuity（无上一镜；续集用 prior-episode-tail 锚点）`);
     }
     if (index > 0 && shot.continuity === undefined) {
-      return bad(`${where} 必须声明 continuity（tail-head|same-scene|cut|jump-cut，与上一镜关系显式）`);
+      return bad(`${where} 必须声明 continuity（tail-head|same-scene|cut|jump-cut|match-action|occlusion-wipe，与上一镜关系显式）`);
     }
     const hasPreviousTail = shot.anchors.some((a) => a.source.kind === "previous-tail");
     if (hasPreviousTail && shot.continuity !== "tail-head") {
@@ -692,6 +797,42 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
     }
     if (shot.anchors.some((a) => a.source.kind === "prior-episode-tail") && index !== 0) {
       return bad(`${where} prior-episode-tail 只许全剧首镜（续集入口唯一）`);
+    }
+    // 姿态锚点对（ADR-020）：匹配边必须成对且构图条件一致，
+    // 跨场景合法；非匹配边声明 entryPose/cutBeat 是无边承载的非法状态。
+    if (isPoseMatchEdge(shot.continuity)) {
+      if (!prev) return bad(`${where} ${shot.continuity} 无上一镜可匹配`);
+      if (!shot.entryPose) {
+        return bad(`${where} continuity=${shot.continuity} 必须声明 entryPose（入姿态首帧锚点）`);
+      }
+      if (!prev.shot.exitPose) {
+        return bad(`${where} continuity=${shot.continuity} 上一镜必须声明 exitPose（出姿态尾帧锚点，与本镜 entryPose 成对）`);
+      }
+      if (prev.shot.exitPose.poseId !== shot.entryPose.poseId) {
+        return bad(`${where} 姿态对 poseId 不一致（上镜出 ${prev.shot.exitPose.poseId} ≠ 本镜入 ${shot.entryPose.poseId}）：动作接缝断裂`);
+      }
+      if (prev.shot.exitPose.screenPosition !== shot.entryPose.screenPosition) {
+        return bad(`${where} 姿态对 screenPosition 不一致（${prev.shot.exitPose.screenPosition} → ${shot.entryPose.screenPosition}）：人物画面位置跳变，匹配不成立`);
+      }
+      if (prev.shot.exitPose.motionDirection !== shot.entryPose.motionDirection) {
+        return bad(`${where} 姿态对 motionDirection 不一致（${prev.shot.exitPose.motionDirection ?? "无"} → ${shot.entryPose.motionDirection ?? "无"}）：运动方向断裂，匹配不成立`);
+      }
+      if (!shot.cutBeat) {
+        return bad(`${where} continuity=${shot.continuity} 必须声明 cutBeat（切点绑节拍顶点）`);
+      }
+      if (!shot.danceMove) {
+        return bad(`${where} continuity=${shot.continuity} 必须声明 danceMove（接缝即舞步：转场与舞蹈动作融合，非额外特效）`);
+      }
+    } else {
+      if (shot.entryPose) {
+        return bad(`${where} entryPose 只许 match-action/occlusion-wipe 边声明（当前 ${shot.continuity ?? "首镜无边"}）`);
+      }
+      if (shot.cutBeat) {
+        return bad(`${where} cutBeat 只许 match-action/occlusion-wipe 边声明（当前 ${shot.continuity ?? "首镜无边"}）`);
+      }
+      if (shot.danceMove) {
+        return bad(`${where} danceMove 只许 match-action/occlusion-wipe 边声明（当前 ${shot.continuity ?? "首镜无边"}）`);
+      }
     }
     // morph 误用：尾帧接续/同场延续跨场景 = 首尾不同场景硬接，
     // 生成通道只会 morph 不会切镜（docs/10.2）——拒绝并给出路。

@@ -83,7 +83,7 @@
       "acts": [
         {
           "id": "act1",
-          "title": "夜之舞",
+          "title": "夜之舞·动作匹配",
           "scenes": [
             {
               "id": "scene-interior",
@@ -92,7 +92,7 @@
               "shots": [
                 {
                   "id": "shot1",
-                  "title": "聚光回眸",
+                  "title": "聚光回眸·抬手",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
@@ -100,18 +100,18 @@
                     "speed": "slow",
                     "amplitudePermille": 400
                   },
-                  "action": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂",
+                  "action": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点",
                   "cast": [
                     {
                       "characterId": "mio",
                       "outfitId": "victorian-brown",
-                      "blocking": "画面中央背对镜头"
+                      "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂",
+                    "prompt": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -119,13 +119,19 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂"
+                      "text": "暗调室内聚光下背对镜头，音乐起时缓缓回眸，右手优雅抬至头侧定格于动作顶点"
                     }
-                  ]
+                  ],
+                  "exitPose": {
+                    "poseId": "pose-a",
+                    "description": "回眸看向镜头，右手抬至头侧、指尖轻扬，身体微侧",
+                    "screenPosition": "center",
+                    "motionDirection": "up"
+                  }
                 },
                 {
                   "id": "shot2",
-                  "title": "室内踏步",
+                  "title": "划弧踏步",
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
@@ -134,18 +140,18 @@
                     "amplitudePermille": 500,
                     "direction": "right"
                   },
-                  "action": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆",
+                  "action": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆",
                   "cast": [
                     {
                       "characterId": "mio",
                       "outfitId": "victorian-brown",
-                      "blocking": "画面中央侧身行进"
+                      "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆",
+                    "prompt": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -153,14 +159,34 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆"
+                      "text": "从右手抬至头侧的姿态接续，右手划弧落下，踏步侧移，长裙与白蕾丝衬裙随步伐轻摆"
                     }
                   ],
-                  "continuity": "same-scene"
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-a",
+                    "description": "回眸看向镜头，右手抬至头侧、指尖轻扬，身体微侧",
+                    "screenPosition": "center",
+                    "motionDirection": "up"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-b",
+                    "description": "右手划弧落至身前，指尖指向镜头方向，踏步侧移中",
+                    "screenPosition": "center",
+                    "motionDirection": "right"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 10
+                  },
+                  "danceMove": {
+                    "name": "划弧踏步",
+                    "description": "右手自头侧划弧落下并踏步侧移，动作顶点切入下一镜"
+                  }
                 },
                 {
                   "id": "shot3",
-                  "title": "指尖点拍",
+                  "title": "指尖点拍·挥手遮镜",
                   "framing": "medium-close-up",
                   "angle": "eye-level",
                   "camera": {
@@ -168,41 +194,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光",
-                  "cast": [
-                    {
-                      "characterId": "mio",
-                      "outfitId": "victorian-brown",
-                      "blocking": "画面中央上半身"
-                    }
-                  ],
-                  "propIds": [],
-                  "visual": {
-                    "kind": "generation",
-                    "prompt": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光",
-                    "mediaKind": "video",
-                    "keyframe": true
-                  },
-                  "anchors": [],
-                  "beats": [
-                    {
-                      "kind": "action",
-                      "text": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光"
-                    }
-                  ],
-                  "continuity": "same-scene"
-                },
-                {
-                  "id": "shot4",
-                  "title": "转圈收势",
-                  "framing": "medium",
-                  "angle": "eye-level",
-                  "camera": {
-                    "move": "orbit",
-                    "speed": "slow",
-                    "amplitudePermille": 600
-                  },
-                  "action": "优雅转圈，深棕长裙裙摆展开后收势定格微笑",
+                  "action": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -213,7 +205,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "优雅转圈，深棕长裙裙摆展开后收势定格微笑",
+                    "prompt": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -221,78 +213,30 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "优雅转圈，深棕长裙裙摆展开后收势定格微笑"
+                      "text": "指尖随节拍轻点两次，第二次点拍后手向镜头挥来，掌心逐渐遮满画面"
                     }
                   ],
-                  "continuity": "same-scene"
-                },
-                {
-                  "id": "shot5",
-                  "title": "裙摆轻旋",
-                  "framing": "wide",
-                  "angle": "eye-level",
-                  "camera": {
-                    "move": "push-in",
-                    "speed": "normal",
-                    "amplitudePermille": 500
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-b",
+                    "description": "右手划弧落至身前，指尖指向镜头方向，踏步侧移中",
+                    "screenPosition": "center",
+                    "motionDirection": "right"
                   },
-                  "action": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现",
-                  "cast": [
-                    {
-                      "characterId": "mio",
-                      "outfitId": "victorian-brown",
-                      "blocking": "画面中央走向镜头"
-                    }
-                  ],
-                  "propIds": [],
-                  "visual": {
-                    "kind": "generation",
-                    "prompt": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现",
-                    "mediaKind": "video",
-                    "keyframe": true
+                  "exitPose": {
+                    "poseId": "pose-c",
+                    "description": "手掌向镜头挥来遮满画面，画面被手掌完全遮挡",
+                    "screenPosition": "center",
+                    "motionDirection": "toward-camera"
                   },
-                  "anchors": [],
-                  "beats": [
-                    {
-                      "kind": "action",
-                      "text": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现"
-                    }
-                  ],
-                  "continuity": "same-scene"
-                },
-                {
-                  "id": "shot6",
-                  "title": "聚光卡点",
-                  "framing": "medium",
-                  "angle": "eye-level",
-                  "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 400
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 20
                   },
-                  "action": "聚光下抬手、侧身、回眸三连卡点动作",
-                  "cast": [
-                    {
-                      "characterId": "mio",
-                      "outfitId": "victorian-brown",
-                      "blocking": "画面中央"
-                    }
-                  ],
-                  "propIds": [],
-                  "visual": {
-                    "kind": "generation",
-                    "prompt": "聚光下抬手、侧身、回眸三连卡点动作",
-                    "mediaKind": "video",
-                    "keyframe": true
-                  },
-                  "anchors": [],
-                  "beats": [
-                    {
-                      "kind": "action",
-                      "text": "聚光下抬手、侧身、回眸三连卡点动作"
-                    }
-                  ],
-                  "continuity": "same-scene"
+                  "danceMove": {
+                    "name": "指尖点拍",
+                    "description": "指尖点拍后顺势挥手向镜头，点拍顶点切入近景"
+                  }
                 }
               ]
             },
@@ -302,28 +246,28 @@
               "locationId": "neon-alley",
               "shots": [
                 {
-                  "id": "shot7",
-                  "title": "夜巷前行",
+                  "id": "shot4",
+                  "title": "夜巷挥手收尾",
                   "framing": "medium-wide",
-                  "angle": "low",
+                  "angle": "eye-level",
                   "camera": {
                     "move": "track",
                     "speed": "normal",
                     "amplitudePermille": 500,
                     "direction": "right"
                   },
-                  "action": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙",
+                  "action": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙",
                   "cast": [
                     {
                       "characterId": "mio",
                       "outfitId": "victorian-brown",
-                      "blocking": "画面下半部行进"
+                      "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙",
+                    "prompt": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -331,10 +275,84 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙"
+                      "text": "手掌从镜头前移开，人已在东京霓虹夜巷，同一挥手动作收尾，踩节拍前行，湿地面倒影映着长裙"
                     }
                   ],
-                  "continuity": "cut"
+                  "continuity": "occlusion-wipe",
+                  "entryPose": {
+                    "poseId": "pose-c",
+                    "description": "手掌向镜头挥来遮满画面，画面被手掌完全遮挡",
+                    "screenPosition": "center",
+                    "motionDirection": "toward-camera"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-d",
+                    "description": "双手轻提裙摆两侧，身体开始旋转，裙摆将展未展",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 30
+                  },
+                  "danceMove": {
+                    "name": "挥手遮镜",
+                    "description": "挥手遮满画面的瞬间场景由室内换为夜巷，手移开时同一挥手动作收尾"
+                  }
+                },
+                {
+                  "id": "shot5",
+                  "title": "夜巷提裙转半圈",
+                  "framing": "medium",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "orbit",
+                    "speed": "normal",
+                    "amplitudePermille": 500
+                  },
+                  "action": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "text": "夜巷中提裙小步转半圈，转到侧面、裙摆展开最快瞬间"
+                    }
+                  ],
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-d",
+                    "description": "双手轻提裙摆两侧，身体开始旋转，裙摆将展未展",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-e",
+                    "description": "转圈至侧面，裙摆完全展开，旋转速度最快",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 40
+                  },
+                  "danceMove": {
+                    "name": "提裙起旋",
+                    "description": "提裙起旋的动作跨切点连续，场景不变、舞步不断"
+                  }
                 }
               ]
             },
@@ -344,16 +362,16 @@
               "locationId": "rain-crossing",
               "shots": [
                 {
-                  "id": "shot8",
-                  "title": "倒影静立",
-                  "framing": "medium-close-up",
+                  "id": "shot6",
+                  "title": "路口转圈落定",
+                  "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
                     "move": "push-in",
                     "speed": "slow",
-                    "amplitudePermille": 300
+                    "amplitudePermille": 400
                   },
-                  "action": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿",
+                  "action": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -364,7 +382,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿",
+                    "prompt": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -372,10 +390,84 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿"
+                      "text": "同一转圈在雨后十字路口完成，裙摆缓缓落下，倒影中站定，抬手向头饰"
                     }
                   ],
-                  "continuity": "cut"
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-e",
+                    "description": "转圈至侧面，裙摆完全展开，旋转速度最快",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-f",
+                    "description": "转圈完成站定，右手抬起扶向头饰，微笑看镜头",
+                    "screenPosition": "center",
+                    "motionDirection": "up"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 50
+                  },
+                  "danceMove": {
+                    "name": "转圈换景",
+                    "description": "转圈最快瞬间场景由夜巷换为雨后十字路口，同一转圈在路口完成"
+                  }
+                },
+                {
+                  "id": "shot7",
+                  "title": "路口扶头饰缓推",
+                  "framing": "medium-close-up",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "push-in",
+                    "speed": "slow",
+                    "amplitudePermille": 500
+                  },
+                  "action": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "text": "扶头饰微笑，镜头缓推，呼吸感停顿后双臂开始展开"
+                    }
+                  ],
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-f",
+                    "description": "转圈完成站定，右手抬起扶向头饰，微笑看镜头",
+                    "screenPosition": "center",
+                    "motionDirection": "up"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-g",
+                    "description": "双臂开始展开，身体微倾准备旋转，镜头推近中",
+                    "screenPosition": "center",
+                    "motionDirection": "toward-camera"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 60
+                  },
+                  "danceMove": {
+                    "name": "裙摆落定扶头饰",
+                    "description": "裙摆落定后顺势抬手扶头饰，动作顶点切入近景缓推"
+                  }
                 }
               ]
             },
@@ -385,16 +477,16 @@
               "locationId": "tokyo-tower",
               "shots": [
                 {
-                  "id": "shot9",
-                  "title": "塔下转圈",
+                  "id": "shot8",
+                  "title": "塔下推镜起旋",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
-                    "move": "pull-out",
+                    "move": "push-in",
                     "speed": "slow",
-                    "amplitudePermille": 600
+                    "amplitudePermille": 500
                   },
-                  "action": "东京塔下展开双臂转圈，塔身暖光映照长裙",
+                  "action": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -405,7 +497,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "东京塔下展开双臂转圈，塔身暖光映照长裙",
+                    "prompt": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -413,10 +505,84 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "东京塔下展开双臂转圈，塔身暖光映照长裙"
+                      "text": "推镜不中断，背景已换东京塔下，她展开双臂开始完整转圈，塔身暖光映照长裙"
                     }
                   ],
-                  "continuity": "cut"
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-g",
+                    "description": "双臂开始展开，身体微倾准备旋转，镜头推近中",
+                    "screenPosition": "center",
+                    "motionDirection": "toward-camera"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-h",
+                    "description": "东京塔下转圈中，裙摆展开，旋转速度最快",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 70
+                  },
+                  "danceMove": {
+                    "name": "推镜起旋",
+                    "description": "镜头持续推近中场景换为东京塔下，展开双臂起旋的动作不断"
+                  }
+                },
+                {
+                  "id": "shot9",
+                  "title": "塔下转圈收势",
+                  "framing": "medium",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "pull-out",
+                    "speed": "slow",
+                    "amplitudePermille": 500
+                  },
+                  "action": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "text": "塔下转圈收势，双手交叠胸前，抬头看塔再转向镜头，头开始甩动回眸"
+                    }
+                  ],
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-h",
+                    "description": "东京塔下转圈中，裙摆展开，旋转速度最快",
+                    "screenPosition": "center",
+                    "motionDirection": "spin"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-i",
+                    "description": "双手交叠胸前，头部开始甩动回眸，长发扬起",
+                    "screenPosition": "center",
+                    "motionDirection": "right"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 80
+                  },
+                  "danceMove": {
+                    "name": "转圈收势",
+                    "description": "同一转圈收势、双手交叠，动作顶点切入收势镜"
+                  }
                 }
               ]
             },
@@ -427,7 +593,7 @@
               "shots": [
                 {
                   "id": "shot10",
-                  "title": "定格回眸",
+                  "title": "室内甩头定格",
                   "framing": "close-up",
                   "angle": "eye-level",
                   "camera": {
@@ -435,18 +601,18 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
+                  "action": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
                   "cast": [
                     {
                       "characterId": "mio",
                       "outfitId": "victorian-brown",
-                      "blocking": "画面中央面部特写"
+                      "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
+                    "prompt": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -454,11 +620,30 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
+                      "text": "甩头回眸瞬间切回暗调室内聚光，定格微笑，顶光柔和落在面庞与头饰",
                       "subtitle": "東京の夜に、踊る"
                     }
                   ],
-                  "continuity": "cut"
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-i",
+                    "description": "双手交叠胸前，头部开始甩动回眸，长发扬起",
+                    "screenPosition": "center",
+                    "motionDirection": "right"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-j",
+                    "description": "回眸定格微笑，双手交叠胸前，聚光落在面庞与头饰",
+                    "screenPosition": "center"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 90
+                  },
+                  "danceMove": {
+                    "name": "甩头回眸",
+                    "description": "甩头回眸最快瞬间场景由塔下换回室内聚光，回眸定格收尾"
+                  }
                 }
               ]
             }
