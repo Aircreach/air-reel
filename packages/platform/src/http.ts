@@ -9,6 +9,8 @@ import type { AirReelService } from "./service.js";
 import { findTool, toolDefs } from "./tools.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
+// 履约交付携带生成媒体字节（base64），视频单段可达数十 MB；其余工具保持 1MB。
+const DELIVER_MAX_BODY_BYTES = 96 * 1024 * 1024;
 
 const statusFor = (error: CoreError): number => {
   switch (error.kind) {
@@ -37,14 +39,14 @@ function sendResult(res: ServerResponse, result: Result<JsonValue>): void {
   else send(res, statusFor(result.error), { ok: false, error: { ...result.error } });
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Result<unknown>> {
+async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Result<unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = chunk as Buffer;
     total += buf.length;
-    if (total > MAX_BODY_BYTES) {
-      return { ok: false, error: { kind: "validation", message: "请求体超过 1MB 上限" } };
+    if (total > limit) {
+      return { ok: false, error: { kind: "validation", message: `请求体超过 ${Math.round(limit / 1024 / 1024)}MB 上限` } };
     }
     chunks.push(buf);
   }
@@ -104,7 +106,8 @@ export function createHttpServer(service: AirReelService): Server {
             send(res, 404, { ok: false, error: { kind: "not-found", message: "未知工具" } });
             return;
           }
-          const body = await readJsonBody(req);
+          const body = await readJsonBody(
+            req, tool.name === "fulfillment_deliver" ? DELIVER_MAX_BODY_BYTES : MAX_BODY_BYTES);
           if (!body.ok) return sendResult(res, body);
           return sendResult(res, await tool.execute(service, body.value));
         }

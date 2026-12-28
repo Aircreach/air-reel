@@ -1,0 +1,66 @@
+{
+  "projectId": "brs-vlog",
+  "title": "黑岩射手 coser 的漫展 vlog",
+  "seed": "brs-vlog-1",
+  "canvas": {
+    "width": 720,
+    "height": 1280,
+    "fpsNum": 30,
+    "fpsDen": 1
+  },
+  "voice": "zh-CN-XiaoxiaoNeural",
+  "generationProviderId": "chat-mediated-external",
+  "budget": {
+    "quotaUnits": 1000
+  },
+  "characters": [
+    {
+      "id": "coser",
+      "name": "coser 本人",
+      "promptTemplate": "真人摄影风格，成年女性 coser 本人出镜，cos 黑岩射手（Black Rock Shooter）：黑色双马尾长发、蓝色眼睛、黑色连帽外套敞开、内搭黑色短款上衣、黑色短裤与宽腰带、黑色长靴，漫展现场自然光，手机 vlog 自拍视角，真实皮肤质感，{prompt}",
+      "negativePrompt": "动漫插画风，多余手指，文字水印，畸形手部"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1",
+      "title": "出发",
+      "subtitle": "今天 cos 黑岩射手去漫展！",
+      "narration": "大家好，今天我要 cos 黑岩射手去漫展，跟我一起出发吧。"
+    },
+    {
+      "id": "scene-2",
+      "title": "到场",
+      "subtitle": "到场啦，人好多",
+      "narration": "到场啦，现场人超多，先找个光线好的地方拍几张。",
+      "generation": {
+        "prompt": "在漫展大厅里对着镜头挥手打招呼，身后是热闹的展台和人群，竖屏构图",
+        "kind": "video",
+        "characterIds": [
+          "coser"
+        ],
+        "keyframe": true
+      }
+    },
+    {
+      "id": "scene-3",
+      "title": "造型特写",
+      "subtitle": "这套造型我准备了两个月",
+      "narration": "这套造型我准备了两个月，双马尾和外套都是自己改的。",
+      "generation": {
+        "prompt": "半身特写，侧身回头看镜头，蓝色眼睛，黑色双马尾垂在肩侧，漫展背景虚化，竖屏构图",
+        "kind": "image",
+        "characterIds": [
+          "coser"
+        ],
+        "keyframe": false
+      }
+    },
+    {
+      "id": "scene-4",
+      "title": "收尾",
+      "subtitle": "下次漫展见！",
+      "narration": "今天玩得超开心，下次漫展我们再见啦。"
+    }
+  ]
+}
