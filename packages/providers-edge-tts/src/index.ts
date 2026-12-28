@@ -423,6 +423,9 @@ export function createEdgeTtsProvider(
       // 商用权利未获微软明示——显式声明，商用协商硬过滤（docs/04）。
       rights: "commercial-unconfirmed",
       firstLastFrame: false,
+    maxReferenceImages: 0,
+    seedControl: "none",
+    frameInterpolation: false,
       // 工具许可与产出权利分维（ADR-012）：客户端 MIT，端点非官方。
       license: { class: "permissive", note: "msedge-tts MIT；端点为非官方 API" },
     },

@@ -16,12 +16,28 @@ import {
 } from "@aircreach/air-reel-core";
 import type { ProjectState } from "./command.js";
 
+/** 参考图组条目（ADR-030）：多角度/用途成组钉版，主图标记供
+ * 单参考通道降级选图；组指纹进条目指纹（缓存/失效）。 */
+export type ReferenceRole = "character" | "outfit" | "scene" | "prop" | "style" | "camera";
+export interface ReferenceSetEntry {
+  readonly hash: AssetHash;
+  readonly role: ReferenceRole;
+  readonly angle?: string;
+  readonly primary: boolean;
+}
+export type ReferenceSet = readonly ReferenceSetEntry[];
+/** 组内哈希序：主图第一，其余声明序；max 截断供 caps 选子集。 */
+export function referenceSetHashes(set: ReferenceSet, max?: number): readonly AssetHash[] {
+  const ordered = [...set].sort((a, b) => Number(b.primary) - Number(a.primary));
+  const hashes = ordered.map((e) => e.hash);
+  return max === undefined ? hashes : hashes.slice(0, Math.max(0, max));
+}
 export interface BibleOutfit {
   readonly id: string;
   readonly name: string;
   /** 换装模板，`{prompt}` 占位同角色模板口径；空串=沿用角色模板。 */
   readonly promptTemplate: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
 }
 export interface BibleCharacter {
   readonly id: string;
@@ -30,7 +46,7 @@ export interface BibleCharacter {
   readonly rate?: string;
   readonly promptTemplate: string;
   readonly negativePrompt: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
   /** 换装版本：独立条目不覆盖定妆（续集换装不丢原形象）。 */
   readonly outfits: readonly BibleOutfit[];
 }
@@ -39,19 +55,19 @@ export interface BibleLocation {
   readonly name: string;
   readonly promptTemplate: string;
   readonly negativePrompt: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
 }
 export interface BibleProp {
   readonly id: string;
   readonly name: string;
   readonly promptTemplate: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
 }
 export interface BibleStyle {
   /** 风格串：全剧逐字复用（每镜粘贴同一串，防风格漂移）。 */
   readonly prompt: string;
   readonly negativePrompt: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
 }
 export interface SeriesBible {
   readonly id: string;
@@ -100,7 +116,7 @@ export function bibleEntryFingerprints(
     // 指纹只含形象面，voice/rate 单独成条目供配音失效判定。
     out.set(`character:${c.id}`, fp({
       name: c.name, promptTemplate: c.promptTemplate,
-      negativePrompt: c.negativePrompt, referenceAssets: [...c.referenceAssets],
+      negativePrompt: c.negativePrompt, referenceSet: c.referenceSet,
     }));
     out.set(`voice:${c.id}`, fp({ voice: c.voice ?? null, rate: c.rate ?? null }));
     for (const o of c.outfits) out.set(`outfit:${c.id}/${o.id}`, fp(o));
@@ -126,14 +142,36 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const bad = (message: string): Result<never> => err({ kind: "validation", message });
 
-function parseRefs(raw: unknown, where: string): Result<readonly AssetHash[]> {
+export function parseReferenceSet(raw: unknown, where: string, owner: Record<string, unknown>): Result<ReferenceSet> {
+  if (owner["referenceAssets"] !== undefined) {
+    return bad(`${where}.referenceAssets 已删除（零兼容，ADR-030）：改 referenceSet[{hash,role,angle?,primary}] 参考图组`);
+  }
   if (raw === undefined) return ok([]);
-  if (!Array.isArray(raw)) return bad(`${where}.referenceAssets 必须是素材哈希数组`);
-  const out: AssetHash[] = [];
-  for (const ref of raw) {
-    const hash = parseAssetHash(ref);
-    if (!hash.ok) return bad(`${where}.referenceAssets 含非法素材哈希: ${String(ref)}`);
-    out.push(hash.value);
+  if (!Array.isArray(raw)) return bad(`${where}.referenceSet 必须是参考图组数组`);
+  const out: ReferenceSetEntry[] = [];
+  for (const [i, item] of raw.entries()) {
+    if (!isRecord(item)) return bad(`${where}.referenceSet[${i}] 必须是对象 {hash,role,primary}`);
+    const hash = parseAssetHash(item["hash"]);
+    if (!hash.ok) return bad(`${where}.referenceSet[${i}].hash 非法素材哈希`);
+    if (!["character", "outfit", "scene", "prop", "style", "camera"].includes(item["role"] as string)) {
+      return bad(`${where}.referenceSet[${i}].role 必须是 character|outfit|scene|prop|style|camera`);
+    }
+    if (typeof item["primary"] !== "boolean") {
+      return bad(`${where}.referenceSet[${i}].primary 必须是布尔（主图标记）`);
+    }
+    const angle = optStr(item, "angle", `${where}.referenceSet[${i}]`);
+    if (!angle.ok) return angle;
+    out.push({
+      hash: hash.value, role: item["role"] as ReferenceRole,
+      ...(angle.value !== undefined ? { angle: angle.value } : {}),
+      primary: item["primary"],
+    });
+  }
+  if (out.length > 0 && out.filter((e) => e.primary).length !== 1) {
+    return bad(`${where}.referenceSet 非空组必须恰一张 primary 主图（单参考通道降级选图）`);
+  }
+  if (new Set(out.map((e) => e.hash)).size !== out.length) {
+    return bad(`${where}.referenceSet 哈希重复`);
   }
   return ok(out);
 }
@@ -181,7 +219,7 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
     if (!promptTemplate.ok) return promptTemplate;
     const negativePrompt = tplStr(item, "negativePrompt", where);
     if (!negativePrompt.ok) return negativePrompt;
-    const refs = parseRefs(item["referenceAssets"], where);
+    const refs = parseReferenceSet(item["referenceSet"], where, item);
     if (!refs.ok) return refs;
     const outfits: BibleOutfit[] = [];
     if (item["outfits"] !== undefined) {
@@ -196,9 +234,9 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
         if (!oName.ok) return oName;
         const oTpl = tplStr(oRaw, "promptTemplate", oWhere);
         if (!oTpl.ok) return oTpl;
-        const oRefs = parseRefs(oRaw["referenceAssets"], oWhere);
+        const oRefs = parseReferenceSet(oRaw["referenceSet"], oWhere, oRaw);
         if (!oRefs.ok) return oRefs;
-        outfits.push({ id: oid.value, name: oName.value, promptTemplate: oTpl.value, referenceAssets: oRefs.value });
+        outfits.push({ id: oid.value, name: oName.value, promptTemplate: oTpl.value, referenceSet: oRefs.value });
       }
       const oids = new Set(outfits.map((o) => o.id));
       if (oids.size !== outfits.length) return bad(`${where} 换装 id 重复`);
@@ -208,7 +246,7 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
       ...(voice.value !== undefined ? { voice: voice.value } : {}),
       ...(rate.value !== undefined ? { rate: rate.value } : {}),
       promptTemplate: promptTemplate.value, negativePrompt: negativePrompt.value,
-      referenceAssets: refs.value, outfits,
+      referenceSet: refs.value, outfits,
     });
   }
   if (new Set(characters.map((c) => c.id)).size !== characters.length) {
@@ -240,9 +278,9 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
     if (!promptTemplate.ok) return promptTemplate;
     const negativePrompt = tplStr(item, "negativePrompt", where);
     if (!negativePrompt.ok) return negativePrompt;
-    const refs = parseRefs(item["referenceAssets"], where);
+    const refs = parseReferenceSet(item["referenceSet"], where, item);
     if (!refs.ok) return refs;
-    return ok({ id: lid.value, name: name.value, promptTemplate: promptTemplate.value, negativePrompt: negativePrompt.value, referenceAssets: refs.value });
+    return ok({ id: lid.value, name: name.value, promptTemplate: promptTemplate.value, negativePrompt: negativePrompt.value, referenceSet: refs.value });
   });
   if (!locations.ok) return locations;
   if (new Set(locations.value.map((l) => l.id)).size !== locations.value.length) {
@@ -256,9 +294,9 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
     if (!name.ok) return name;
     const promptTemplate = tplStr(item, "promptTemplate", where);
     if (!promptTemplate.ok) return promptTemplate;
-    const refs = parseRefs(item["referenceAssets"], where);
+    const refs = parseReferenceSet(item["referenceSet"], where, item);
     if (!refs.ok) return refs;
-    return ok({ id: pid.value, name: name.value, promptTemplate: promptTemplate.value, referenceAssets: refs.value });
+    return ok({ id: pid.value, name: name.value, promptTemplate: promptTemplate.value, referenceSet: refs.value });
   });
   if (!props.ok) return props;
   if (new Set(props.value.map((p) => p.id)).size !== props.value.length) {
@@ -270,12 +308,12 @@ export function parseSeriesBible(raw: unknown): Result<SeriesBible> {
   if (!stylePrompt.ok) return stylePrompt;
   const styleNegative = tplStr(raw["style"], "negativePrompt", "bible.style");
   if (!styleNegative.ok) return styleNegative;
-  const styleRefs = parseRefs(raw["style"]["referenceAssets"], "bible.style");
+  const styleRefs = parseReferenceSet(raw["style"]["referenceSet"], "bible.style", raw["style"]);
   if (!styleRefs.ok) return styleRefs;
 
   return ok({
     id: id.value, version: raw["version"], title: title.value,
     characters, locations: locations.value, props: props.value,
-    style: { prompt: stylePrompt.value, negativePrompt: styleNegative.value, referenceAssets: styleRefs.value },
+    style: { prompt: stylePrompt.value, negativePrompt: styleNegative.value, referenceSet: styleRefs.value },
   });
 }

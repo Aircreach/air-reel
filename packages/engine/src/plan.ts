@@ -80,6 +80,7 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
         // 说话人/选段进载荷：改对白标注或选段起点只失效该镜头。
         ...(clip.scene.speaker ? { speaker: { ...clip.scene.speaker } } : {}),
         ...(clip.scene.sourceClip ? { sourceClip: { ...clip.scene.sourceClip } } : {}),
+        ...(clip.scene.timeRemap ? { timeRemap: JSON.parse(JSON.stringify(clip.scene.timeRemap)) as JsonValue } : {}),
       },
       canvas,
       // 变体与布局进载荷：换规格只失效该规格子图，基础规格缓存不受影响。

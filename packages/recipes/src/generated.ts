@@ -98,6 +98,10 @@ export interface GeneratedScene extends ExplainerScene {
   /** 动作节拍表（ADR-023）：music 时钟生成场景必填（舞蹈镜强校验
    * 经 IR 入口）；narration 时可选，与旁白节拍共存。 */
   readonly actionCues?: readonly ActionCue[];
+  /** 剪辑救场时间重映射（ADR-030）。 */
+  readonly timeRemap?: import("@aircreach/air-reel-domain").TimeRemap;
+  readonly durationBeats?: number;
+  readonly segment?: import("@aircreach/air-reel-domain").GenerationSegment;
   readonly generation?: {
     readonly prompt: string;
     readonly kind: "image" | "video";
@@ -540,7 +544,8 @@ export async function runGeneratedRecipe(
         refs.push(hash.value);
       }
       characterEntries.push({
-        id: character.id, name: character.name, referenceAssets: refs,
+        id: character.id, name: character.name,
+        referenceSet: refs.map((hash, i) => ({ hash, role: "character", primary: i === 0 })),
         promptTemplate: character.promptTemplate,
         negativePrompt: character.negativePrompt,
         ...(character.voice ? { voice: character.voice } : {}),
@@ -577,6 +582,8 @@ export async function runGeneratedRecipe(
       Object.assign(entry, {
         id: scene.id, title: scene.title, subtitle: scene.subtitle,
         narration: scene.narration, durationTicks: scene.durationTicks,
+        ...(scene.timeRemap
+          ? { timeRemap: JSON.parse(JSON.stringify(scene.timeRemap)) as JsonValue } : {}),
       });
     } else {
     const estimateResult = estimateCostSafe(ports.narration, {

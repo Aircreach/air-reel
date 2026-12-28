@@ -1,20 +1,8 @@
 {
   "projectId": "tokyo-flash-night",
   "bibleVersion": 5,
-  "storyboard": "v7 音乐先行 beat map + 验证镜多候选（ADR-024/025/026/027）：36秒6镜3场景，室内聚光→东京夜巷→东京塔下→回室内；beatMap 三乐句（重音拍 0/10/20/30/40/50、呼吸停顿 6/16/26/36/46/56），每镜 2 动作点 accent 落重音→hold 落呼吸，tempo=held 呼吸感；verificationShotId=shot2 先行、takesPerShot=3、首尾双锚成对审批",
-  "scriptValidate": {
-    "episodes": 1,
-    "shots": 6,
-    "beats": 12,
-    "verificationShotId": "shot2",
-    "takesPerShot": 3,
-    "beatMap": "declared",
-    "bible": {
-      "bibleId": "tokyo-flash-night",
-      "version": 5,
-      "hash": "58b3e5acaf31a4af3dff4f7c6936a08db21f42f47c329ac88b883be98091e986"
-    }
-  },
+  "storyboard": "7 生成单元/3 场景/39 秒（65 拍）：shot1 室内提裙、验证组 shot2a 3 秒开头段（站定提裙垂眸→踮脚磕跟→指尖轻点裙侧代响指→抬眼 hold 落点）+shot2b 6 秒提裙晃步 segment-seam 缝合、shot3 夜巷摊手、shot4 斜线展臂、shot5 塔下转身、shot6 行礼定格；match-action 接缝、尾锚 hold 落点（ADR-029）",
+  "scriptValidate": "script-validate 通过：7 shots/14 beats，verificationShotId=shot2a，beatMap 累计入拍对齐",
   "clock": {
     "kind": "music",
     "bpm": 100,
@@ -503,5 +491,5 @@
       "warnings": null
     }
   ],
-  "qualityChecklist": "domain/quality 十五项（静态十项+动态五项 action-density/beat-accent/upper-body/cloth-physics/motion-apex-keyframe），tone=elegant-demure 负面词含魅惑/扭胯/慢动作抒情（禁活力词已删）；挑片 QA 动态五项全覆盖、验证镜 shot2 动态全过才整批放行"
+  "qualityChecklist": "domain/quality 十五项（静态十项+动态五项 action-density/beat-accent/upper-body/cloth-physics/anchor-pose-keyframe），cue>3/accent>2 解析拒绝拆生成组（ADR-029）；救场/参考图组/失败分类/seed 声明 ADR-030"
 }

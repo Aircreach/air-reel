@@ -34,6 +34,8 @@ export function scenesToScriptIr(
     readonly generation?: { readonly prompt: string; readonly kind: "image" | "video"; readonly characterIds: readonly string[]; readonly keyframe: boolean };
     readonly speaker?: { readonly id: string };
     readonly actionCues?: readonly ActionCue[];
+    readonly durationBeats?: number;
+    readonly segment?: { readonly groupId: string; readonly index: number };
   }[],
   clock: MasterClock = { kind: "narration" },
   plan: {
@@ -86,6 +88,7 @@ export function scenesToScriptIr(
                 : scene.visual
                   ? { kind: "file", file: scene.visual.file, mediaKind: scene.visual.kind, source: scene.visual.source, license: scene.visual.license }
                   : { kind: "code" },
+              ...(scene.durationBeats !== undefined ? { durationBeats: scene.durationBeats } : {}),
               ...(index > 0 ? { continuity: "cut" } : {}),
               // 无对白无 cues 的非生成场景（文件/代码画面）：标题动作点
               // 承载节拍位；生成镜在 music 时钟下会被舞蹈镜校验拒绝，

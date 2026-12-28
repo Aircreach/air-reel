@@ -22,7 +22,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
-    firstLastFrame: false,
+    firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
@@ -39,7 +39,7 @@ const narrationProvider = (
     mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
     rights: "commercial-confirmed",
     license: { class: "permissive", note: "test" },
-    firstLastFrame: false,
+    firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
   },
   capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
@@ -105,7 +105,7 @@ const qaAndSelectAll = async (
       referenceAsset: take.assetHash, frameAsset: take.assetHash,
       verdict: "pass",
       qualityItems: ["action-density", "beat-accent", "upper-body",
-        "cloth-physics", "motion-apex-keyframe"]
+        "cloth-physics", "anchor-pose-keyframe"]
         .map((item) => `${item}:pass`),
       reviewerKind: "human", reviewerId: "reviewer", note: "动态项全过",
     } as never, `chk-${set.shotId}`, revision);

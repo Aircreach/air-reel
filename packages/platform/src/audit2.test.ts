@@ -21,7 +21,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
-      firstLastFrame: false,
+      firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 700 }),

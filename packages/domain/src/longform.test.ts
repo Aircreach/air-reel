@@ -17,6 +17,8 @@ import {
   parseScriptIr,
   parseSeriesBible,
   parseTakeSet,
+  segmentGroups,
+  shotStartBeats,
   recordTake,
   selectTake,
   type SeriesBible,
@@ -29,21 +31,21 @@ const bibleRaw = (version = 1, linTemplate = "短发少女，{prompt}") => ({
     {
       id: "lin", name: "小林", voice: "zh-CN-XiaoxiaoNeural",
       promptTemplate: linTemplate, negativePrompt: "多余手指",
-      referenceAssets: [HASH],
-      outfits: [{ id: "raincoat", name: "雨衣", promptTemplate: "黄色雨衣，{prompt}", referenceAssets: [] }],
+      referenceSet: [HASH].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
+      outfits: [{ id: "raincoat", name: "雨衣", promptTemplate: "黄色雨衣，{prompt}", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) }],
     },
     {
       id: "zhou", name: "老周", voice: "zh-CN-YunxiNeural",
       promptTemplate: "灰发老者，{prompt}", negativePrompt: "年轻化",
-      referenceAssets: [], outfits: [],
+      referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), outfits: [],
     },
   ],
   locations: [
-    { id: "alley", name: "雨巷", promptTemplate: "雨夜小巷，{prompt}", negativePrompt: "白天", referenceAssets: [] },
-    { id: "station", name: "车站", promptTemplate: "清晨车站，{prompt}", negativePrompt: "夜晚", referenceAssets: [] },
+    { id: "alley", name: "雨巷", promptTemplate: "雨夜小巷，{prompt}", negativePrompt: "白天", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) },
+    { id: "station", name: "车站", promptTemplate: "清晨车站，{prompt}", negativePrompt: "夜晚", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) },
   ],
-  props: [{ id: "umbrella", name: "红伞", promptTemplate: "红色雨伞，{prompt}", referenceAssets: [] }],
-  style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实", referenceAssets: [] },
+  props: [{ id: "umbrella", name: "红伞", promptTemplate: "红色雨伞，{prompt}", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) }],
+  style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) },
 });
 const bible = (): SeriesBible => {
   const parsed = parseSeriesBible(bibleRaw());
@@ -350,13 +352,14 @@ test("质感规格：生成镜必填、非生成镜禁止、全身与特写矛�
   assert.match(compiled.value.prompt, /accent and hold/);
   assert.match(compiled.value.prompt, /上身参与/);
   assert.match(compiled.value.prompt, /滞后身体半拍/);
-  assert.match(compiled.value.prompt, /动作顶点帧/);
+  assert.match(compiled.value.prompt, /首锚=开头姿势.*尾锚=hold 落点/);
   assert.doesNotMatch(compiled.value.prompt, /缓慢执行/);
   assert.match(compiled.value.prompt, /优雅含蓄/);
   assert.match(compiled.value.prompt, /全身入镜/);
   // 景别警告带（850‰ 全身镜）：编译标注不硬拒
-  assert.equal(compiled.value.warnings.length, 1);
-  assert.match(compiled.value.warnings[0] ?? "", /景别风险.*600–700/);
+  assert.equal(compiled.value.warnings.length, 2);
+  assert.match(compiled.value.warnings.join("；"), /景别风险.*600–700/);
+  assert.match(compiled.value.warnings.join("；"), /单生成单元上限/);
   for (const term of ["魅惑表情", "扭胯", "慢动作抒情", "多余手指", "乱码文字", "无意推镜", "静态摆拍"]) {
     assert.match(compiled.value.negativePrompt, new RegExp(term));
   }
@@ -490,7 +493,7 @@ test("cutBeat 对齐：music 入点全局拍序 + 入点 accent cue", () => {
 
 test("动态五项：单一事实源派生、QA 覆盖缺口可判定", () => {
   assert.deepEqual([...DYNAMIC_QUALITY_ITEM_IDS], [
-    "action-density", "beat-accent", "upper-body", "cloth-physics", "motion-apex-keyframe",
+    "action-density", "beat-accent", "upper-body", "cloth-physics", "anchor-pose-keyframe",
   ]);
   assert.deepEqual(
     missingDynamicQualityItems([{ item: "hands-integrity", verdict: "pass" }]),
@@ -624,4 +627,56 @@ test("beat map 跨乐句：未声明拒绝、声明放行、虚假声明拒绝",
   assert.equal(parseScriptIr(raw([
     cue(0, 4, "accent", { crossPhrase: true }), cue(6, 4, "hold"),
   ]), bible()).ok, false);
+});
+
+test("生成组拆分：复杂度超限拒绝提示拆分、段缝合校验、累计入拍（ADR-029）", () => {
+  const cue = (atBeat: number, beats: number, accent: string) => ({
+    kind: "action",
+    cue: { atBeat, beats, name: `动作${atBeat}`, accent,
+      body: ["feet", "skirt", "arms", "head"], direction: "in-place",
+      description: "具体动作描述" },
+  });
+  const quality = { ...QUALITY, tempo: "held", bodyFraming: "full-body", subjectHeightPermille: 650 };
+  const pose = { poseId: "pose-seam", description: "提裙 hold 落点，裙摆沉降", screenPosition: "center", motionDirection: "left" };
+  const segShot = (id: string, extra: Record<string, unknown> = {}) => shot(id, {
+    framing: "wide", camera: { move: "static", speed: "normal", amplitudePermille: 0 },
+    quality, ...extra,
+  });
+  const raw = (shots: unknown[]) => ({
+    clock: { kind: "music", bpm: 100, beatsPerShot: 10 },
+    verificationShotId: "seg-a",
+    episodes: [{ id: "ep1", title: "集", acts: [{ id: "act1", title: "幕", scenes: [
+      { id: "s1", title: "舞台", locationId: "alley", shots },
+    ] }] }],
+  });
+  const segA = segShot("seg-a", {
+    durationBeats: 5, segment: { groupId: "opening", index: 0 }, exitPose: pose,
+    beats: [cue(0, 3, "accent"), cue(3, 2, "hold")],
+  });
+  const segB = segShot("seg-b", {
+    segment: { groupId: "opening", index: 1 }, continuity: "segment-seam",
+    entryPose: pose, cutBeat: { kind: "beat-peak", beat: 5 },
+    danceMove: { name: "指尖轻点接晃步", description: "落点姿态直接接晃步重音" },
+    beats: [cue(0, 6, "accent"), cue(6, 4, "hold")],
+  });
+  const parsed = parseScriptIr(raw([segA, segB]), bible());
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(shotStartBeats(parsed.value), [0, 5]);
+  assert.deepEqual(segmentGroups(parsed.value).get("opening"), ["seg-a", "seg-b"]);
+  // cue 4 个超限：拒绝且提示拆生成组
+  const tooMany = parseScriptIr(raw([segShot("seg-a", {
+    beats: [cue(0, 2, "accent"), cue(2, 2, "flow"), cue(4, 2, "flow"), cue(6, 2, "hold")],
+  })]), bible());
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) assert.match(tooMany.error.message, /拆成生成组/);
+  // accent 3 个复杂度超限拒绝
+  assert.equal(parseScriptIr(raw([segShot("seg-a", {
+    beats: [cue(0, 2, "accent"), cue(2, 2, "accent"), cue(4, 2, "accent")],
+  })]), bible()).ok, false);
+  // 段间构图不一致 / cutBeat 不等于累计入拍 / 非段镜 segment-seam 拒绝
+  assert.equal(parseScriptIr(raw([segA, { ...segB, framing: "medium" }]), bible()).ok, false);
+  assert.equal(parseScriptIr(raw([segA, { ...segB, cutBeat: { kind: "beat-peak", beat: 10 } }]), bible()).ok, false);
+  assert.equal(parseScriptIr(raw([segA, { ...segB, segment: undefined }]), bible()).ok, false);
+  // durationBeats 超整镜拒绝
+  assert.equal(parseScriptIr(raw([{ ...segA, durationBeats: 11 }]), bible()).ok, false);
 });

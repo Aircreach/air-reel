@@ -79,7 +79,7 @@ test("plan：改一镜头只失效受影响子图", () => {
 
 test("negotiate：可行性过滤 + 策略选择", () => {
   const cheap: AutomaticProviderContract = {
-    id: "cheap", version: "test-1", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false },
+    id: "cheap", version: "test-1", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 60000 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -90,7 +90,7 @@ test("negotiate：可行性过滤 + 策略选择", () => {
     ...cheap, id: "pricey",
     estimateCost: () => ({ currencyMinor: 500, quotaUnits: 0, wallClockMs: 1000 }),
   };
-  const wrong: AutomaticProviderContract = { ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false } };
+  const wrong: AutomaticProviderContract = { ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false } };
   const result = negotiate({ mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" }, [pricey, cheap, wrong], cheapestPolicy);
   assert.equal(result.chosen?.id, "cheap");
   assert.equal(result.rejected.length, 1);
@@ -115,7 +115,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   const edgeTts: AutomaticProviderContract = {
     id: "tts-edge",
     version: "test-1",
-    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false },
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     capabilities: ["net"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -127,7 +127,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   const azureTts: AutomaticProviderContract = {
     id: "tts-azure",
     version: "test-1",
-    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false },
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-confirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     capabilities: ["net", "model-api"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -165,7 +165,7 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
   const unconfirmed: AutomaticProviderContract = {
     id: "tts-free",
     version: "test-1",
-    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false },
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     capabilities: ["net"], determinism: "generative", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -241,7 +241,7 @@ test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤",
       mediaKinds: ["code-scene"], maxWidth: 3840, maxHeight: 2160,
       rights: "commercial-confirmed",
       license: { class: "source-available-restricted", note: "个人/≤3人免费" },
-      firstLastFrame: false,
+      firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
     },
     capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
@@ -252,7 +252,7 @@ test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤",
   const permissive: AutomaticProviderContract = {
     ...restricted, id: "hyperframes-like",
     version: "test-1",
-    caps: { ...restricted.caps, license: { class: "permissive" as const, note: "Apache-2.0" }, firstLastFrame: false },
+    caps: { ...restricted.caps, license: { class: "permissive" as const, note: "Apache-2.0" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 200 }),
   };
   const anyLicense = negotiate(

@@ -104,8 +104,8 @@ test("引用素材集：visual/narration/keyframe/角色参考全收集，未引
   const unusedRef = hash("unused");
   const state = foldLog(meta(), [layerCmd(0, {
     characters: [
-      { id: "hero", name: "主角", referenceAssets: [ref], promptTemplate: "{prompt}", negativePrompt: "" },
-      { id: "ghost", name: "路人", referenceAssets: [unusedRef], promptTemplate: "{prompt}", negativePrompt: "" },
+      { id: "hero", name: "主角", referenceSet: [ref].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), promptTemplate: "{prompt}", negativePrompt: "" },
+      { id: "ghost", name: "路人", referenceSet: [unusedRef].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), promptTemplate: "{prompt}", negativePrompt: "" },
     ],
     scenes: [{
       id: "s1", title: "一", subtitle: "字幕", narration: "旁白", durationTicks: 600000,

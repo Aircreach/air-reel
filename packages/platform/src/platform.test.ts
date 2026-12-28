@@ -121,7 +121,7 @@ test("runner：缓存命中不重跑、配额拒绝", async () => {
 test("host：未授予能力拒绝发放", () => {
   const host = new PluginHost();
   const provider = {
-    id: "p1", version: "test-1", caps: { mediaKinds: ["code-scene"] as const, maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" as const, license: { class: "permissive" as const, note: "test" }, firstLastFrame: false },
+    id: "p1", version: "test-1", caps: { mediaKinds: ["code-scene"] as const, maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" as const, license: { class: "permissive" as const, note: "test" }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false },
     capabilities: ["process", "fs-write"] as const, determinism: "deterministic" as const,
     fulfillment: "automatic-api" as const,
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 }),

@@ -8,15 +8,15 @@
       "name": "澪",
       "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
       "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪，夸张大笑",
-      "referenceAssets": [],
       "outfits": [
         {
           "id": "victorian-brown",
           "name": "古典维多利亚深棕长裙套装",
           "promptTemplate": "古典维多利亚深棕长裙套装，白蕾丝领巾与深色蝴蝶结，束腰马甲黄铜扣，长袖蕾丝袖口，长裙下摆露出白蕾丝衬裙，精致 ornate 头饰，{prompt}",
-          "referenceAssets": []
+          "referenceSet": []
         }
-      ]
+      ],
+      "referenceSet": []
     }
   ],
   "locations": [
@@ -25,27 +25,27 @@
       "name": "暗调室内聚光",
       "promptTemplate": "暗调优雅室内，暖灰墙面，深木踢脚线，单束顶光聚光，低调光深阴影，{prompt}",
       "negativePrompt": "明亮白天，大面积天光，现代办公室",
-      "referenceAssets": []
+      "referenceSet": []
     },
     {
       "id": "neon-alley",
       "name": "东京夜巷",
       "promptTemplate": "东京深夜小巷，深蓝夜色，暖黄灯笼光，雨后湿地面倒影，背景虚化无可读招牌，低调光，{prompt}",
       "negativePrompt": "白天，黄昏天光，明亮天空，可读招牌文字，霓虹招牌，乱码文字",
-      "referenceAssets": []
+      "referenceSet": []
     },
     {
       "id": "tokyo-tower",
       "name": "东京塔下",
       "promptTemplate": "深夜东京塔下，暖橙色塔身在背景上方虚化，深蓝夜幕，低调光，{prompt}",
       "negativePrompt": "白天，黄昏",
-      "referenceAssets": []
+      "referenceSet": []
     }
   ],
   "props": [],
   "style": {
     "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，提裙左右晃步的大小姐舞，重心横向钟摆、落拍定点重音停顿，裙摆钟形摆动滞后身体半拍，肩头眼神随节拍调度，低头浅笑偶抬眼，{prompt}",
     "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
-    "referenceAssets": []
+    "referenceSet": []
   }
 }

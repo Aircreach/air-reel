@@ -17,11 +17,11 @@ const bible = (version: number, template = "短发少女，{prompt}") => ({
   characters: [{
     id: "lin", name: "小林", voice: "zh-CN-XiaoxiaoNeural",
     promptTemplate: template, negativePrompt: "多余手指",
-    referenceAssets: [], outfits: [],
+    referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), outfits: [],
   }],
-  locations: [{ id: "alley", name: "雨巷", promptTemplate: "雨夜小巷，{prompt}", negativePrompt: "", referenceAssets: [] }],
+  locations: [{ id: "alley", name: "雨巷", promptTemplate: "雨夜小巷，{prompt}", negativePrompt: "", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) }],
   props: [],
-  style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "", referenceAssets: [] },
+  style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) },
 });
 const QUALITY = {
   tempo: "flowing",
@@ -143,7 +143,7 @@ test("longform 工具面：圣经版本/takes/连续性 QA 全链", async () => 
       referenceRole: "character", referenceAsset: HASH, frameAsset: "b".repeat(64),
       verdict: "pass",
       qualityItems: ["action-density:pass", "beat-accent:pass", "upper-body:pass",
-        "cloth-physics:pass", "motion-apex-keyframe:pass"],
+        "cloth-physics:pass", "anchor-pose-keyframe:pass"],
       reviewerKind: "human", reviewerId: "air",
       note: "候选 t2 动态项全过", idempotencyKey: "chk-t2", expectedRevision: 0,
     })).ok);
@@ -176,7 +176,7 @@ test("longform 工具面：圣经版本/takes/连续性 QA 全链", async () => 
       verdict: "drift",
       qualityItems: ["wardrobe-hair-anchor:drift", "hands-integrity:pass",
         "action-density:pass", "beat-accent:drift", "upper-body:pass",
-        "cloth-physics:pass", "motion-apex-keyframe:pass"],
+        "cloth-physics:pass", "anchor-pose-keyframe:pass"],
       reviewerKind: "human", reviewerId: "air",
       note: "围巾漂移", idempotencyKey: "chk-1", expectedRevision: 0,
     });
@@ -322,7 +322,7 @@ test("continuity QA 景别警告标注：scriptIr 全身镜 850‰ 记录带 war
       referenceRole: "style", referenceAsset: HASH, frameAsset: "b".repeat(64),
       verdict: "pass",
       qualityItems: ["action-density:pass", "beat-accent:pass", "upper-body:pass",
-        "cloth-physics:pass", "motion-apex-keyframe:pass"],
+        "cloth-physics:pass", "anchor-pose-keyframe:pass"],
       reviewerKind: "human", reviewerId: "air", note: "动态项全过",
       idempotencyKey: "chk-1", expectedRevision: 1,
     });

@@ -26,7 +26,7 @@ export const QUALITY_ITEMS = [
   { id: "beat-accent", kind: "dynamic", label: "重音/停顿卡拍（非匀速滑行）" },
   { id: "upper-body", kind: "dynamic", label: "上身参与（肩/头/眼神调度，非上身冻结）" },
   { id: "cloth-physics", kind: "dynamic", label: "衣摆/裙摆/发丝惯性滞后与幅度" },
-  { id: "motion-apex-keyframe", kind: "dynamic", label: "关键帧是动作顶点帧（非静态摆拍）" },
+  { id: "anchor-pose-keyframe", kind: "dynamic", label: "锚帧姿态正确（首锚开头姿势/动势、尾锚 hold 落点，非摆幅顶点）" },
 ] as const;
 export type QualityItemId = (typeof QUALITY_ITEMS)[number]["id"];
 export const isQualityItemId = (v: unknown): v is QualityItemId =>

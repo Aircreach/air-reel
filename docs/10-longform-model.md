@@ -258,8 +258,9 @@ domain/quality 单一事实源（kind: static|dynamic），QA 与编译
     编译注入 body 并集（肩起伏/头倾/眼神调度）。
 14. `cloth-physics`（动态）衣摆/裙摆/发丝惯性/滞后/幅度；
     编译注入重量/惯性/滞后半拍描述（裙摆参与时）。
-15. `motion-apex-keyframe`（动态）关键帧是动作顶点帧非摆拍；
-    关键帧镜编译注入顶点姿态+动势，负面词禁静态摆拍。
+15. `anchor-pose-keyframe`（动态）锚帧姿态正确：首锚=开头
+    姿势/动势、尾锚=hold 落点（非摆幅顶点，ADR-029）；
+    编译注入锚语义，负面词禁静态摆拍与摆幅顶点夸张帧。
 
 - 编译：`qualityPromptText(quality, cues)` 编译 cues 序列
   （拍位/重音/身体参与）+ 节奏词 + 基调/构图/光线，标准
@@ -325,10 +326,10 @@ generation_request 对非验证镜 visual 在未放行时冲突拒绝，
 
 - 关键帧每镜双单：`stage=keyframe` 必须带
   `anchorRole=first-frame|last-frame`。首帧锚 =
-  entryPose/首 cue 顶点，尾帧锚 = exitPose/末 cue 顶点
-  （无姿态/cue 时以动作起止势表述）；两单提示词均带动势
-  （顶点姿态+裙摆发丝动态+轻微运动模糊感），负面词禁
-  静态摆拍（standing still/posing）。match-action 相邻镜
+  entryPose/首 cue 开头姿势（带起势动势），尾帧锚 =
+  exitPose/末 cue hold 落点姿态（动作收住、裙摆沉降，
+  不是摆幅/动作顶点——顶点帧裙摆夸张易崩，ADR-029）；
+  负面词禁静态摆拍（standing still/posing）。match-action 相邻镜
   尾/首同 poseId 不同场景仍是两张图，成对审批时并排核对。
 - 成对审批：`keyframe_propose` 须同时给首/尾两张已交付单
   id（同镜、同提示词哈希口径、anchorRole 一首一尾），
@@ -380,3 +381,28 @@ breathBeats[]}]}` 挂 clock 与 musicTrack（全局时间轴拍
 网格并标注（script_validate 状态 + 订单 beatMap:null）。
 平台只验对齐不做音频分析；东京闪景每镜 accent+hold 两
 动作点、tempo 呼吸感。详见 docs/11.8。
+
+## 10.10 生成单元拆分与生成组缝合（ADR-029）
+
+一个生成单元只承载一个动作乐句：generation 镜 action cue
+>3 或 accent cue >2 解析期拒绝并提示拆分（复杂度超限不靠
+提示词硬塞，模型一段只执行得了一个乐句）；cue 达上限 3 时
+编译 warnings 标注接近拆分线。复杂动作链在脚本层拆成
+生成组连续段：`segment{groupId,index}`（index 自 0 升序、
+同组连续不被插入）+ `durationBeats`（music 时钟段拍数，
+1..beatsPerShot，缺省整镜；段可短于整镜如开头段 5 拍）。
+段间缝合条件解析期校验：同场景同构图（location/framing/
+camera/subjectHeight 一致）、continuity=`segment-seam`、
+锚帧链（上段 exitPose=下段 entryPose 同 poseId/位置/方向）、
+cutBeat=累计入拍且入点 accent cue（接缝顶点切）、danceMove
+声明接缝动作。全局拍坐标改累计入拍（`shotStartBeats`），
+beatMap 对齐/cutBeat 不再假定均匀镜长；配方镜长按
+durationBeats 换算。锚帧语义修正（同 ADR）：首锚=开头
+姿势/动势、尾锚=hold 落点姿态，动态项
+`motion-apex-keyframe` 零兼容改名 `anchor-pose-keyframe`。
+
+## 10.11 救场/参考图组/失败策略/seed（ADR-030）
+
+见 docs/12.1 与 ADR-030：TimeRemap 变速曲线+handle+补帧进
+渲染管线；referenceSet 参考图组+caps 子集降级；FailureClass
++重试策略表；seedControl/actualSeed 复现声明。

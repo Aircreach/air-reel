@@ -16,50 +16,60 @@
     "kind": "music",
     "bpm": 100,
     "beatsPerShot": 10,
-    "musicPrompt": "原创生成式 city-pop 纯音乐，100 BPM，36 秒，优雅轻盈，funky bass 与明亮合成器，无人声，不复刻任何现有歌曲",
+    "musicPrompt": "原创生成式 city-pop 纯音乐，100 BPM，39 秒，优雅轻盈，乐句呼吸停顿明确，无人声，不复刻任何现有歌曲",
     "beatMap": {
       "bpm": 100,
       "phrases": [
         {
           "startBeat": 0,
-          "beats": 20,
+          "beats": 15,
           "accentBeats": [
             0,
             10
           ],
           "breathBeats": [
             6,
-            16
+            13
           ]
         },
         {
-          "startBeat": 20,
+          "startBeat": 15,
           "beats": 20,
           "accentBeats": [
-            20,
-            30
+            15,
+            25
           ],
           "breathBeats": [
-            26,
-            36
+            21,
+            31
           ]
         },
         {
-          "startBeat": 40,
+          "startBeat": 35,
           "beats": 20,
           "accentBeats": [
-            40,
-            50
+            35,
+            45
           ],
           "breathBeats": [
-            46,
-            56
+            41,
+            51
+          ]
+        },
+        {
+          "startBeat": 55,
+          "beats": 10,
+          "accentBeats": [
+            55
+          ],
+          "breathBeats": [
+            61
           ]
         }
       ]
     }
   },
-  "verificationShotId": "shot2",
+  "verificationShotId": "shot2a",
   "takesPerShot": 3,
   "bible": {
     "id": "tokyo-flash-night",
@@ -71,15 +81,15 @@
         "name": "澪",
         "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
         "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪，夸张大笑",
-        "referenceAssets": [],
         "outfits": [
           {
             "id": "victorian-brown",
             "name": "古典维多利亚深棕长裙套装",
             "promptTemplate": "古典维多利亚深棕长裙套装，白蕾丝领巾与深色蝴蝶结，束腰马甲黄铜扣，长袖蕾丝袖口，长裙下摆露出白蕾丝衬裙，精致 ornate 头饰，{prompt}",
-            "referenceAssets": []
+            "referenceSet": []
           }
-        ]
+        ],
+        "referenceSet": []
       }
     ],
     "locations": [
@@ -88,28 +98,28 @@
         "name": "暗调室内聚光",
         "promptTemplate": "暗调优雅室内，暖灰墙面，深木踢脚线，单束顶光聚光，低调光深阴影，{prompt}",
         "negativePrompt": "明亮白天，大面积天光，现代办公室",
-        "referenceAssets": []
+        "referenceSet": []
       },
       {
         "id": "neon-alley",
         "name": "东京夜巷",
         "promptTemplate": "东京深夜小巷，深蓝夜色，暖黄灯笼光，雨后湿地面倒影，背景虚化无可读招牌，低调光，{prompt}",
         "negativePrompt": "白天，黄昏天光，明亮天空，可读招牌文字，霓虹招牌，乱码文字",
-        "referenceAssets": []
+        "referenceSet": []
       },
       {
         "id": "tokyo-tower",
         "name": "东京塔下",
         "promptTemplate": "深夜东京塔下，暖橙色塔身在背景上方虚化，深蓝夜幕，低调光，{prompt}",
         "negativePrompt": "白天，黄昏",
-        "referenceAssets": []
+        "referenceSet": []
       }
     ],
     "props": [],
     "style": {
       "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，提裙左右晃步的大小姐舞，重心横向钟摆、落拍定点重音停顿，裙摆钟形摆动滞后身体半拍，肩头眼神随节拍调度，低头浅笑偶抬眼，{prompt}",
       "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
-      "referenceAssets": []
+      "referenceSet": []
     }
   },
   "episodes": [
@@ -208,14 +218,121 @@
                   },
                   "exitPose": {
                     "poseId": "pose-a",
-                    "description": "双手指尖轻捏裙身两侧侧缝提裙至露踝上约10cm、左右等高，右脚交叉在前脚尖点地，裙摆向左荡至最高点，低头浅笑",
+                    "description": "双手指尖轻捏裙身两侧侧缝提裙至露踝上约10cm、左右等高，右脚交叉在前脚尖点地，裙摆左荡后沉降回落至 hold 落点，低头浅笑",
                     "screenPosition": "center",
                     "motionDirection": "left"
                   }
                 },
                 {
-                  "id": "shot2",
-                  "title": "聚光提裙晃步",
+                  "id": "shot2a",
+                  "title": "开头段·踮脚磕跟指尖轻点",
+                  "framing": "wide",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
+                  },
+                  "action": "暗调室内聚光全身固定机位，开头姿势站定提裙垂眸，踮脚脚跟轻磕两下卡重音，指尖轻点裙侧，抬眼浅笑收住至 hold 落点",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "暗调室内聚光全身固定机位，开头姿势站定提裙垂眸，踮脚脚跟轻磕两下卡重音，指尖轻点裙侧，抬眼浅笑收住至 hold 落点",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 3,
+                        "name": "踮脚磕跟卡重音",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "开头姿势站定双手指尖捏裙侧缝提裙垂眸，踮脚立起、脚跟轻磕地面两下卡重音，裙摆轻颤"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 3,
+                        "beats": 2,
+                        "name": "指尖轻点抬眼落点",
+                        "accent": "hold",
+                        "body": [
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze",
+                          "skirt"
+                        ],
+                        "direction": "in-place",
+                        "description": "右手指尖轻点裙侧一下代替响指，抬眼浅笑，肩头微沉收住至 hold 落点、裙摆沉降"
+                      }
+                    }
+                  ],
+                  "quality": {
+                    "tempo": "held",
+                    "tone": "elegant-demure",
+                    "bodyFraming": "full-body",
+                    "subjectHeightPermille": 650,
+                    "lighting": {
+                      "description": "低调光单束顶光聚光，面部柔光",
+                      "colorTempK": 3800
+                    },
+                    "negativeTerms": [
+                      "抓团裙布",
+                      "提裙不等高",
+                      "平掌落地",
+                      "直臂僵硬"
+                    ]
+                  },
+                  "continuity": "match-action",
+                  "entryPose": {
+                    "poseId": "pose-a",
+                    "description": "双手指尖轻捏裙身两侧侧缝提裙至露踝上约10cm、左右等高，右脚交叉在前脚尖点地，裙摆左荡后沉降回落至 hold 落点，低头浅笑",
+                    "screenPosition": "center",
+                    "motionDirection": "left"
+                  },
+                  "cutBeat": {
+                    "kind": "beat-peak",
+                    "beat": 10
+                  },
+                  "danceMove": {
+                    "name": "提裙晃步",
+                    "description": "提裙交叉步重心横移，裙摆荡至顶点瞬间切入下一镜，动作不断"
+                  },
+                  "exitPose": {
+                    "poseId": "pose-a2",
+                    "description": "站定提裙 hold 落点：双手指尖轻捏裙侧缝等高提裙露踝，右脚尖点地，裙摆沉降回落，抬眼浅笑看向镜头",
+                    "screenPosition": "center",
+                    "motionDirection": "left"
+                  },
+                  "durationBeats": 5,
+                  "segment": {
+                    "groupId": "verification-opening",
+                    "index": 0
+                  }
+                },
+                {
+                  "id": "shot2b",
+                  "title": "晃步段·提裙钟摆",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
@@ -293,26 +410,30 @@
                       "直臂僵硬"
                     ]
                   },
-                  "continuity": "match-action",
+                  "continuity": "segment-seam",
                   "entryPose": {
-                    "poseId": "pose-a",
-                    "description": "双手指尖轻捏裙身两侧侧缝提裙至露踝上约10cm、左右等高，右脚交叉在前脚尖点地，裙摆向左荡至最高点，低头浅笑",
+                    "poseId": "pose-a2",
+                    "description": "站定提裙 hold 落点：双手指尖轻捏裙侧缝等高提裙露踝，右脚尖点地，裙摆沉降回落，抬眼浅笑看向镜头",
                     "screenPosition": "center",
                     "motionDirection": "left"
                   },
                   "cutBeat": {
                     "kind": "beat-peak",
-                    "beat": 10
+                    "beat": 15
                   },
                   "danceMove": {
-                    "name": "提裙晃步",
-                    "description": "提裙交叉步重心横移，裙摆荡至顶点瞬间切入下一镜，动作不断"
+                    "name": "指尖轻点接晃步",
+                    "description": "段A hold 落点姿态直接接提裙晃步重音，同场景同构图顶点切缝合如一镜"
                   },
                   "exitPose": {
                     "poseId": "pose-b",
-                    "description": "提裙晃步顶点：左脚侧点地脚背绷直，重心压右腿微弯，裙摆向右荡至最高点，双手指尖将松未松",
+                    "description": "提裙晃步顶点：左脚侧点地脚背绷直，重心压右腿微弯，裙摆右荡后沉降回落至 hold 落点，双手指尖将松未松",
                     "screenPosition": "center",
                     "motionDirection": "right"
+                  },
+                  "segment": {
+                    "groupId": "verification-opening",
+                    "index": 1
                   }
                 }
               ]
@@ -404,13 +525,13 @@
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-b",
-                    "description": "提裙晃步顶点：左脚侧点地脚背绷直，重心压右腿微弯，裙摆向右荡至最高点，双手指尖将松未松",
+                    "description": "提裙晃步顶点：左脚侧点地脚背绷直，重心压右腿微弯，裙摆右荡后沉降回落至 hold 落点，双手指尖将松未松",
                     "screenPosition": "center",
                     "motionDirection": "right"
                   },
                   "cutBeat": {
                     "kind": "beat-peak",
-                    "beat": 20
+                    "beat": 25
                   },
                   "danceMove": {
                     "name": "放裙摊手",
@@ -418,7 +539,7 @@
                   },
                   "exitPose": {
                     "poseId": "pose-c",
-                    "description": "双臂低位打开、肘微弯掌心向上摊手耸肩至顶点，头向一侧轻歪低垂浅笑，右脚交叉在前脚尖点地，裙摆自然垂落轻摆",
+                    "description": "双臂低位打开、肘微弯掌心向上摊手耸肩收住至 hold 落点，头向一侧轻歪低垂浅笑，右脚交叉在前脚尖点地，裙摆自然垂落轻摆",
                     "screenPosition": "center",
                     "motionDirection": "up"
                   }
@@ -506,13 +627,13 @@
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-c",
-                    "description": "双臂低位打开、肘微弯掌心向上摊手耸肩至顶点，头向一侧轻歪低垂浅笑，右脚交叉在前脚尖点地，裙摆自然垂落轻摆",
+                    "description": "双臂低位打开、肘微弯掌心向上摊手耸肩收住至 hold 落点，头向一侧轻歪低垂浅笑，右脚交叉在前脚尖点地，裙摆自然垂落轻摆",
                     "screenPosition": "center",
                     "motionDirection": "up"
                   },
                   "cutBeat": {
                     "kind": "beat-peak",
-                    "beat": 30
+                    "beat": 35
                   },
                   "danceMove": {
                     "name": "斜线展臂",
@@ -520,7 +641,7 @@
                   },
                   "exitPose": {
                     "poseId": "pose-d",
-                    "description": "一高一低斜线展臂顶点：左臂高抬过肩手指伸展、右臂低垂外展，躯干侧倾拉长，右腿向侧伸直脚尖点地，头转向高抬手一侧",
+                    "description": "一高一低斜线展臂 hold 落点：左臂高抬过肩手指伸展、右臂低垂外展，躯干侧倾拉长，右腿向侧伸直脚尖点地，头转向高抬手一侧",
                     "screenPosition": "center",
                     "motionDirection": "spin"
                   }
@@ -614,13 +735,13 @@
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-d",
-                    "description": "一高一低斜线展臂顶点：左臂高抬过肩手指伸展、右臂低垂外展，躯干侧倾拉长，右腿向侧伸直脚尖点地，头转向高抬手一侧",
+                    "description": "一高一低斜线展臂 hold 落点：左臂高抬过肩手指伸展、右臂低垂外展，躯干侧倾拉长，右腿向侧伸直脚尖点地，头转向高抬手一侧",
                     "screenPosition": "center",
                     "motionDirection": "spin"
                   },
                   "cutBeat": {
                     "kind": "beat-peak",
-                    "beat": 40
+                    "beat": 45
                   },
                   "danceMove": {
                     "name": "收臂提裙起旋",
@@ -628,7 +749,7 @@
                   },
                   "exitPose": {
                     "poseId": "pose-e",
-                    "description": "提裙转身一圈转回正面瞬间，裙摆旋开成伞形未落，脚尖立起，视线锁定镜头浅笑",
+                    "description": "提裙转身一圈转回正面 hold 落点，裙摆旋开后沉降未全落，脚尖立起，视线锁定镜头浅笑",
                     "screenPosition": "center",
                     "motionDirection": "spin"
                   }
@@ -725,13 +846,13 @@
                   "continuity": "match-action",
                   "entryPose": {
                     "poseId": "pose-e",
-                    "description": "提裙转身一圈转回正面瞬间，裙摆旋开成伞形未落，脚尖立起，视线锁定镜头浅笑",
+                    "description": "提裙转身一圈转回正面 hold 落点，裙摆旋开后沉降未全落，脚尖立起，视线锁定镜头浅笑",
                     "screenPosition": "center",
                     "motionDirection": "spin"
                   },
                   "cutBeat": {
                     "kind": "beat-peak",
-                    "beat": 50
+                    "beat": 55
                   },
                   "danceMove": {
                     "name": "转身落定收束",

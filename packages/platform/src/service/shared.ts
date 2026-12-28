@@ -150,6 +150,8 @@ export const fulfillmentSummary = (r: FulfillmentRecord): JsonValue => ({
   anchorMode: r.request.anchorMode,
   degradationNote: r.request.degradationNote,
   seed: r.request.seed,
+  seedControl: r.request.seedControl,
+  handleTicks: { ...r.request.handleTicks },
   estimate: { ...r.request.estimate },
   baseRevision: r.request.baseRevision,
   createdAtMs: r.request.createdAtMs,
@@ -162,6 +164,7 @@ export const fulfillmentSummary = (r: FulfillmentRecord): JsonValue => ({
           byteLength: r.delivery.byteLength,
           actualPrompt: r.delivery.actualPrompt,
           firstLastFrameUsed: r.delivery.firstLastFrameUsed,
+          actualSeed: r.delivery.actualSeed,
           ...(r.delivery.note !== undefined ? { note: r.delivery.note } : {}),
           deliveredBy: r.delivery.deliveredBy,
           deliveredAtMs: r.delivery.deliveredAtMs,
@@ -169,7 +172,7 @@ export const fulfillmentSummary = (r: FulfillmentRecord): JsonValue => ({
         },
       }
     : {}),
-  ...(r.status === "rejected" ? { reason: r.reason, rejectedBy: r.rejectedBy } : {}),
+  ...(r.status === "rejected" ? { reason: r.reason, rejectedBy: r.rejectedBy, failure: JSON.parse(JSON.stringify(r.failure)) as JsonValue } : {}),
   ...(r.status === "cancelled" ? { reason: r.reason, cancelledBy: r.cancelledBy } : {}),
   ...(r.status === "expired" ? { expiredAtMs: r.expiredAtMs } : {}),
 });

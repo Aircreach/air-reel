@@ -333,7 +333,7 @@
      cue（atBeat=0）须 accent；music 时 cutBeat.beat 须等于
      镜序×beatsPerShot 入点全局拍序。
   4. QUALITY_ITEMS 增动态五项 action-density/beat-accent/
-     upper-body/cloth-physics/motion-apex-keyframe（kind 派生
+     upper-body/cloth-physics/anchor-pose-keyframe（kind 派生
      单一事实源）；continuity QA 生成镜须覆盖全部动态项、
      缺项拒绝（查不到本镜按生成镜口径）；关键帧镜编译注入
      动作顶点帧、负面禁静态摆拍。
@@ -499,3 +499,47 @@
   履约/审批（不代批）。
 - 复审：首部按新 SOP 跑完的片子收尾时核对词表与检查项，
   复盘回写 skill 并升版。
+
+
+## ADR-029 生成单元拆分 + 锚帧语义修正
+- 状态：已接受（Air 2026-12-28：先优化后台再生成；首帧做
+  开头姿势、踮脚磕响指再摇晃裙摆一堆太复杂，拆解多个）
+- 背景：验证镜尾锚摆幅顶点帧裙摆夸张；五动作塞一段生成
+  模型只执行前段。均匀镜长假定也挡住 3 秒开头段。
+- 决策：①复杂度上限进解析：generation 镜 cue>3 或 accent>2
+  拒绝并提示拆生成组；cue=3 编译警告。②生成组段
+  segment{groupId,index}+durationBeats（1..beatsPerShot）+
+  continuity=segment-seam，缝合校验同场景同构图/锚帧链/
+  cutBeat 累计入拍/接缝顶点切/danceMove。③全局拍坐标改
+  累计入拍 shotStartBeats，beatMap/cutBeat/配方镜长同步。
+  ④锚语义：首锚=开头姿势/动势、尾锚=hold 落点（非摆幅
+  顶点），动态项 motion-apex-keyframe 改名
+  anchor-pose-keyframe，订单/编译提示词同步。⑤东京闪景
+  验证段拆 shot2a 5 拍开头+shot2b 晃步，全片 65 拍 39 秒，
+  beatMap 重排，verificationShotId=shot2a。
+- 备选：只警告不拒绝（否决：警告会被整批齐发淹没，解析
+  拒绝才逼拆分）；段长用 targetDurationTicks（否决：音乐
+  网格下拍是真相源，tick 是派生）。
+- 后果：旧脚本含 motion-apex-keyframe QA 记录/均匀拍坐标
+  假设零兼容作废，store 重建；skill SOP 同步拆分规则。
+- 复审：段缝合真片接缝观感与 cue 上限 3 是否合适。
+
+## ADR-030 docs/12 现在做四件：救场/参考图组/失败策略/seed
+- 状态：已接受（Air 2026-12-28：全部一起弄）
+- 决策：①剪辑救场算子 domain/mechanisms TimeRemap 分段线性
+  tick→tick（斜率 500–2000‰ 界）、handleBefore/AfterTicks
+  （订单默认前后 0.5 秒）、interpolate none|minterpolate；
+  ShotSpec.rescue→场景意见 timeRemap→计划载荷→ffmpeg
+  setpts+minterpolate，预览即导出。②参考图组一等公民：
+  圣经/角色 referenceAssets 零兼容改 referenceSet[{hash,
+  role,angle?,primary}]，非空恰一主图、组指纹进条目指纹；
+  caps.maxReferenceImages 订单主图优先选子集超限降级明示。
+  ③失败分类 FailureClass 判别联合（transport/quota/policy/
+  quality 带 failedItems/continuity/unknown）+可注入重试
+  策略表（退避/等配额/改词/救场/上报，超限上报人）；
+  拒绝记录带 failure 分类。④seed 复现声明 caps.seedControl
+  none|declared|enforced 进订单，回报 actualSeed 有则记
+  无则 null，不承诺跨通道复现。
+- 后果：旧 referenceAssets/旧履约单/旧 caps 零兼容作废；
+  聊天中介 seedControl=none 如实标注。
+- 复审：救场真片观感、参考子集降级是否够用。

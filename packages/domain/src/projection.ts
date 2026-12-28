@@ -17,6 +17,7 @@ import {
 } from "@aircreach/air-reel-core";
 import type { Command, ProjectState, Proposal } from "./command.js";
 import { resolveOpinions } from "./project.js";
+import { parseTimeRemap, type TimeRemap } from "./mechanisms.js";
 
 export type VisualKind = "image" | "video";
 /** 词级边界：配音 Provider 数据随场景意见保存，偏移相对场景起点（tick）。 */
@@ -75,6 +76,8 @@ export interface Scene {
   readonly lastKeyframeAsset?: AssetHash;
   readonly speaker?: SceneSpeaker;
   readonly sourceClip?: SceneSourceClip;
+  /** 剪辑救场时间重映射（ADR-030）。 */
+  readonly timeRemap?: TimeRemap;
 }
 
 export interface TimelineClip {
@@ -314,6 +317,11 @@ export function projectScenes(
         focusXPermille: c["focusXPermille"] as number,
         focusYPermille: c["focusYPermille"] as number,
       };
+    }
+    if (r["timeRemap"] !== undefined) {
+      const remap = parseTimeRemap(r["timeRemap"], `scenes[${i}].timeRemap`);
+      if (!remap.ok) return remap;
+      withAssets.timeRemap = remap.value;
     }
     scenes.push(withAssets);
   }
@@ -566,6 +574,7 @@ export const sceneToOpinionJson = (scene: Scene): JsonValue => ({
   ...(scene.lastKeyframeAsset ? { lastKeyframeAsset: scene.lastKeyframeAsset } : {}),
   ...(scene.speaker ? { speaker: { ...scene.speaker } } : {}),
   ...(scene.sourceClip ? { sourceClip: { ...scene.sourceClip } } : {}),
+  ...(scene.timeRemap ? { timeRemap: JSON.parse(JSON.stringify(scene.timeRemap)) as JsonValue } : {}),
 });
 
 function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<readonly Scene[]> {

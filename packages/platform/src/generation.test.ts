@@ -17,7 +17,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
-    firstLastFrame: false,
+    firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
@@ -52,7 +52,7 @@ test("生成履约全链路：双锚关键帧门→成对审批→结构化订�
         id: "structure", strength: 10, scope: "structure", author: "air",
         opinions: {
           characters: [{
-            id: "hero", name: "主角", referenceAssets: [refHash],
+            id: "hero", name: "主角", referenceSet: [refHash].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
             promptTemplate: "水彩风，{prompt}", negativePrompt: "多余手指",
           }],
           budget: { quotaUnits: 10 },
@@ -104,7 +104,7 @@ test("生成履约全链路：双锚关键帧门→成对审批→结构化订�
         quality: null; beatMap: null; idempotencyKey: string; baseRevision: number };
     }).fulfillment;
     assert.match(kf.prompt, /水彩风，主角走进雨巷/);
-    assert.match(kf.prompt, /首帧锚（first-frame）.*动作顶点帧/);
+    assert.match(kf.prompt, /首帧锚（first-frame）.*开头姿势/);
     assert.deepEqual(kf.referenceAssets, [{ hash: refHash, role: "reference" }]);
     assert.match(kf.negativePrompt, /多余手指/);
     assert.match(kf.negativePrompt, /standing still/);
@@ -123,7 +123,7 @@ test("生成履约全链路：双锚关键帧门→成对审批→结构化订�
     const kfLast = (lastReq.value as {
       fulfillment: { id: string; prompt: string };
     }).fulfillment;
-    assert.match(kfLast.prompt, /尾帧锚（last-frame）/);
+    assert.match(kfLast.prompt, /尾帧锚（last-frame）.*hold 落点.*不是摆幅顶点/);
     // 重复发单去重（同镜同锚角色同提示词待履约）
     const dup = await call("generation_request", {
       projectId: "demo", sceneId: "s1", stage: "keyframe", anchorRole: "first-frame",
@@ -392,7 +392,7 @@ test("验证镜先行：未过整批拦截、警告选不放行、动态全过�
     return tool.execute(service, input);
   };
   const dynamic = ["action-density", "beat-accent", "upper-body",
-    "cloth-physics", "motion-apex-keyframe"];
+    "cloth-physics", "anchor-pose-keyframe"];
   try {
     assert.ok((await call("create_project", {
       projectId: "demo", title: "Demo", seed: "seed-1", width: 1280, height: 720,

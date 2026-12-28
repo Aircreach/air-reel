@@ -48,7 +48,7 @@ const qaAndSelectAll = async (
       referenceAsset: take.assetHash, frameAsset: take.assetHash,
       verdict: "pass",
       qualityItems: ["action-density", "beat-accent", "upper-body",
-        "cloth-physics", "motion-apex-keyframe"]
+        "cloth-physics", "anchor-pose-keyframe"]
         .map((item) => `${item}:pass`),
       reviewerKind: "human", reviewerId: "reviewer", note: "动态项全过",
     } as never, `chk-${set.shotId}`, revision);
@@ -75,20 +75,20 @@ const script = (projectId: string): ComicDramaScript => ({
       {
         id: "lin", name: "小林", voice: "zh-CN-XiaoxiaoNeural",
         promptTemplate: "水彩漫剧风，短发少女红色围巾，{prompt}", negativePrompt: "多余手指，文字",
-        referenceAssets: [], outfits: [],
+        referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), outfits: [],
       },
       {
         id: "zhou", name: "老周", voice: "zh-CN-YunxiNeural", rate: "-5%",
         promptTemplate: "水彩漫剧风，灰发老者，{prompt}", negativePrompt: "年轻化",
-        referenceAssets: [], outfits: [],
+        referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })), outfits: [],
       },
     ],
     locations: [{
       id: "alley", name: "雨巷", promptTemplate: "雨夜小巷霓虹倒影，{prompt}",
-      negativePrompt: "白天", referenceAssets: [],
+      negativePrompt: "白天", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
     }],
     props: [],
-    style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实照片", referenceAssets: [] },
+    style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实照片", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })) },
   },
   script: {
     clock: { kind: "narration" },
@@ -141,7 +141,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1920,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
-          firstLastFrame: false,
+          firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
@@ -212,7 +212,7 @@ test("漫剧端到端（假端口）：多音色配音、生成组双锚+多候�
           mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
           rights: "commercial-confirmed",
           license: { class: "permissive", note: "test" },
-          firstLastFrame: false,
+          firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
         },
         capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
         estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),

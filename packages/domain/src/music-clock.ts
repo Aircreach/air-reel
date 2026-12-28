@@ -135,22 +135,22 @@ export function parseBeatMap(raw: unknown, where = "beatMap"): Result<BeatMap> {
 }
 
 /**
- * cue 与 beat map 对齐校验（ADR-027）：全局入拍 =
- * 镜序×beatsPerShot + atBeat。accent 入拍须∈重音拍、hold
+ * cue 与 beat map 对齐校验（ADR-027/029）：全局入拍 =
+ * 本生成单元累计入拍 startBeat + atBeat（段长可变，不再假定
+ * 均匀镜长）。accent 入拍须∈重音拍、hold
  * 入拍须∈呼吸拍、cue 整段落同一乐句（跨乐句/落乐句外须
  * crossPhrase 显式声明，声明了却未跨同样拒绝）。
  */
 export function validateCuesAgainstBeatMap(
   beatMap: BeatMap,
-  shotIndex: number,
-  beatsPerShot: number,
+  startBeat: number,
   cues: readonly ActionCue[],
   where: string,
 ): Result<void> {
   const accentSet = new Set(beatMap.phrases.flatMap((p) => p.accentBeats));
   const breathSet = new Set(beatMap.phrases.flatMap((p) => p.breathBeats));
   for (const cue of cues) {
-    const globalStart = shotIndex * beatsPerShot + cue.atBeat;
+    const globalStart = startBeat + cue.atBeat;
     const globalEnd = globalStart + cue.beats;
     if (cue.accent === "accent" && !accentSet.has(globalStart)) {
       return bad(
@@ -186,13 +186,14 @@ export function validateCuesAgainstBeatMap(
 export function musicShotDurationTicks(
   clock: MusicClock,
   frameRate: FrameRate,
+  beats: number = clock.beatsPerShot,
 ): Result<number> {
   const perBeat = ticksPerBeat(clock.bpm);
   if (!perBeat.ok) return perBeat;
-  if (!Number.isInteger(clock.beatsPerShot) || clock.beatsPerShot <= 0) {
-    return bad(`beatsPerShot 必须是正整数: ${String(clock.beatsPerShot)}`);
+  if (!Number.isInteger(beats) || beats <= 0 || beats > clock.beatsPerShot) {
+    return bad(`生成单元拍数必须是 1..beatsPerShot(${clock.beatsPerShot}) 正整数: ${String(beats)}（超长先拆生成组段，ADR-029）`);
   }
-  const ticks = perBeat.value * clock.beatsPerShot;
+  const ticks = perBeat.value * beats;
   // 帧网格：ticks × fpsNum 须被 120000×fpsDen 整除。
   if ((ticks * frameRate.num) % (TICKS_PER_SECOND * frameRate.den) !== 0) {
     return bad(

@@ -290,7 +290,7 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
       const canvasSpec = script.canvas ?? { width: 720, height: 1280, fpsNum: 30, fpsDen: 1 };
       const rate = frameRate(canvasSpec.fpsNum, canvasSpec.fpsDen);
       if (!rate.ok) return rate;
-      const duration = musicShotDurationTicks(script.script.clock, rate.value);
+      const duration = musicShotDurationTicks(script.script.clock, rate.value, shot.durationBeats);
       if (!duration.ok) return duration;
       scenes.push({
         id: shot.id,
@@ -300,6 +300,9 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
         durationTicks: duration.value,
         // 动作节拍表随场景进生成配方 IR 入口复验（不丢编排真相）。
         actionCues: shotActionCues(shot),
+        ...(shot.rescue ? { timeRemap: shot.rescue } : {}),
+        ...(shot.durationBeats !== undefined ? { durationBeats: shot.durationBeats } : {}),
+        ...(shot.segment ? { segment: shot.segment } : {}),
         ...(shot.visual.kind === "generation"
           ? {
               generation: {

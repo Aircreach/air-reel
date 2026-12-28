@@ -32,6 +32,7 @@ import {
   projectMusicClock,
   projectScriptIrOpinion,
   shotActionCues,
+  shotStartBeats,
   validateCuesAgainstBeatMap,
   ticksPerBeat,
   validateContinuityVerdictConsistency,
@@ -623,9 +624,10 @@ export class LongformModule {
           const script = projectScriptIrOpinion(state.value);
           if (!script.ok) return script;
           if (script.value && script.value.clock.kind === "music") {
+            const startBeats = shotStartBeats(script.value);
             for (const flat of flattenScript(script.value)) {
               const aligned = validateCuesAgainstBeatMap(
-                beatMap.value, flat.index, script.value.clock.beatsPerShot,
+                beatMap.value, startBeats[flat.index] as number,
                 shotActionCues(flat.shot), `镜头 ${flat.shot.id}`,
               );
               if (!aligned.ok) return aligned;

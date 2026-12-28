@@ -39,6 +39,16 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
     return bad("caps.maxWidth/maxHeight（正有限数；无画布通道声明 1）");
   }
   if (!RIGHTS.includes(caps["rights"] as string)) return bad("caps.rights");
+  if (typeof caps["maxReferenceImages"] !== "number" ||
+      !Number.isInteger(caps["maxReferenceImages"]) || (caps["maxReferenceImages"] as number) < 0) {
+    return bad("caps.maxReferenceImages（非负整数，ADR-030）");
+  }
+  if (!["none", "declared", "enforced"].includes(caps["seedControl"] as string)) {
+    return bad("caps.seedControl（none|declared|enforced，ADR-030）");
+  }
+  if (typeof caps["frameInterpolation"] !== "boolean") {
+    return bad("caps.frameInterpolation（布尔，ADR-030）");
+  }
   if (typeof caps["firstLastFrame"] !== "boolean") {
     return bad("caps.firstLastFrame（首尾帧能力必填布尔声明，ADR-025）");
   }

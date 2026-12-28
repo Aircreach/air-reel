@@ -7,8 +7,10 @@
 // 权利状态进 caps 而非文档注释：协商机制据此硬过滤，商用导出不可能静默
 // 用上权利未明示的通道（消灭"靠人记得换通道"这类流程错误）。
 import type { CapabilityKind, CoreError, Result } from "@aircreach/air-reel-core";
-import type {
-  AssetRights,
+import {
+  remapSetptsExpression,
+  type AssetRights,
+  type SeedControl,
   CostVector,
   GenerationRequest,
   Provenance,
@@ -68,6 +70,13 @@ export interface ProviderCaps {
    * 首帧+尾姿态提示词并明示。非生成通道声明 false。
    */
   readonly firstLastFrame: boolean;
+  /** 参考图上限（ADR-030）：订单按此选参考图组子集（主图优先），
+   * 超限降级明示；0=不支持参考图。 */
+  readonly maxReferenceImages: number;
+  /** seed 控制（ADR-030）：none/declared/enforced，不承诺跨通道。 */
+  readonly seedControl: SeedControl;
+  /** 补帧能力（ADR-030 救场）：ffmpeg minterpolate 通道 true。 */
+  readonly frameInterpolation: boolean;
 }
 
 /**
@@ -106,6 +115,8 @@ export interface VisualSceneInput {
   readonly subtitleBottomPx: number;
   /** 源片段裁切起点 tick（导入长视频选段）；省略=从头循环补足。 */
   readonly trimStartTicks?: number;
+  /** 救场时间重映射（ADR-030）：setpts 分段线性+可选补帧。 */
+  readonly timeRemap?: import("@aircreach/air-reel-domain").TimeRemap;
   /** 重构图裁切焦点千分比（500=居中）；省略居中。 */
   readonly focusXPermille?: number;
   readonly focusYPermille?: number;
@@ -182,6 +193,8 @@ export type ProviderExecutionOutput =
       readonly actualPrompt?: string;
       /** 是否实际使用尾帧锚；省略按 caps/anchorMode 推定并留痕。 */
       readonly firstLastFrameUsed?: boolean;
+      /** 实际种子（ADR-030）；省略/null=通道无 seed 明示。 */
+      readonly actualSeed?: string | null;
       readonly note?: string;
     };
 
@@ -339,3 +352,5 @@ export interface RenderRequest {
   /** 履约方式过滤（可选）：如只要 automatic-api 同步生成，或只要聊天中介。 */
   readonly fulfillments?: readonly Fulfillment[];
 }
+
+export { remapSetptsExpression };

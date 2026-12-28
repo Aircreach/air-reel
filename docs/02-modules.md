@@ -74,7 +74,7 @@
   登记素材引用，出处/权利同管线。禁止：浮点秒定镜长、无轨静默渲染。
 - `quality`：视频生成质感检查表十五项单一事实源（静态十项 +
   动态五项 action-density/beat-accent/upper-body/cloth-physics/
-  motion-apex-keyframe，ADR-021/023）与 ActionCue 动作节拍点：
+  anchor-pose-keyframe，ADR-021/023）与 ActionCue 动作节拍点：
   ShotQuality（tempo 节奏语义）解析、cues 序列编译、标准负面词
   表、QA 逐项判定与动态覆盖口径、景别警告带。禁止：质感靠
   形容词自觉、负面词各镜手写漂移、负面词禁活力。

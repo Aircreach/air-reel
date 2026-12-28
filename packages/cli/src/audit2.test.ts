@@ -109,7 +109,7 @@ test("渲染权利门：未登记/blob 缺失/商用权利未确认拒绝，any 
     const refHash = hashBytes(new TextEncoder().encode("ref"));
     const character = await project(root, "p-character", {
       characters: [{
-        id: "hero", name: "主角", referenceAssets: [refHash],
+        id: "hero", name: "主角", referenceSet: [refHash].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
         promptTemplate: "{prompt}", negativePrompt: "",
       }],
       scenes: [scene({

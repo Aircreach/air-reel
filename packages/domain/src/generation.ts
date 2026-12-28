@@ -31,6 +31,18 @@ import {
   type ScriptIr,
 } from "./script-ir.js";
 import { projectScenes, type Scene } from "./projection.js";
+import {
+  parseReferenceSet,
+  referenceSetHashes,
+  type ReferenceSet,
+} from "./bible.js";
+import {
+  DEFAULT_HANDLE_TICKS,
+  isSeedControl,
+  parseFailureClass,
+  type FailureClass,
+  type SeedControl,
+} from "./mechanisms.js";
 
 export type GenerationStage = "keyframe" | "visual";
 export type GenerationMediaKind = "image" | "generated-video";
@@ -51,7 +63,7 @@ export type AnchorMode = "first-last" | "first-only-degraded" | "none";
 export interface CharacterProfile {
   readonly id: string;
   readonly name: string;
-  readonly referenceAssets: readonly AssetHash[];
+  readonly referenceSet: ReferenceSet;
   /** 提示词模板，`{prompt}` 为场景提示词占位；无占位则模板前置拼接。 */
   readonly promptTemplate: string;
   readonly negativePrompt: string;
@@ -80,18 +92,15 @@ export function projectCharacters(
     if (
       !r || typeof r["id"] !== "string" || r["id"] === "" ||
       typeof r["name"] !== "string" ||
-      !Array.isArray(r["referenceAssets"]) ||
+      !Array.isArray(r["referenceSet"]) ||
       typeof r["promptTemplate"] !== "string" ||
       typeof r["negativePrompt"] !== "string"
     ) {
       return err({ kind: "validation", message: `characters[${i}] 形状不合法` });
     }
-    const refs: AssetHash[] = [];
-    for (const ref of r["referenceAssets"] as JsonValue[]) {
-      const hash = parseAssetHash(ref);
-      if (!hash.ok) return hash;
-      refs.push(hash.value);
-    }
+    const parsedRefs = parseReferenceSet(r["referenceSet"], `characters[${i}]`, r);
+    if (!parsedRefs.ok) return parsedRefs;
+    const refs = parsedRefs.value;
     if (
       (r["voice"] !== undefined && (typeof r["voice"] !== "string" || r["voice"] === "")) ||
       (r["rate"] !== undefined && (typeof r["rate"] !== "string" || r["rate"] === ""))
@@ -101,7 +110,7 @@ export function projectCharacters(
     out.push({
       id: r["id"] as string,
       name: r["name"] as string,
-      referenceAssets: refs,
+      referenceSet: refs,
       promptTemplate: r["promptTemplate"] as string,
       negativePrompt: r["negativePrompt"] as string,
       ...(r["voice"] !== undefined ? { voice: r["voice"] as string } : {}),
@@ -151,12 +160,12 @@ export function composeGenerationPrompt(
     .map((c) => c.negativePrompt)
     .filter((s) => s !== "")
     .join(", ");
-  const referenceAssets = [...new Set(used.flatMap((c) => c.referenceAssets))];
+  const referenceAssets = [...new Set(used.flatMap((c) => referenceSetHashes(c.referenceSet)))];
   const characterFingerprint = hashJson({
     characters: used.map((c) => ({
       id: c.id,
       name: c.name,
-      referenceAssets: [...c.referenceAssets],
+      referenceSet: c.referenceSet.map((e) => ({ ...e })),
       promptTemplate: c.promptTemplate,
       negativePrompt: c.negativePrompt,
     })),
@@ -304,7 +313,7 @@ export function collectReferencedAssets(
           message: `角色不存在: ${characterId}（场景 ${scene.id} 引用）`,
         });
       }
-      for (const ref of character.referenceAssets) {
+      for (const ref of referenceSetHashes(character.referenceSet)) {
         push(ref, scene.id, "character-reference");
       }
     }
@@ -467,8 +476,11 @@ export interface GenerationRequest {
   /** 降级/能力未声明说明（anchorMode 非 first-last 或聊天中介
    * 未声明能力时明示；无降级为 null）。 */
   readonly degradationNote: string | null;
-  /** 种子尽力而为：生成 Provider 可忽略，结果靠哈希冻结。 */
+  /** 请求种子声明（ADR-030）：seedControl=none 时仅留痕不承诺。 */
   readonly seed: string;
+  readonly seedControl: SeedControl;
+  /** handle 余量 tick（ADR-030）：生成时长含前后余量供救场裁剪。 */
+  readonly handleTicks: { readonly before: number; readonly after: number };
   readonly providerId: string;
   readonly fulfillment: FulfillmentKind;
   readonly estimate: CostVector;
@@ -486,6 +498,8 @@ export interface GenerationDelivery {
   readonly actualPrompt: string;
   /** 回报：是否实际使用尾帧锚（降级/未用如实 false）。 */
   readonly firstLastFrameUsed: boolean;
+  /** 实际种子（ADR-030）：通道无 seed 明示 null，不编造复现。 */
+  readonly actualSeed: string | null;
   /** 自由文本创作说明/自检叙述（不进模型判定）。 */
   readonly note?: string;
   readonly provenance: Provenance;
@@ -504,6 +518,7 @@ export type FulfillmentRecord =
   | {
       readonly status: "rejected";
       readonly request: GenerationRequest;
+      readonly failure: FailureClass;
       readonly reason: string;
       readonly rejectedBy: string;
       readonly rejectedAtMs: number;
@@ -558,11 +573,12 @@ export function fulfillRecord(
 export function rejectRecord(
   record: FulfillmentRecord,
   reason: string,
+  failure: FailureClass,
   rejectedBy: string,
   rejectedAtMs: number,
 ): Result<FulfillmentRecord> {
   if (record.status !== "requested") return illegal(record, "拒绝");
-  return ok({ status: "rejected", request: record.request, reason, rejectedBy, rejectedAtMs });
+  return ok({ status: "rejected", request: record.request, failure, reason, rejectedBy, rejectedAtMs });
 }
 
 export function cancelRecord(
@@ -689,6 +705,12 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
       (typeof r["degradationNote"] !== "string" || r["degradationNote"] === "")) {
     return bad("degradationNote");
   }
+  if (!isSeedControl(r["seedControl"])) return bad("seedControl（none|declared|enforced，ADR-030）");
+  const handle = r["handleTicks"] as Record<string, unknown> | null;
+  if (!handle || typeof handle !== "object" || !isInt(handle["before"]) || !isInt(handle["after"]) ||
+      (handle["before"] as number) < 0 || (handle["after"] as number) < 0) {
+    return bad("handleTicks{before,after}（救场余量，ADR-030）");
+  }
   if (r["anchorMode"] === "first-only-degraded" && r["degradationNote"] === null) {
     return bad("degradationNote（降级必须明示说明，不假装）");
   }
@@ -719,6 +741,8 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
     anchorMode: r["anchorMode"] as AnchorMode,
     degradationNote: r["degradationNote"] as string | null,
     seed: r["seed"] as string,
+    seedControl: r["seedControl"] as SeedControl,
+    handleTicks: { before: handle["before"] as number, after: handle["after"] as number },
     providerId: r["providerId"] as string,
     fulfillment: r["fulfillment"] as FulfillmentKind,
     estimate: r["estimate"] as CostVector,
@@ -744,14 +768,18 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
       return isInt(r["expiredAtMs"])
         ? ok({ status: "expired", request: request.value, expiredAtMs: r["expiredAtMs"] })
         : bad("expiredAtMs");
-    case "rejected":
+    case "rejected": {
+      const failure = parseFailureClass(r["failure"], "rejected.failure");
+      if (!failure.ok) return failure;
       return typeof r["reason"] === "string" && typeof r["rejectedBy"] === "string" &&
           isInt(r["rejectedAtMs"])
         ? ok({
-            status: "rejected", request: request.value, reason: r["reason"],
+            status: "rejected", request: request.value, failure: failure.value,
+            reason: r["reason"],
             rejectedBy: r["rejectedBy"], rejectedAtMs: r["rejectedAtMs"],
           })
         : bad("rejected");
+    }
     case "cancelled":
       return typeof r["reason"] === "string" && typeof r["cancelledBy"] === "string" &&
           isInt(r["cancelledAtMs"])
@@ -766,6 +794,7 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
         !d || typeof d["mediaType"] !== "string" || !isInt(d["byteLength"]) ||
         typeof d["actualPrompt"] !== "string" || d["actualPrompt"] === "" ||
         typeof d["firstLastFrameUsed"] !== "boolean" ||
+        (d["actualSeed"] !== null && typeof d["actualSeed"] !== "string") ||
         (d["note"] !== undefined && typeof d["note"] !== "string") ||
         typeof d["deliveredBy"] !== "string" || !isInt(d["deliveredAtMs"]) ||
         typeof d["idempotencyKey"] !== "string" ||
@@ -792,6 +821,7 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
           byteLength: d["byteLength"] as number,
           actualPrompt: d["actualPrompt"] as string,
           firstLastFrameUsed: d["firstLastFrameUsed"] as boolean,
+          actualSeed: d["actualSeed"] as string | null,
           ...(d["note"] !== undefined ? { note: d["note"] as string } : {}),
           provenance,
           deliveredBy: d["deliveredBy"] as string,

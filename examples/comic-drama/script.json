@@ -32,8 +32,8 @@
         "voice": "zh-CN-XiaoxiaoNeural",
         "promptTemplate": "水彩漫剧风，短发少女红色围巾，{prompt}",
         "negativePrompt": "多余手指，文字水印",
-        "referenceAssets": [],
-        "outfits": []
+        "outfits": [],
+        "referenceSet": []
       },
       {
         "id": "zhou",
@@ -42,8 +42,8 @@
         "rate": "-5%",
         "promptTemplate": "水彩漫剧风，灰发老者深蓝外套，{prompt}",
         "negativePrompt": "年轻化，文字水印",
-        "referenceAssets": [],
-        "outfits": []
+        "outfits": [],
+        "referenceSet": []
       }
     ],
     "locations": [
@@ -52,7 +52,7 @@
         "name": "雨巷",
         "promptTemplate": "雨夜小巷，霓虹倒影，{prompt}",
         "negativePrompt": "白天，晴天",
-        "referenceAssets": []
+        "referenceSet": []
       }
     ],
     "props": [
@@ -60,13 +60,13 @@
         "id": "umbrella",
         "name": "红伞",
         "promptTemplate": "红色雨伞，{prompt}",
-        "referenceAssets": []
+        "referenceSet": []
       }
     ],
     "style": {
       "prompt": "水彩漫剧，{prompt}",
       "negativePrompt": "写实照片",
-      "referenceAssets": []
+      "referenceSet": []
     }
   },
   "episodes": [

@@ -11,3 +11,4 @@ export * from "./script-ir.js";
 export * from "./quality.js";
 export * from "./takes.js";
 export * from "./music-clock.js";
+export * from "./mechanisms.js";

@@ -25,9 +25,9 @@ const cmd = (n: number, l: Layer): Command => ({
 
 const refHash = hashBytes(new TextEncoder().encode("ref"));
 const characters: readonly Record<string, JsonValue>[] = [
-  { id: "hero", name: "主角", referenceAssets: [refHash as string],
+  { id: "hero", name: "主角", referenceSet: [refHash as string].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
     promptTemplate: "水彩风，{prompt}，同一主角", negativePrompt: "多余手指" },
-  { id: "side", name: "配角", referenceAssets: [],
+  { id: "side", name: "配角", referenceSet: [].map((hash, i) => ({ hash, role: "character" as const, primary: i === 0 })),
     promptTemplate: "配角出场：{prompt}", negativePrompt: "" },
 ];
 const scenes = [
@@ -53,17 +53,17 @@ const request: GenerationRequest = {
   prompt: "p", negativePrompt: "", promptHash: hashBytes(new TextEncoder().encode("ph")),
   cues: [], quality: null, beatMap: null, budget: null, idempotencyKey: "k1",
   durationTicks: 600000, width: 1280, height: 720,
-  referenceAssets: [{ hash: refHash, role: "reference" }],
+  referenceAssets: [{ hash: refHash, role: "reference" as const }],
   characterIds: ["hero"], characterFingerprint: hashBytes(new TextEncoder().encode("fp")),
   anchors: null, anchorMode: "none", degradationNote: null,
-  seed: "seed-1", providerId: "fake-chat", fulfillment: "chat-mediated",
+  seed: "seed-1", seedControl: "none", handleTicks: { before: 0, after: 0 }, providerId: "fake-chat", fulfillment: "chat-mediated",
   estimate: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 },
   baseRevision: 2, createdAtMs: 1000, expiresAtMs: 2000,
 };
 const delivery: GenerationDelivery = {
   assetHash: hashBytes(new TextEncoder().encode("img")),
   mediaType: "image/png", byteLength: 3,
-  actualPrompt: "p", firstLastFrameUsed: false,
+  actualPrompt: "p", firstLastFrameUsed: false, actualSeed: null,
   provenance: { source: "fake-chat", license: "test", rights: "unconfirmed", prompt: "p",
     cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 5 } },
   deliveredBy: "tester", deliveredAtMs: 1500, idempotencyKey: "d1",
@@ -81,9 +81,9 @@ test("履约状态机：合法转移、终态拒绝、幂等交付、超时", ()
     ...delivery, assetHash: hashBytes(new TextEncoder().encode("other")),
   }).ok, false);
   // 终态不可拒绝/取消
-  assert.equal(rejectRecord(fulfilled.value, "x", "air", 1600).ok, false);
+  assert.equal(rejectRecord(fulfilled.value, "x", { kind: "unknown", detail: "x" }, "air", 1600).ok, false);
   assert.equal(cancelRecord(fulfilled.value, "x", "air", 1600).ok, false);
-  const rejected = rejectRecord(requested, "画面不对", "air", 1600);
+  const rejected = rejectRecord(requested, "画面不对", { kind: "quality", failedItems: ["beat-accent"], detail: "画面不对" }, "air", 1600);
   assert.ok(rejected.ok && rejected.value.status === "rejected");
   assert.equal(fulfillRecord(rejected.value, delivery).ok, false);
   const cancelled = cancelRecord(requested, "不要了", "air", 1600);

@@ -31,6 +31,8 @@ import {
   projectSubtitles,
   projectTimeline,
   projectVariant,
+  parseTimeRemap,
+  type TimeRemap,
   rebaseCommands,
   zeroCost,
   type AssetReference,
@@ -110,6 +112,7 @@ interface ScenePayload {
     readonly narrationAsset?: string;
     readonly visualAsset?: string;
     readonly visualKind?: "image" | "video";
+    readonly timeRemap?: TimeRemap;
     readonly sourceClip?: {
       readonly startTicks: number;
       readonly audio: "source" | "silent";
@@ -186,9 +189,16 @@ function parseScenePayload(payload: JsonValue): ScenePayload | null {
       focusYPermille: c["focusYPermille"] as number,
     };
   }
+  let timeRemap: TimeRemap | undefined;
+  if (scene["timeRemap"] !== undefined) {
+    const parsed = parseTimeRemap(scene["timeRemap"], "scene.timeRemap");
+    if (!parsed.ok) return null;
+    timeRemap = parsed.value;
+  }
   return {
     scene: {
       id, title, subtitle, durationTicks,
+      ...(timeRemap ? { timeRemap } : {}),
       ...(narrationAsset ? { narrationAsset } : {}),
       ...(visualAsset ? { visualAsset } : {}),
       ...(visualKindRaw ? { visualKind: visualKindRaw } : {}),
@@ -771,6 +781,7 @@ export async function renderProject(
               sceneId: scene.id,
               subtitleFontPx: payload.layout.subtitleFontPx,
               subtitleBottomPx: payload.layout.subtitleBottomPx,
+              ...(scene.timeRemap ? { timeRemap: scene.timeRemap } : {}),
               ...(scene.sourceClip
                 ? {
                     trimStartTicks: scene.sourceClip.startTicks,

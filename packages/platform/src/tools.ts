@@ -682,6 +682,7 @@ export const toolDefs: readonly ToolDef[] = [
       actualPrompt: { type: "string", required: false, description: "实际使用提示词（润色后用词必填回报；省略=订单提示词未润色）" },
       params: { type: "string[]", required: false, description: "生成参数 key=value 数组（如 model=…/seed=…；系统字段不许覆盖）" },
       firstLastFrameUsed: { type: "boolean", required: false, description: "是否实际使用尾帧锚（聊天中介双锚单必填如实声明）" },
+      actualSeed: { type: "string", required: false, description: "实际种子（ADR-030；省略=通道无 seed 明示 null）" },
       note: { type: "string", required: false, description: "自由文本创作说明/自检叙述" },
       ...writeFields,
     },
@@ -728,6 +729,8 @@ export const toolDefs: readonly ToolDef[] = [
             ? { actualPrompt: input["actualPrompt"] as string } : {}),
           ...(input["firstLastFrameUsed"] !== undefined
             ? { firstLastFrameUsed: input["firstLastFrameUsed"] as boolean } : {}),
+          ...((input["actualSeed"] as string | undefined)
+            ? { actualSeed: input["actualSeed"] as string } : {}),
           ...((input["note"] as string | undefined)
             ? { note: input["note"] as string } : {}),
         },

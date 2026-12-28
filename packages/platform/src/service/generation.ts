@@ -24,6 +24,8 @@ import {
 import {
   addCost,
   cancelRecord,
+  classifyFailure,
+  DEFAULT_HANDLE_TICKS,
   checkKeyframeGate,
   composeGenerationPrompt,
   emptyTakeSet,
@@ -59,6 +61,7 @@ import {
   type Layer,
   type Proposal,
   type RoleReferenceAsset,
+  type SeedControl,
   type Take,
 } from "@aircreach/air-reel-domain";
 import {
@@ -273,6 +276,8 @@ export class GenerationModule {
         let fulfillment: GenerationRequest["fulfillment"];
         let estimate: CostVector;
         let firstLastFrameCap: boolean | null = null;
+        let seedControl: SeedControl = "none";
+        let maxReferenceImages: number | null = null;
         const attempts: { providerId: string; outcome: string; detail: string }[] = [];
         if (providers.length === 0) {
           // 空注册表无 caps 可验：权利/许可/履约硬要求下拒绝，不静默挂起
@@ -362,6 +367,8 @@ export class GenerationModule {
           providerId = chosen.id;
           fulfillment = chosen.fulfillment;
           firstLastFrameCap = chosen.caps.firstLastFrame;
+          seedControl = chosen.caps.seedControl;
+          maxReferenceImages = chosen.caps.maxReferenceImages;
           const estimateResult = estimateCostSafe(chosen, {
             sceneId: scene.id, stage: input.stage, mediaKind,
             width: spec.value.canvas.width, height: spec.value.canvas.height,
@@ -375,27 +382,34 @@ export class GenerationModule {
           }
         }
         const promptHash = generationPromptHash(composed.value);
-        // 订单提示词：关键帧双单按锚角色细化顶点姿态+动势（禁静态
-        // 摆拍，ADR-025）；visual 降级时尾姿态进提示词（见下）。
+        // 订单提示词：关键帧双单按锚角色细化（ADR-025/029）：
+        // 首锚=开头姿势/动势，尾锚=hold 落点姿态（非摆幅顶点）；
+        // visual 降级时尾姿态进提示词（见下）。
         let prompt = composed.value.prompt;
         let negativePrompt = composed.value.negativePrompt;
         if (input.stage === "keyframe") {
           const first = input.anchorRole === "first-frame";
           const pose = first ? flat?.shot.entryPose : flat?.shot.exitPose;
           const cue = first ? cues[0] : cues[cues.length - 1];
-          const apex = pose
-            ? `${first ? "入姿态" : "出姿态"}「${pose.poseId}」：${pose.description}`
+          const anchorPose = pose
+            ? `${first ? "入姿态（开头姿势）" : "出姿态（hold 落点）"}「${pose.poseId}」：${pose.description}`
             : cue
-              ? `${first ? "首" : "末"} cue「${cue.name}」顶点：${cue.description}`
+              ? first
+                ? `首 cue「${cue.name}」开头姿势：${cue.description}`
+                : `末 cue「${cue.name}」hold 落点姿态：${cue.description}`
               : first
-                ? "动作起势顶点"
-                : "动作收势顶点";
+                ? "动作开头姿势"
+                : "动作 hold 落点姿态";
           prompt =
             `${prompt}。本单为${first ? "首帧锚（first-frame）" : "尾帧锚（last-frame）"}关键帧：` +
-            `取${apex}的动作顶点帧（motion apex），裙摆发丝带明显动势与轻微运动模糊感，不是静态摆拍` +
+            (first
+              ? `取${anchorPose}，带起势动势（裙摆发丝有方向感），不是静态摆拍`
+              : `取${anchorPose}，动作收住、裙摆沉降回落，不是摆幅顶点/动作最高点夸张帧`) +
             (flat?.shot.continuity === "match-action" || flat?.shot.continuity === "occlusion-wipe"
               ? "；与相邻镜同 poseId 姿态成对（场景不同、姿态一致）"
-              : "");
+              : flat?.shot.continuity === "segment-seam"
+                ? "；与生成组上一段同 poseId 锚帧链成对（同场景同构图缝合）"
+                : "");
           negativePrompt = [...new Set([
             ...negativePrompt.split("，").filter((t) => t !== ""),
             "静态摆拍", "standing still", "posing",
@@ -415,7 +429,7 @@ export class GenerationModule {
             const lastCue = cues[cues.length - 1];
             prompt =
               `${prompt}。尾帧目标姿态（通道不支持尾帧锚，以提示词描述）：` +
-              (exitPose ? exitPose.description : lastCue ? `末 cue「${lastCue.name}」顶点：${lastCue.description}` : "动作收势顶点");
+              (exitPose ? exitPose.description : lastCue ? `末 cue「${lastCue.name}」hold 落点：${lastCue.description}` : "动作 hold 落点姿态");
           } else {
             anchorMode = "first-last";
             if (firstLastFrameCap === null) {
@@ -482,7 +496,15 @@ export class GenerationModule {
             });
           }
         }
-        const referenceAssets: RoleReferenceAsset[] = composed.value.referenceAssets.map(
+        let plainRefs = composed.value.referenceAssets;
+        if (maxReferenceImages !== null && plainRefs.length > maxReferenceImages) {
+          degradationNote = [degradationNote,
+            `参考图组 ${plainRefs.length} 张超通道 caps.maxReferenceImages=${maxReferenceImages}：` +
+            `按主图优先选子集 ${maxReferenceImages} 张下发，其余降级明示（ADR-030）`,
+          ].filter(Boolean).join("；");
+          plainRefs = plainRefs.slice(0, maxReferenceImages);
+        }
+        const referenceAssets: RoleReferenceAsset[] = plainRefs.map(
           (hash) => ({ hash, role: "reference" as const }),
         );
         if (anchors) {
@@ -519,6 +541,13 @@ export class GenerationModule {
           anchorMode,
           degradationNote,
           seed: state.value.meta.seed,
+          seedControl,
+          handleTicks: input.stage === "visual"
+            ? {
+                before: flat?.shot.rescue?.handleBeforeTicks ?? DEFAULT_HANDLE_TICKS,
+                after: flat?.shot.rescue?.handleAfterTicks ?? DEFAULT_HANDLE_TICKS,
+              }
+            : { before: 0, after: 0 },
           providerId,
           fulfillment,
           estimate,
@@ -565,6 +594,8 @@ export class GenerationModule {
       readonly actualPrompt?: string;
       /** 是否实际使用尾帧锚；聊天中介双锚单必填如实声明。 */
       readonly firstLastFrameUsed?: boolean;
+      /** 实际种子（ADR-030）；省略=null 明示通道无 seed。 */
+      readonly actualSeed?: string | null;
       /** 自由文本创作说明/自检叙述。 */
       readonly note?: string;
     },
@@ -645,6 +676,7 @@ export class GenerationModule {
         params: input.params ? { ...input.params } : null,
         actualPrompt: input.actualPrompt ?? null,
         firstLastFrameUsed: input.firstLastFrameUsed ?? null,
+        actualSeed: input.actualSeed ?? null,
         note: input.note ?? null,
         expectedRevision,
       },
@@ -766,6 +798,7 @@ export class GenerationModule {
           byteLength,
           actualPrompt,
           firstLastFrameUsed,
+          actualSeed: input.actualSeed ?? null,
           ...(input.note !== undefined ? { note: input.note } : {}),
           provenance: {
             source: record.request.providerId,
@@ -791,6 +824,8 @@ export class GenerationModule {
               verification: String(record.request.verification),
               anchorMode: record.request.anchorMode,
               firstLastFrameUsed: String(firstLastFrameUsed),
+              seedControl: record.request.seedControl,
+              actualSeed: String(input.actualSeed ?? null),
             },
             cost,
           },
@@ -922,7 +957,7 @@ export class GenerationModule {
   ): Promise<Result<JsonValue>> {
     return this.transitionFulfillment(id, fulfillmentId, idempotencyKey, expectedRevision,
       "fulfillment_reject", { reason, by: rejectedBy },
-      (record) => rejectRecord(record, reason, rejectedBy, this.ctx.now()));
+      (record) => rejectRecord(record, reason, classifyFailure(reason), rejectedBy, this.ctx.now()));
   }
 
   async cancelFulfillment(

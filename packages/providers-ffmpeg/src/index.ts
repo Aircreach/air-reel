@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { err, ok, type Result } from "@aircreach/air-reel-core";
 import {
   defaultMapError,
+  remapSetptsExpression,
   type AutomaticProviderContract,
   type LoudnessTarget,
   type VisualSceneInput,
@@ -38,6 +39,9 @@ export const ffmpegProvider: AutomaticProviderContract = {
     maxHeight: 4320,
     rights: "commercial-confirmed",
     firstLastFrame: false,
+    maxReferenceImages: 0,
+    seedControl: "enforced",
+    frameInterpolation: true,
     license: {
       class: "copyleft",
       note: "系统 FFmpeg 本机构建 --enable-gpl（GPL v2+，docs/04 登记）；子进程调用、不随仓分发，permissive-only 可过滤",
@@ -469,7 +473,14 @@ export async function renderVisualScene(
   // 重构图焦点：crop 位置按千分比在可裁余量内定位（500=居中）。
   const focusX = input.focusXPermille ?? 500;
   const focusY = input.focusYPermille ?? 500;
+  const rescue = input.timeRemap
+    ? `${remapSetptsExpression(input.timeRemap)},` +
+      (input.timeRemap.interpolate === "minterpolate"
+        ? `minterpolate=fps=${fps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1,`
+        : "")
+    : "";
   const filter =
+    rescue +
     `scale=${input.width}:${input.height}:force_original_aspect_ratio=increase,` +
     `crop=${input.width}:${input.height}:(in_w-out_w)*${focusX}/1000:(in_h-out_h)*${focusY}/1000,` +
     `setsar=1,fps=${fps},format=yuv420p` +
