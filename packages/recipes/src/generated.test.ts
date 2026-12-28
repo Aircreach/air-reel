@@ -3,15 +3,19 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ok, parseProjectId } from "@aircreach/air-reel-core";
-import { defaultMapError, defineProvider } from "@aircreach/air-reel-engine";
+import { err, ok, parseProjectId } from "@aircreach/air-reel-core";
+import {
+  defaultMapError,
+  type AutomaticProviderContract,
+  type SuspendedProviderContract,
+} from "@aircreach/air-reel-engine";
 import { CommandBus, FileStore } from "@aircreach/air-reel-platform";
 import {
   continueGeneratedRecipe, parseGeneratedScript, runGeneratedRecipe,
   type GeneratedPorts, type GeneratedScript,
 } from "./index.js";
 
-const fakeChat = defineProvider({
+const fakeChat: SuspendedProviderContract = {
   id: "fake-chat-gen",
   version: "test-1",
   caps: {
@@ -23,8 +27,8 @@ const fakeChat = defineProvider({
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
   healthCheck: async () => ({ kind: "healthy" as const }),
   mapError: defaultMapError,
-});
-const fakeAuto = defineProvider({
+};
+const fakeAuto: AutomaticProviderContract = {
   id: "fake-auto-gen",
   version: "test-1",
   caps: {
@@ -36,16 +40,19 @@ const fakeAuto = defineProvider({
   estimateCost: () => ({ currencyMinor: 50, quotaUnits: 1, wallClockMs: 1000 }),
   healthCheck: async () => ({ kind: "healthy" as const }),
   mapError: defaultMapError,
-  generate: async (request) => ({
-    ok: true as const,
-    value: {
-      bytes: new TextEncoder().encode(`auto:${request.sceneId}:${request.stage}`),
-      mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
-      license: "test-license", rights: "commercial-confirmed" as const,
-      cost: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 900 },
-    },
-  }),
-});
+  execute: async (request) =>
+    request.kind !== "generation"
+      ? err({ kind: "validation", message: `fake-auto-gen 只支持 generation，收到 ${request.kind}` })
+      : ok({
+          kind: "generation" as const,
+          bytes: new TextEncoder().encode(
+            `auto:${request.request.sceneId}:${request.request.stage}`,
+          ),
+          mediaType: request.request.mediaKind === "image" ? "image/png" : "video/mp4",
+          license: "test-license", rights: "commercial-confirmed" as const,
+          cost: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 900 },
+        }),
+};
 
 const script = (projectId: string): GeneratedScript => ({
   projectId, title: "生成混排", seed: "seed-1",
@@ -69,30 +76,32 @@ const script = (projectId: string): GeneratedScript => ({
 
 const ports = (root: string, extra: Partial<GeneratedPorts>): GeneratedPorts => ({
   narration: {
-    contract: defineProvider({
-      id: "fake-tts",
-      version: "test-1",
-      caps: {
-        mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
-        rights: "commercial-confirmed",
-        license: { class: "permissive", note: "test" },
-      },
-      capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
-      estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
-      healthCheck: async () => ({ kind: "healthy" as const }),
-      mapError: defaultMapError,
-    }),
-    synthesize: async (text) => ok({
-      audio: new TextEncoder().encode(`audio:${text}`),
-      mediaType: "audio/mpeg",
-      wordBoundaries: [{ text, offsetTicks: 0, durationTicks: 120000 }],
-      attempts: 1,
-      cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
-      provenance: {
-        source: "fake-tts", license: "test", rights: "commercial-confirmed" as const, generator: "fake-tts",
-        cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
-      },
-    }),
+    id: "fake-tts",
+    version: "test-1",
+    caps: {
+      mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
+      rights: "commercial-confirmed",
+      license: { class: "permissive", note: "test" },
+    },
+    capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
+    estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
+    healthCheck: async () => ({ kind: "healthy" as const }),
+    mapError: defaultMapError,
+    execute: async (request) =>
+      request.kind !== "narration"
+        ? err({ kind: "validation", message: `fake-tts 只支持 narration，收到 ${request.kind}` })
+        : ok({
+            kind: "narration" as const,
+            bytes: new TextEncoder().encode(`audio:${request.text}`),
+            mediaType: "audio/mpeg",
+            wordBoundaries: [{ text: request.text, offsetTicks: 0, durationTicks: 120000 }],
+            attempts: 1,
+            cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
+            provenance: {
+              source: "fake-tts", license: "test", rights: "commercial-confirmed" as const, generator: "fake-tts",
+              cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
+            },
+          }),
   },
   render: async (_id, outputName, options) => ok({
     outputPath: join(root, outputName), qaPass: true,

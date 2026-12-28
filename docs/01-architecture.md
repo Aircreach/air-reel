@@ -11,10 +11,10 @@ providers-* ──→ engine 契约 + core（插件环，互不调用）
 cli ──→ 全部（唯一组合根）；Muse 适配层（仓外）──→ platform 工具面（HTTP/MCP）
 ```
 
-- **L0 内核** `core`：Time、Signal 代数、图、Schema 抽象接口、品牌类型、Result/错误分类。
+- **L0 内核** `core`：Time、图、Schema 抽象接口、品牌类型、Result/错误分类。
   纯函数、零 IO、**零依赖**；Schema 的具体实现（Zod 等）在 L1 边缘，不进内核。
 - **L1 领域** `domain`：Project、意见层栈、命令/提案、素材与出处、时间轴语义、字幕/文稿模型。
-- **L2 引擎** `engine`：组合求值 F(t, canvas, seed)、渲染计划 AST、动作图与缓存键、
+- **L2 引擎** `engine`：渲染计划 AST（F(t, canvas, seed) 的动作图形态）、缓存键、
   Provider 契约与协商（caps）、QA 检查的定义与判定逻辑（执行在 L3）。不认识具体 Provider。
 - **插件环** `providers-*`：实现 L2 契约，被 L3 宿主加载。只依赖契约包，互不调用。
 - **L3 平台服务** `platform`：存储后端、动作调度/队列、插件宿主与能力发放、
@@ -42,6 +42,6 @@ cli ──→ 全部（唯一组合根）；Muse 适配层（仓外）──→ 
 
 ## 包划分（pnpm monorepo，`@aircreach/air-reel-*`）
 core / domain / engine / platform / studio / recipes / providers-* / cli
-（共十包；MCP 不是独立包，是 platform 内的传输面模块 `platform/src/mcp.ts`，
+（共十一包，含 providers-ffmpeg；MCP 不是独立包，是 platform 内的传输面模块 `platform/src/mcp.ts`，
 与 HTTP 共用 tools.ts 工具定义）。
 包数宁少勿多：新包必须证明独立发布或独立依赖价值。

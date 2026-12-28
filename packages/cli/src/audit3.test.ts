@@ -11,7 +11,7 @@ import {
   probe,
   runFfmpeg,
   runSubprocess,
-} from "./ffmpeg.js";
+} from "@aircreach/air-reel-providers-ffmpeg";
 
 test("子进程：已 abort 立即拒绝且不启动进程", async () => {
   const root = await mkdtemp(join(tmpdir(), "air-reel-proc-"));

@@ -1,6 +1,5 @@
 // qa：检查定义、判定逻辑、结论数据模型。执行（抽帧/测响度）在 L3。
 import { ticksPerFrame, type FrameRate } from "@aircreach/air-reel-core";
-// 【炫技标注】defineCheck 泛型门面消灭检查注册样板与结论形状漂移。
 // 响度用 LUFS（EBU R128 集成响度）而非 dBFS 均值：平台规范以 LUFS 计，
 // dBFS 均值与感知响度脱钩，留着只会误判（零兼容，直接替换）。
 export interface QaVerdict {
@@ -13,9 +12,6 @@ export interface QaVerdict {
 export interface QaCheck<Input> {
   readonly id: string;
   readonly judge: (input: Input) => QaVerdict;
-}
-export function defineCheck<Input>(check: QaCheck<Input>): QaCheck<Input> {
-  return check;
 }
 
 /** 响度目标：集成响度 LUFS×100 与真峰值上限 dBTP×100，整数避免浮点进结论。 */
@@ -58,7 +54,7 @@ export interface QaMeasurements {
 
 const fmtX100 = (v: number): string => (v / 100).toFixed(2);
 
-export const durationCheck = defineCheck<QaMeasurements>({
+export const durationCheck: QaCheck<QaMeasurements> = {
   id: "duration",
   judge: (m) => {
     const diff = Math.abs(m.durationTicks - m.expectedDurationTicks);
@@ -71,8 +67,8 @@ export const durationCheck = defineCheck<QaMeasurements>({
       threshold: `<= ${tolerance} ticks`,
     };
   },
-});
-export const resolutionCheck = defineCheck<QaMeasurements>({
+};
+export const resolutionCheck: QaCheck<QaMeasurements> = {
   id: "resolution",
   judge: (m) => ({
     checkId: "resolution",
@@ -81,8 +77,8 @@ export const resolutionCheck = defineCheck<QaMeasurements>({
     measured: `${m.width}x${m.height}`,
     threshold: `${m.expectedWidth}x${m.expectedHeight}`,
   }),
-});
-export const loudnessCheck = defineCheck<QaMeasurements>({
+};
+export const loudnessCheck: QaCheck<QaMeasurements> = {
   id: "loudness-lufs",
   judge: (m) => {
     if (m.silent) {
@@ -104,8 +100,8 @@ export const loudnessCheck = defineCheck<QaMeasurements>({
       threshold: `${fmtX100(m.loudnessTarget.integratedLufsX100)} ±1.00 LUFS, TP <= ${fmtX100(m.loudnessTarget.truePeakMaxDbX100)} dBTP`,
     };
   },
-});
-export const subtitleCoverageCheck = defineCheck<QaMeasurements>({
+};
+export const subtitleCoverageCheck: QaCheck<QaMeasurements> = {
   id: "subtitle-coverage",
   judge: (m) => ({
     checkId: "subtitle-coverage",
@@ -117,8 +113,8 @@ export const subtitleCoverageCheck = defineCheck<QaMeasurements>({
     measured: `${m.subtitleCueCount} 非空 cues / ${m.subtitledSceneCount} 有字幕场景（共 ${m.sceneCount} 场景）`,
     threshold: "cues >= 有字幕场景",
   }),
-});
-export const provenanceCheck = defineCheck<QaMeasurements>({
+};
+export const provenanceCheck: QaCheck<QaMeasurements> = {
   id: "provenance",
   judge: (m) => ({
     checkId: "provenance",
@@ -131,7 +127,7 @@ export const provenanceCheck = defineCheck<QaMeasurements>({
     measured: `${m.referencedWithProvenance}/${m.referencedCount} 引用素材`,
     threshold: "全部引用素材",
   }),
-});
+};
 
 export const defaultChecks: readonly QaCheck<QaMeasurements>[] = [
   durationCheck,

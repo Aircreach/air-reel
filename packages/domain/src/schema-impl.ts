@@ -33,21 +33,6 @@ export function sLiteral<V extends string>(value: V): Schema<V> {
     () => ({ const: value }),
   );
 }
-export function sArray<T>(item: Schema<T>): Schema<readonly T[]> {
-  return defineSchema(
-    (raw) => {
-      if (!Array.isArray(raw)) return fail("期望数组");
-      const out: T[] = [];
-      for (const [i, el] of raw.entries()) {
-        const r = item.parse(el);
-        if (!r.ok) return fail(`[${i}] ${r.error.message}`);
-        out.push(r.value);
-      }
-      return ok(out);
-    },
-    () => ({ type: "array", items: item.toJsonSchema() }),
-  );
-}
 export function sOptional<T>(inner: Schema<T>): Schema<T | undefined> {
   return defineSchema(
     (raw) => (raw === undefined ? ok(undefined) : inner.parse(raw)),

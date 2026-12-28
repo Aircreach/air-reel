@@ -127,6 +127,10 @@ test("host：未授予能力拒绝发放", () => {
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: (e: unknown) => ({ kind: "provider" as const, message: String(e) }),
+    execute: async () => ({
+      ok: false as const,
+      error: { kind: "provider" as const, message: "host fake 不执行" },
+    }),
   };
   assert.equal(host.contextFor(provider).ok, false);
   host.grant("p1", ["process", "fs-write"]);

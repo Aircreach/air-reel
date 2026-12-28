@@ -6,12 +6,11 @@
 
 ## L0 core（S 级，零依赖）
 - `time`：tick、有理帧率、区间代数、音频采样域有理换算（唯一量化点）。禁止：浮点秒、Date。
-- `signal`：时间函数组合子（map/zip/sample/warp/窗函数）、关键帧与缓动曲线代数。禁止：具体媒体类型。
 - `graph`：通用 DAG、拓扑、增量失效传播算法。禁止：执行副作用、领域概念。
 - `schema`：Schema 抽象接口与派生规则（类型/校验/JSON Schema/表单/MCP 工具）。
   具体实现（Zod 等）在 L1 边缘。禁止：手写第二份类型、内核引入实现依赖。
-- `capability`：能力类型与组合代数（并/交/收窄）。禁止：发放与执行（归 L3 host）。
-- `kernel`：品牌类型、Result、错误分类学、穷尽断言。禁止：抛裸异常跨模块。
+- `capability`：能力类型与集合判定（覆盖/缺失）。禁止：发放与执行（归 L3 host）。
+- `kernel`：品牌类型、Result、错误分类学、规范编码与内容哈希。禁止：抛裸异常跨模块。
 
 ## L1 domain（S/A 级）
 模型：
@@ -43,7 +42,6 @@
   纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
 ## L2 engine（A/B 级）
-- `compose`：F(t, canvas, seed) 求值、场景图、确定性保证。禁止：墙钟/未播种随机。
 - `plan`：项目→动作图、缓存键；增量子图用 L0 graph 算法。禁止：执行动作、自写失效传播。
 - `negotiate`：Provider caps 协商与可行性过滤（机制），含权利状态过滤
   （caps.rights × 请求 rightsRequirement：商用导出可硬过滤未明示通道）与
@@ -86,6 +84,14 @@
   全部客户端共用的唯一工具面：HTTP/MCP/Studio/CLI 都只是它的传输面/
   客户端，无任一客户端独占功能（便捷路由与 toolDefs 全覆盖一致，
   一致性测试执法）；新功能先进 service+tools，再谈呈现。
+  拆分（ADR-016）：`service/` 目录按职责分模块——`queries`
+  （status/preview/timeline/transcript/qa/cost/proposalDiff 只读）、
+  `proposals`（create/propose/approve/apply/reject/editPropose）、
+  `render-jobs`（render/cancel/任务登记/并发槽）、`generation`
+  （履约请求单/交付/拒绝/取消/关键帧提案）、`shared`
+  （幂等/revision 校验/摘要形状）；`service.ts` 只剩
+  AirReelService 门面组装与 RenderPort 类型。模块间只经
+  shared 与构造注入协作，禁止互相 import 形成环。
 - `tools`：工具定义单一事实源（名称/JSON Schema/运行时解析/执行），
   HTTP 面与 MCP 面共用同一份定义，禁止两面各写一份。
 - `http` / `mcp`：总线工具面的两个传输面。MCP 为手写 stdio JSON-RPC
@@ -99,6 +105,8 @@ Storyboard 视图 + 提案 diff + 审批（二期先行；Timeline/Transcript �
 listVariants/resolveOpinions），其余值 import 即违规。
 状态清单齐全（空项目/生成中/渲染进度与取消/Provider 失败/QA 不通过/
 提案冲突/超预算），每种有呈现与出路；成本带区间与来源（docs/07）。
+渲染通道列表由组合根注入的注册表数据驱动（id/名称/许可说明），
+ui.ts 禁止硬编码具体 Provider（ADR-016，前端呈现本身不变）。
 技术选型见 ADR-011。禁止：界面状态成为真相、studio 独占功能。
 
 ## recipes（B 级）
@@ -116,19 +124,33 @@ hyperframes / remotion / ffmpeg / tts-* / gen-* / stock-*。
 caps.rights=commercial-unconfirmed 显式声明，商用协商可过滤）、
 providers-remotion（代码镜头第二解释器，caps.license.class=
 source-available-restricted 显式声明，permissive-only 协商可过滤；
-产出物权利与工具许可分开声明，见 ADR-012）。
-统一契约（唯一接入面）：caps（含权利状态 rights 与许可类别 license）、能力需求、成本向量
+产出物权利与工具许可分开声明，见 ADR-012）、providers-ffmpeg
+（visual-scene 视觉镜头混排 Provider，caps.license.class=copyleft
+如实声明本机 GPL 构建；探针/响度测量/拼接归一化等收尾工具函数
+同包导出，cli 不再内藏 ffmpeg 实现）。
+统一契约（唯一接入面，ADR-016）：caps（含权利状态 rights 与许可类别 license）、能力需求、成本向量
 （货币/配额/墙钟）、确定性等级、履约方式（自动API/聊天中介/人工上传）、
-健康检查、错误分类映射、重试语义（Provider 内，分类错误标 retryable）。
+健康检查、错误分类映射、重试语义（Provider 内，分类错误标 retryable）、
+唯一执行口 `execute(判别联合请求)`（code-scene/narration/generation/
+visual-scene；automatic-api 必须实现，chat-mediated/manual-upload
+禁止实现）。协商/降级/成本/权利门同一管线。
 禁止：Provider 之间互相调用；禁止为新 Provider 改 core/domain/engine/platform。
 
 ### 新 Provider 接入清单（零核心改动）
 1. 新建 `packages/providers-<name>`，只依赖 core + engine 契约。
-2. 用 `defineProvider` 实现契约（泛型门面）或动态对象经 `validateProviderContract`
-   校验后入 `ProviderRegistry`（运行时注册表双轨，docs/03）。
+2. 直接写 `ProviderContract` 字面量实现契约（execute 判别联合），
+   或动态对象经 `validateProviderContract` 校验后入
+   `ProviderRegistry`（运行时注册表双轨，docs/03）。
 3. 许可证登记 docs/04（名称/版本/许可证/用途/替代），未登记不许进仓库。
 4. 契约测试：caps 声明、健康检查、错误映射、成本声明齐全（参考 engine 假 TTS 测试）。
 5. 组合根（cli）注册一行；协商策略（省钱/质量/速度）自动纳入，失败自动降级并留痕。
+
+## cli（B 级，唯一组合根）
+命令面 + 组合根：组装 store/bus/service、注册全部 Provider
+（hyperframes/remotion/edge-tts/ffmpeg）、渲染管线编排
+（动作图 handler 组装、硬门、账本记录——编排在组合根，
+执行经契约 execute 口）、配方端口注入。禁止：内藏 Provider
+实现、独占功能（工具面与 HTTP/MCP 一致）、业务规则下沉到命令面。
 
 ## 预留模块（登记触发条件，触发前不许提前实现）
 - `ledger` 成本账本：原触发=第一个付费 Provider 接入。二期评估（ADR-013）：

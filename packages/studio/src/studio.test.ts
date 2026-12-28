@@ -113,7 +113,17 @@ test("studio 服务：Storyboard SSR、读模型 JSON、工具转发部分接受
     acceptedCommandIds: [], status: "proposed",
   })).ok);
 
-  const { server, port } = await startStudioServer({ store, bus, service }, 0);
+  // 通道列表注册表驱动（ADR-016）：注入假通道，页面 option 随数据生成。
+  const { server, port } = await startStudioServer(
+    {
+      store, bus, service,
+      channels: [
+        { id: "fake-alpha", label: "FakeAlpha", licenseNote: "MIT" },
+        { id: "fake-beta", label: "FakeBeta", licenseNote: "受限许可：测试" },
+      ],
+    },
+    0,
+  );
   try {
     const base = `http://127.0.0.1:${port}`;
     const page = await (await fetch(`${base}/?project=demo`)).text();
@@ -124,16 +134,20 @@ test("studio 服务：Storyboard SSR、读模型 JSON、工具转发部分接受
     assert.match(page, /cmd-a/);
     assert.match(page, /成本（账本）/);
     assert.match(page, /data-state="ready"/);
+    assert.match(page, /<option value="">协商自动（最便宜）<\/option>/);
+    assert.match(page, /<option value="fake-alpha">FakeAlpha（MIT）<\/option>/);
+    assert.match(page, /<option value="fake-beta">FakeBeta（受限许可：测试）<\/option>/);
     const vertical = await (await fetch(`${base}/?project=demo&variant=vertical`)).text();
     assert.match(vertical, /720×1280/);
     assert.match(vertical, /字幕安全区/);
     const board = (await (await fetch(`${base}/api/projects/demo/storyboard`)).json()) as {
       ok: boolean;
-      result: { scenes: unknown[]; proposals: unknown[]; states: { kind: string }[] };
+      result: { scenes: unknown[]; proposals: unknown[]; states: { kind: string }[]; channels: { id: string }[] };
     };
     assert.equal(board.ok, true);
     assert.equal(board.result.scenes.length, 1);
     assert.equal(board.result.proposals.length, 1);
+    assert.deepEqual(board.result.channels.map((c) => c.id), ["fake-alpha", "fake-beta"]);
     // 工具转发：审批 + 部分接受一条
     const diff = board.result.proposals[0] as { proposal: { hash: string } };
     const approve = await fetch(`${base}/api/projects/demo/tools/approve`, {
@@ -174,4 +188,10 @@ test("studio 服务：Storyboard SSR、读模型 JSON、工具转发部分接受
     server.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("ui.ts 无具体 Provider 硬编码残留（通道列表注册表驱动）", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const ui = await readFile(new URL("../src/ui.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(ui, /hyperframes|remotion/i);
 });

@@ -32,6 +32,9 @@ importers:
       '@aircreach/air-reel-providers-edge-tts':
         specifier: workspace:*
         version: link:../providers-edge-tts
+      '@aircreach/air-reel-providers-ffmpeg':
+        specifier: workspace:*
+        version: link:../providers-ffmpeg
       '@aircreach/air-reel-providers-hyperframes':
         specifier: workspace:*
         version: link:../providers-hyperframes
@@ -88,6 +91,15 @@ importers:
       msedge-tts:
         specifier: 2.1.1
         version: 2.1.1
+
+  packages/providers-ffmpeg:
+    dependencies:
+      '@aircreach/air-reel-core':
+        specifier: workspace:*
+        version: link:../core
+      '@aircreach/air-reel-engine':
+        specifier: workspace:*
+        version: link:../engine
 
   packages/providers-hyperframes:
     dependencies:

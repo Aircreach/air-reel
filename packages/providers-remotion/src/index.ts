@@ -16,10 +16,9 @@ import {
   selectComposition,
 } from "@remotion/renderer";
 import { err, hashBytes, ok, type CoreError, type Result } from "@aircreach/air-reel-core";
-import {
-  defineProvider,
-  type CodeSceneInput,
-  type ProviderContract,
+import type {
+  AutomaticProviderContract,
+  CodeSceneInput,
 } from "@aircreach/air-reel-engine";
 
 export const REMOTION_PROVIDER_ID = "remotion";
@@ -55,7 +54,7 @@ export function classifyRemotionError(error: unknown): RemotionRenderError {
 const compositionEntry = (): string =>
   join(dirname(fileURLToPath(import.meta.url)), "..", "composition", "entry.tsx");
 
-export const remotionProvider: ProviderContract = defineProvider({
+export const remotionProvider: AutomaticProviderContract = {
   id: REMOTION_PROVIDER_ID,
   version: `remotion-${REMOTION_VERSION}`,
   caps: {
@@ -100,7 +99,38 @@ export const remotionProvider: ProviderContract = defineProvider({
     const classified = classifyRemotionError(error);
     return { kind: "provider", message: `remotion[${classified.kind}] ${classified.message}` };
   },
-});
+  // 唯一执行口（ADR-016）：只处理 code-scene 变体，异 kind 明确拒绝。
+  // bundle 缓存跨 job 共享：缺省落在 workDir 上两级（组合根 workDir
+  // 布局 work/<project>/<variant>/<job>，与旧组合根注入位置一致），
+  // 可用 AIR_REEL_REMOTION_BUNDLE_DIR 覆盖；已有 Chrome 可执行文件
+  // 经 AIR_REEL_CHROME_EXECUTABLE 注入（旧组合根 env 约定移入包内）。
+  execute: async (request) => {
+    if (request.kind !== "code-scene") {
+      return err({
+        kind: "validation",
+        message: `remotion 只支持 code-scene 执行请求，收到 ${request.kind}`,
+      });
+    }
+    const started = Date.now();
+    const rendered = await renderCodeScene(request.input, {
+      workDir: request.workDir,
+      bundleDir:
+        process.env["AIR_REEL_REMOTION_BUNDLE_DIR"] ??
+        join(request.workDir, "..", "..", "_remotion-bundle"),
+      ...(process.env["AIR_REEL_CHROME_EXECUTABLE"]
+        ? { browserExecutable: process.env["AIR_REEL_CHROME_EXECUTABLE"] }
+        : {}),
+      ...(request.signal ? { signal: request.signal } : {}),
+    });
+    if (!rendered.ok) return rendered;
+    return ok({
+      kind: "code-scene" as const,
+      bytes: rendered.value,
+      mediaType: "video/mp4",
+      cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Math.max(0, Date.now() - started) },
+    });
+  },
+};
 
 /** props 映射：CodeSceneInput → composition props（键集由契约测试锁定）。 */
 export function sceneProps(input: CodeSceneInput): Record<string, unknown> {
@@ -117,7 +147,7 @@ export function sceneProps(input: CodeSceneInput): Record<string, unknown> {
   };
 }
 
-export interface RenderSceneOptions {
+interface CodeSceneRenderOptions {
   readonly workDir: string;
   /** bundle 缓存目录（composition 静态，跨镜头/项目复用）；缺省 workDir 下。 */
   readonly bundleDir?: string;
@@ -182,16 +212,16 @@ function withTmpdirLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** 真渲染一个代码镜头，返回 MP4 字节（无声，配音 mux 在管线统一处理）。 */
-export async function renderScene(
+async function renderCodeScene(
   input: CodeSceneInput,
-  options: RenderSceneOptions,
+  options: CodeSceneRenderOptions,
 ): Promise<Result<Uint8Array>> {
-  return withTmpdirLock(() => renderSceneLocked(input, options));
+  return withTmpdirLock(() => renderCodeSceneLocked(input, options));
 }
 
-async function renderSceneLocked(
+async function renderCodeSceneLocked(
   input: CodeSceneInput,
-  options: RenderSceneOptions,
+  options: CodeSceneRenderOptions,
 ): Promise<Result<Uint8Array>> {
   const tmpDir = join(options.workDir, "tmp");
   const bundleDir = options.bundleDir ?? join(options.workDir, "remotion-bundle");

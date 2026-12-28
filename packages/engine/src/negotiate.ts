@@ -7,6 +7,8 @@ import {
   mapErrorSafe,
   type CostEstimateRequest,
   type ProviderContract,
+  type ProviderExecutionOutputFor,
+  type ProviderExecutionRequest,
   type RenderRequest,
 } from "./contract.js";
 
@@ -18,10 +20,6 @@ export interface NegotiationPolicy {
 export const cheapestPolicy: NegotiationPolicy = {
   name: "cheapest",
   score: (cost) => cost.currencyMinor * 1000 + cost.quotaUnits * 100 + cost.wallClockMs,
-};
-export const fastestPolicy: NegotiationPolicy = {
-  name: "fastest",
-  score: (cost) => cost.wallClockMs,
 };
 /** 质量优先：确定性等级与履约方式优先，成本次之。 */
 export const qualityPolicy: NegotiationPolicy = {
@@ -118,7 +116,7 @@ export function negotiate(
 
 export interface FallbackAttempt {
   readonly providerId: string;
-  readonly outcome: "success" | "failed" | "unhealthy";
+  readonly outcome: "success" | "failed" | "unhealthy" | "skipped";
   readonly detail: string;
 }
 export interface FallbackResult<T> {
@@ -128,64 +126,127 @@ export interface FallbackResult<T> {
 }
 
 /**
- * 降级执行：按协商排序依次尝试，健康检查不过或执行失败自动切备选并记录。
+ * 降级执行（ADR-016）：按协商排序依次调 provider.execute(executionRequest)，
+ * 健康检查不过或执行失败自动切备选并记录。不再传 run 回调——执行口
+ * 只有一个，调用约定不再由每个调用方自带一份。
+ * 【炫技标注】泛型 R 把产出类型收窄到与请求同 kind 的变体
+ * （ProviderExecutionOutputFor），消灭调用方再判 kind/判空；运行时
+ * 仍验产出 kind，动态 Provider 产出异 kind 按失败留痕降级。
+ * 挂起履约（chat-mediated/manual-upload）不进同步执行：协商可行集
+ * 里的挂起 Provider 以 skipped 留痕跳过，不假装自动（ADR-015/016）。
  * 不静默换 Provider——attempts 完整留痕，调用方必须落日志/报告。
  */
-export async function executeWithFallback<T>(
-  request: RenderRequest,
+export async function executeWithFallback<R extends ProviderExecutionRequest>(
+  renderRequest: RenderRequest,
+  executionRequest: R,
   providers: readonly ProviderContract[],
   policy: NegotiationPolicy,
-  run: (provider: ProviderContract) => Promise<
-    { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
-  >,
 ): Promise<
-  | { readonly ok: true; readonly result: FallbackResult<T> }
+  | {
+      readonly ok: true;
+      readonly result: FallbackResult<ProviderExecutionOutputFor<R["kind"]>>;
+    }
   | { readonly ok: false; readonly attempts: readonly FallbackAttempt[] }
 > {
-  const { feasible } = negotiate(request, providers, policy);
+  const { feasible } = negotiate(renderRequest, providers, policy);
   const attempts: FallbackAttempt[] = [];
   // 健康排序惩罚：degraded 不优先于 healthy（同级保持协商序）；
   // healthCheck 抛错归 down 留痕。先全量探活再执行，排序才成立。
+  // 挂起 Provider 不探活不执行（无同步执行口），只留 skipped 痕。
   const probed: {
     provider: ProviderContract;
     health: Awaited<ReturnType<typeof healthCheckSafe>>;
     order: number;
   }[] = [];
   for (const [order, provider] of feasible.entries()) {
+    if (provider.fulfillment !== "automatic-api") continue;
     probed.push({ provider, health: await healthCheckSafe(provider), order });
   }
   const healthRank = (kind: string): number => (kind === "healthy" ? 0 : kind === "degraded" ? 1 : 2);
   probed.sort(
     (a, b) => healthRank(a.health.kind) - healthRank(b.health.kind) || a.order - b.order,
   );
-  // down 者先全量留痕（哪怕健康者一次成功，被跳过通道也可审计）。
-  for (const { provider, health } of [...probed].sort((a, b) => a.order - b.order)) {
+  // down 与挂起者先全量留痕（哪怕健康者一次成功，被跳过通道也可审计），
+  // 按协商序合并呈现。
+  const preTraced: { order: number; attempt: FallbackAttempt }[] = [];
+  for (const { provider, health, order } of probed) {
     if (health.kind === "down") {
-      attempts.push({ providerId: provider.id, outcome: "unhealthy", detail: health.detail });
+      preTraced.push({
+        order,
+        attempt: { providerId: provider.id, outcome: "unhealthy", detail: health.detail },
+      });
     }
   }
+  for (const [order, provider] of feasible.entries()) {
+    if (provider.fulfillment !== "automatic-api") {
+      preTraced.push({
+        order,
+        attempt: {
+          providerId: provider.id,
+          outcome: "skipped",
+          detail: `履约方式 ${provider.fulfillment} 无 execute 执行口（挂起交付），不进同步执行`,
+        },
+      });
+    }
+  }
+  attempts.push(...preTraced.sort((a, b) => a.order - b.order).map((t) => t.attempt));
   for (const { provider, health } of probed) {
     if (health.kind === "down") continue;
-    let outcome: Awaited<ReturnType<typeof run>>;
+    // probed 只含 automatic-api，execute 必填（契约判别联合保证）。
+    if (provider.fulfillment !== "automatic-api") continue;
+    let outcome: Awaited<ReturnType<typeof provider.execute>>;
     try {
-      outcome = await run(provider);
+      outcome = await provider.execute(executionRequest);
     } catch (e) {
       // Provider 抛错不许击穿降级机制：归为失败尝试并留痕。
-      outcome = { ok: false, error: e };
-    }
-    if (outcome.ok) {
       attempts.push({
         providerId: provider.id,
-        outcome: "success",
-        detail: health.kind === "degraded" ? `degraded: ${health.detail}` : health.kind,
+        outcome: "failed",
+        detail: mapErrorSafe(provider, e).message,
       });
-      return { ok: true, result: { value: outcome.value, providerId: provider.id, attempts } };
+      continue;
+    }
+    if (typeof outcome !== "object" || outcome === null || typeof outcome.ok !== "boolean") {
+      attempts.push({
+        providerId: provider.id,
+        outcome: "failed",
+        detail: `${provider.id} execute 返回非法形状（非 Result）`,
+      });
+      continue;
+    }
+    if (!outcome.ok) {
+      // execute 返回的已是 CoreError（Provider 内映射过），消息直用；
+      // 形状非法时回退 mapErrorSafe 留痕。
+      const message =
+        typeof outcome.error?.message === "string" && outcome.error.message !== ""
+          ? outcome.error.message
+          : mapErrorSafe(provider, outcome.error).message;
+      attempts.push({ providerId: provider.id, outcome: "failed", detail: message });
+      continue;
+    }
+    if (outcome.value?.kind !== executionRequest.kind) {
+      attempts.push({
+        providerId: provider.id,
+        outcome: "failed",
+        detail:
+          `${provider.id} execute 产出 kind ${String(outcome.value?.kind)} ` +
+          `与请求 kind ${executionRequest.kind} 不匹配（契约违规）`,
+      });
+      continue;
     }
     attempts.push({
       providerId: provider.id,
-      outcome: "failed",
-      detail: mapErrorSafe(provider, outcome.error).message,
+      outcome: "success",
+      detail: health.kind === "degraded" ? `degraded: ${health.detail}` : health.kind,
     });
+    return {
+      ok: true,
+      result: {
+        value: outcome.value as ProviderExecutionOutputFor<R["kind"]>,
+        providerId: provider.id,
+        attempts,
+      },
+    };
   }
   return { ok: false, attempts };
 }

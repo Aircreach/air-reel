@@ -38,7 +38,7 @@ test("studio 工具转发：deliver body 上限 96MB、其余 1MB、provider 错
       },
     },
   })).ok);
-  const { server, port } = await startStudioServer({ store, bus, service }, 0);
+  const { server, port } = await startStudioServer({ store, bus, service, channels: [] }, 0);
   try {
     const base = `http://127.0.0.1:${port}`;
     const post = (tool: string, body: unknown) => fetch(

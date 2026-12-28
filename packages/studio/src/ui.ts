@@ -291,6 +291,23 @@ textarea{width:100%;min-height:160px;background:#0b1020;color:#e8ecf6;border:1px
 select{background:#0b1020;color:#e8ecf6;border:1px solid #26304d;border-radius:6px;padding:6px}
 `;
 
+/**
+ * 通道 option 由注入的注册表数据生成（board.channels，组合根派生，
+ * ADR-016）：ui 不硬编码具体 Provider，呈现与旧硬编码一致。
+ */
+function channelOptions(board: Obj): string {
+  return arr(board["channels"])
+    .map((raw) => {
+      const channel = obj(raw);
+      const id = str(channel["id"]);
+      if (id === "") return "";
+      const label = str(channel["label"]) || id;
+      const note = str(channel["licenseNote"]);
+      return `<option value="${escapeHtml(id)}">${escapeHtml(label)}${note ? `（${escapeHtml(note)}）` : ""}</option>`;
+    })
+    .join("\n           ");
+}
+
 export function renderStudioPage(input: {
   readonly projects: readonly string[];
   readonly projectId: string | null;
@@ -319,8 +336,7 @@ export function renderStudioPage(input: {
        <section class="panel"><h2>渲染</h2>
          <label>通道 <select id="provider">
            <option value="">协商自动（最便宜）</option>
-           <option value="hyperframes">HyperFrames（Apache-2.0）</option>
-           <option value="remotion">Remotion（受限许可：个人/≤3人/非营利免费）</option>
+           ${channelOptions(board)}
          </select></label>
          <label>许可要求 <select id="license">
            <option value="any">any</option>

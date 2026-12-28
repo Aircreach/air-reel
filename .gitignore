@@ -19,12 +19,6 @@ examples/*/out/
 *.mp3
 *.wav
 
-# 探针中间物（报告与脚本进仓，帧/快照/音频不进）
-spike/frames/
-spike/snapshots/
-spike/tts-probe/audio/
-spike/hyperframes/
-
 # 环境与编辑器
 .env
 .env.*

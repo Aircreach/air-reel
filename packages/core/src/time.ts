@@ -18,11 +18,6 @@ export function duration(raw: number): Result<Duration> {
     ? ok(raw as Duration)
     : err({ kind: "validation", message: `Duration 必须是非负整数: ${raw}` });
 }
-export const ZERO_TICK = 0 as Tick;
-export const addTick = (t: Tick, d: Duration): Tick => (t + d) as Tick;
-export const subTick = (a: Tick, b: Tick): Duration => Math.max(0, a - b) as Duration;
-export const cmpTick = (a: Tick, b: Tick): number => a - b;
-
 /** 有理帧率 {num, den}，构造时约分。 */
 export interface FrameRate {
   readonly num: number;
@@ -44,11 +39,7 @@ export const ticksPerFrame = (rate: FrameRate): Duration =>
   ((TICKS_PER_SECOND * rate.den) / rate.num) as Duration;
 export const frameToTick = (frame: number, rate: FrameRate): Tick =>
   (frame * ticksPerFrame(rate)) as Tick;
-/** 向下量化到帧网格（唯一允许的帧量化）。 */
-export const quantizeDownToFrame = (t: Tick, rate: FrameRate): Tick => {
-  const per = ticksPerFrame(rate);
-  return (Math.floor(t / per) * per) as Tick;
-};
+/** 向上量化到帧网格（配音主时钟对齐用）。 */
 export const quantizeUpToFrame = (t: Tick, rate: FrameRate): Tick => {
   const per = ticksPerFrame(rate);
   return (Math.ceil(t / per) * per) as Tick;
@@ -74,9 +65,6 @@ export function samplesToTick(samples: SampleCount, rate: SampleRate): AudioQuan
     sampleRate: rate,
   };
 }
-export function tickToSamples(t: Tick, rate: SampleRate): SampleCount {
-  return Math.round((t * rate) / TICKS_PER_SECOND) as SampleCount;
-}
 export function sampleRate(raw: number): Result<SampleRate> {
   return Number.isInteger(raw) && raw > 0
     ? ok(raw as SampleRate)
@@ -98,7 +86,6 @@ export function interval(start: Tick, end: Tick): Result<Interval> {
     ? ok({ start, end })
     : err({ kind: "validation", message: `区间终点早于起点: [${start}, ${end})` });
 }
-export const intervalLength = (i: Interval): Duration => (i.end - i.start) as Duration;
 export const intervalContains = (i: Interval, t: Tick): boolean => t >= i.start && t < i.end;
 export function intervalIntersect(a: Interval, b: Interval): Interval | null {
   const start = Math.max(a.start, b.start) as Tick;
@@ -120,17 +107,4 @@ export function intervalSubtract(a: Interval, b: Interval): readonly Interval[] 
   if (cut.start > a.start) out.push({ start: a.start, end: cut.start });
   if (cut.end < a.end) out.push({ start: cut.end, end: a.end });
   return out;
-}
-/** 吸附：把 t 吸到最近的候选点（容差内），否则原样返回。 */
-export function snap(t: Tick, candidates: readonly Tick[], tolerance: Duration): Tick {
-  let best: Tick = t;
-  let bestDist = tolerance + 1;
-  for (const c of candidates) {
-    const dist = Math.abs(c - t);
-    if (dist <= tolerance && dist < bestDist) {
-      best = c;
-      bestDist = dist;
-    }
-  }
-  return best;
 }

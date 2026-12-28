@@ -83,7 +83,7 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
       layout: { ...layout },
       subtitleSafeArea: { ...spec.value.subtitle },
       // 视觉镜头由 FFmpeg 解释、代码镜头由协商 Provider 解释，载荷如实标注。
-      providerId: clip.scene.visualAsset ? "ffmpeg-visual" : providerId,
+      providerId: clip.scene.visualAsset ? "ffmpeg" : providerId,
       // 解释器版本指纹：视觉镜头认 ffmpeg，代码镜头认 Provider 汇总指纹。
       interpreterVersion: clip.scene.visualAsset ? ffmpegVersion : providerFingerprint,
       seed: state.meta.seed,

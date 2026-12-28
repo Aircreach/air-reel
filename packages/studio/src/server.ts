@@ -26,13 +26,15 @@ import {
   type ExplainerScript,
   type RecipeStage,
 } from "@aircreach/air-reel-recipes";
-import { buildStoryboard } from "./model.js";
+import { buildStoryboard, type RenderChannel } from "./model.js";
 import { renderStudioPage } from "./ui.js";
 
 export interface StudioDeps {
   readonly store: FileStore;
   readonly bus: CommandBus;
   readonly service: AirReelService;
+  /** 渲染通道列表：组合根从 Provider 注册表派生注入（ADR-016）。 */
+  readonly channels: readonly RenderChannel[];
   /** 配方端口：组合根注入（TTS/渲染组装），缺省时配方入口如实报错。 */
   readonly runRecipe?: (
     script: ExplainerScript,

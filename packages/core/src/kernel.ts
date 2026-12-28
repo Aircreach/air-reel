@@ -32,7 +32,6 @@ export const parseProjectId = (raw: unknown): Result<ProjectId> => parseId(raw, 
 export const parseLayerId = (raw: unknown): Result<LayerId> => parseId(raw, "LayerId");
 export const parseCommandId = (raw: unknown): Result<CommandId> => parseId(raw, "CommandId");
 export const parseProposalId = (raw: unknown): Result<ProposalId> => parseId(raw, "ProposalId");
-export const parseActionId = (raw: unknown): Result<ActionId> => parseId(raw, "ActionId");
 export const parseSeed = (raw: unknown): Result<Seed> => parseId(raw, "Seed");
 export function parseAssetHash(raw: unknown): Result<AssetHash> {
   if (typeof raw !== "string" || !HASH_PATTERN.test(raw)) {
@@ -56,17 +55,6 @@ export type Result<T, E = CoreError> =
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const err = <T>(error: CoreError): Result<T> => ({ ok: false, error });
-
-export function mapResult<T, U>(r: Result<T>, f: (v: T) => U): Result<U> {
-  return r.ok ? ok(f(r.value)) : r;
-}
-export function flatMapResult<T, U>(r: Result<T>, f: (v: T) => Result<U>): Result<U> {
-  return r.ok ? f(r.value) : r;
-}
-/** 穷尽断言：新增联合变体时编译器逼改所有处理点。 */
-export function assertNever(x: never): never {
-  throw new Error(`unreachable: ${JSON.stringify(x)}`);
-}
 
 /** 规范 JSON 值：只允许整数数值，浮点进不了规范编码（消灭哈希漂移）。 */
 export type JsonValue =

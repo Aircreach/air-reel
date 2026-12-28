@@ -62,23 +62,18 @@ import {
   type FileStore,
   type RenderOutcome,
 } from "@aircreach/air-reel-platform";
+import { hyperframesProvider } from "@aircreach/air-reel-providers-hyperframes";
+import { remotionProvider } from "@aircreach/air-reel-providers-remotion";
 import {
-  hyperframesProvider,
-  renderScene as renderHyperframesScene,
-} from "@aircreach/air-reel-providers-hyperframes";
-import {
-  remotionProvider,
-  renderScene as renderRemotionScene,
-} from "@aircreach/air-reel-providers-remotion";
-import {
+  ffmpegProvider,
   ffmpegVersion,
   loudnormNormalize,
   measureLoudness,
   probe,
   probeDurationSeconds,
-  renderVisualScene,
   runFfmpeg,
-} from "./ffmpeg.js";
+} from "@aircreach/air-reel-providers-ffmpeg";
+import type { RenderChannel } from "@aircreach/air-reel-studio";
 
 export interface RenderProjectResult extends RenderOutcome {
   readonly qaPath: string;
@@ -203,37 +198,41 @@ const renderPolicy = {
     (provider.caps.license.class === "permissive" ? 0 : 1_000_000_000),
 };
 
-/** 代码镜头解释器注册表：组合根唯一组装点，新 Provider 在此加一行。 */
-const codeSceneRenderers: Readonly<
-  Record<
-    string,
-    {
-      readonly contract: ProviderContract;
-      readonly render: (
-        input: CodeSceneInput,
-        options: { readonly workDir: string; readonly signal?: AbortSignal },
-      ) => Promise<Result<Uint8Array>>;
-    }
-  >
+/**
+ * 代码镜头 Provider 注册表（组合根唯一组装点，ADR-016）：只注册
+ * contract 列表，执行经契约 execute 口；新 Provider 在此加一行。
+ */
+const codeSceneProviders: readonly ProviderContract[] = [
+  hyperframesProvider,
+  remotionProvider,
+];
+
+/** 视觉镜头 Provider 注册表：同上，visual-scene 变体经同一协商管线。 */
+const visualSceneProviders: readonly ProviderContract[] = [ffmpegProvider];
+
+/**
+ * Studio 通道列表（注册表驱动，ADR-016）：id 从注册 contract 派生，
+ * 显示名/短许可说明是组合根的呈现命名（新通道未登记呈现名时回退
+ * id + contract 许可 note，自动出现在 Studio，不改 studio 代码）。
+ * studio 包只收数据，不 import providers-*。
+ */
+const channelPresentation: Readonly<
+  Record<string, { readonly label: string; readonly licenseNote: string }>
 > = {
-  [hyperframesProvider.id]: {
-    contract: hyperframesProvider,
-    render: (input, options) => renderHyperframesScene(input, options),
-  },
-  [remotionProvider.id]: {
-    contract: remotionProvider,
-    render: (input, options) =>
-      renderRemotionScene(input, {
-        workDir: options.workDir,
-        // bundle 缓存跨 job 共享（workDir 已按 job 隔离，bundle 不随 job 走）。
-        bundleDir: join(options.workDir, "..", "..", "_remotion-bundle"),
-        ...(process.env["AIR_REEL_CHROME_EXECUTABLE"]
-          ? { browserExecutable: process.env["AIR_REEL_CHROME_EXECUTABLE"] }
-          : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-      }),
+  hyperframes: { label: "HyperFrames", licenseNote: "Apache-2.0" },
+  remotion: {
+    label: "Remotion",
+    licenseNote: "受限许可：个人/≤3人/非营利免费",
   },
 };
+export const studioRenderChannels: readonly RenderChannel[] = codeSceneProviders.map(
+  (provider) => ({
+    id: provider.id,
+    label: channelPresentation[provider.id]?.label ?? provider.id,
+    licenseNote:
+      channelPresentation[provider.id]?.licenseNote ?? provider.caps.license.note,
+  }),
+);
 
 export async function measureProject(
   bus: CommandBus,
@@ -463,9 +462,10 @@ export async function renderProject(
   }
   const lockedProviderId = lock.value ?? options.providerId ?? null;
 
+  // 注册即运行时校验契约形状（validateProviderContract），坏契约不进管线。
   const registry = new ProviderRegistry();
-  for (const entry of Object.values(codeSceneRenderers)) {
-    const registered = registry.register(entry.contract);
+  for (const provider of [...codeSceneProviders, ...visualSceneProviders]) {
+    const registered = registry.register(provider);
     if (!registered.ok) return registered;
   }
   if (timeline.value.clips.length > MAX_SCENES_PER_RENDER) {
@@ -485,7 +485,7 @@ export async function renderProject(
     rightsRequirement,
     licenseRequirement,
   };
-  const negotiation = negotiate(request, registry.list(), renderPolicy);
+  const negotiation = negotiate(request, codeSceneProviders, renderPolicy);
   let feasible = negotiation.feasible;
   if (lockedProviderId) {
     feasible = feasible.filter((p) => p.id === lockedProviderId);
@@ -509,8 +509,36 @@ export async function renderProject(
         negotiation.rejected.map((r) => `${r.provider.id}(${r.reason})`).join("; "),
     });
   }
+  // 视觉镜头同一协商管线（ADR-016）：素材权利已由渲染硬门逐项查
+  // （checkRenderGate），故协商 rightsRequirement=any 不重复误杀；
+  // licenseRequirement 透传——permissive-only 时 copyleft 的 ffmpeg
+  // 通道被硬过滤，含视觉镜头的项目明确拒绝，不静默改走别的实现。
+  const visualRequest = {
+    mediaKind: "visual-scene" as const,
+    width: spec.value.canvas.width,
+    height: spec.value.canvas.height,
+    durationTicks: timeline.value.totalDuration,
+    rightsRequirement: "any" as const,
+    licenseRequirement,
+  };
+  const visualNegotiation = negotiate(visualRequest, visualSceneProviders, renderPolicy);
+  const feasibleVisual = visualNegotiation.feasible;
+  const hasVisualScene = timeline.value.clips.some((clip) => clip.scene.visualAsset);
+  if (hasVisualScene && feasibleVisual.length === 0) {
+    return err({
+      kind: "provider",
+      message:
+        `拒绝渲染：项目含视觉镜头但无可行 visual-scene Provider` +
+        `（licenseRequirement=${licenseRequirement}）: ` +
+        visualNegotiation.rejected
+          .map((r) => `${r.provider.id}(${r.reason})`)
+          .join("; ") +
+        `；出路：以 licenseRequirement=any 渲染，或移除视觉素材改用代码镜头`,
+    });
+  }
   const host = new PluginHost();
-  for (const provider of feasible) {
+  // 能力最小发放：只发 Provider 声明的 capabilities 本身，不全量发放。
+  for (const provider of [...feasible, ...feasibleVisual]) {
     host.grant(provider.id, [...provider.capabilities]);
     const context = host.contextFor(provider);
     if (!context.ok) return context;
@@ -577,45 +605,63 @@ export async function renderProject(
       let silentBytes: Uint8Array;
       let actualProviderId = chosen.id;
       if (scene.visualAsset && scene.visualKind) {
-        actualProviderId = "ffmpeg-visual";
         const hash = parseAssetHash(scene.visualAsset);
         if (!hash.ok) return hash;
-        const rendered = await renderVisualScene(
+        // 视觉镜头经同一协商/降级管线调契约 execute（ADR-016），
+        // 不直调 Provider 内部函数；账本 id 用契约 id。
+        const outcome = await executeWithFallback(
+          { ...visualRequest, durationTicks: scene.durationTicks },
           {
-            assetPath: store.blobPath(hash.value),
-            visualKind: scene.visualKind,
-            subtitle: scene.subtitle,
-            durationTicks: scene.durationTicks,
-            width: payload.canvas.width,
-            height: payload.canvas.height,
-            fpsNum: payload.canvas.frameRate.num,
-            fpsDen: payload.canvas.frameRate.den,
-            workDir,
-            sceneId: scene.id,
-            subtitleFontPx: payload.layout.subtitleFontPx,
-            subtitleBottomPx: payload.layout.subtitleBottomPx,
+            kind: "visual-scene",
+            input: {
+              assetPath: store.blobPath(hash.value),
+              visualKind: scene.visualKind,
+              subtitle: scene.subtitle,
+              durationTicks: scene.durationTicks,
+              width: payload.canvas.width,
+              height: payload.canvas.height,
+              fpsNum: payload.canvas.frameRate.num,
+              fpsDen: payload.canvas.frameRate.den,
+              workDir,
+              sceneId: scene.id,
+              subtitleFontPx: payload.layout.subtitleFontPx,
+              subtitleBottomPx: payload.layout.subtitleBottomPx,
+              signal: ctx.signal,
+            },
           },
-          ctx.signal,
+          feasibleVisual,
+          renderPolicy,
         );
-        if (!rendered.ok) {
+        if (!outcome.ok) {
           const recorded = await recordLedger({
             actionKind: "render-scene",
-            providerId: actualProviderId,
+            providerId:
+              [...new Set(outcome.attempts.map((a) => a.providerId))].join(",") ||
+              ffmpegProvider.id,
             sceneId: scene.id,
-            estimate: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 1000 },
+            estimate: estimateCostSafe(ffmpegProvider, {
+              mediaKind: "visual-scene", sceneId: scene.id,
+              durationTicks: scene.durationTicks,
+              width: payload.canvas.width,
+              height: payload.canvas.height,
+            }).cost,
             actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
             outcome: "failed",
-            detail: rendered.error.message,
+            detail: JSON.stringify(outcome.attempts),
           });
           if (!recorded.ok) {
             return err({
               kind: "io",
-              message: `账本记录失败: ${recorded.error.message}（原始渲染失败: ${rendered.error.message}）`,
+              message: `账本记录失败: ${recorded.error.message}（原始渲染失败: ${JSON.stringify(outcome.attempts)}）`,
             });
           }
-          return rendered;
+          return err({
+            kind: "provider",
+            message: `全部 Provider 失败: ${JSON.stringify(outcome.attempts)}`,
+          });
         }
-        silentBytes = rendered.value;
+        actualProviderId = outcome.result.providerId;
+        silentBytes = outcome.result.value.bytes;
       } else {
         const input: CodeSceneInput = {
           sceneId: scene.id,
@@ -630,18 +676,9 @@ export async function renderProject(
         };
         const outcome = await executeWithFallback(
           request,
+          { kind: "code-scene", input, workDir, signal: ctx.signal },
           feasible,
           renderPolicy,
-          async (provider) => {
-            const renderer = codeSceneRenderers[provider.id];
-            if (!renderer) {
-              return { ok: false as const, error: new Error(`未知渲染 Provider: ${provider.id}`) };
-            }
-            const r = await renderer.render(input, { workDir, signal: ctx.signal });
-            return r.ok
-              ? { ok: true as const, value: r.value }
-              : { ok: false as const, error: new Error(r.error.message) };
-          },
         );
         if (!outcome.ok) {
           const recorded = await recordLedger({
@@ -671,7 +708,7 @@ export async function renderProject(
             `Provider 降级记录 ${scene.id}: ${JSON.stringify(outcome.result.attempts)}`,
           );
         }
-        silentBytes = outcome.result.value;
+        silentBytes = outcome.result.value.bytes;
       }
       const silentPath = join(workDir, `${scene.id}-silent.mp4`);
       const muxedPath = join(workDir, `${scene.id}-muxed.mp4`);
@@ -702,20 +739,19 @@ export async function renderProject(
       if (!mux.ok) return mux;
       const hash = await store.putBlob(await readFile(muxedPath));
       if (!hash.ok) return hash;
-      const estimateProvider = codeSceneRenderers[actualProviderId]?.contract ?? chosen;
+      const estimateProvider =
+        [...feasible, ...feasibleVisual].find((p) => p.id === actualProviderId) ?? chosen;
       const recorded = await recordLedger({
         actionKind: "render-scene",
         providerId: actualProviderId,
         sceneId: scene.id,
-        estimate:
-          actualProviderId === "ffmpeg-visual"
-            ? { currencyMinor: 0, quotaUnits: 0, wallClockMs: 1000 }
-            : estimateCostSafe(estimateProvider, {
-                mediaKind: "code-scene", sceneId: scene.id,
-                durationTicks: scene.durationTicks,
-                width: payload.canvas.width,
-                height: payload.canvas.height,
-              }).cost,
+        estimate: estimateCostSafe(estimateProvider, {
+          mediaKind: scene.visualAsset ? "visual-scene" : "code-scene",
+          sceneId: scene.id,
+          durationTicks: scene.durationTicks,
+          width: payload.canvas.width,
+          height: payload.canvas.height,
+        }).cost,
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
       });
@@ -773,7 +809,7 @@ export async function renderProject(
       if (!hash.ok) return hash;
       const recorded = await recordLedger({
         actionKind: "concat",
-        providerId: "ffmpeg",
+        providerId: ffmpegProvider.id,
         estimate: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 7000 },
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
@@ -798,7 +834,7 @@ export async function renderProject(
       const verdicts = judgeAll(measurements.value);
       const recorded = await recordLedger({
         actionKind: "qa",
-        providerId: "ffmpeg",
+        providerId: ffmpegProvider.id,
         estimate: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 1000 },
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
@@ -856,11 +892,11 @@ export async function renderProject(
     const cachedResult = isRecord(cachedRaw) ? cachedRaw : undefined;
     const recorded = await recordLedger({
       actionKind: action?.kind ?? "unknown",
-      // 缓存账本记实际执行者：render-scene 取缓存值，concat/qa 为 ffmpeg。
+      // 缓存账本记实际执行者：render-scene 取缓存值，concat/qa 为 ffmpeg 契约 id。
       providerId:
         action?.kind === "render-scene" && typeof cachedResult?.["providerId"] === "string"
           ? cachedResult["providerId"]
-          : "ffmpeg",
+          : ffmpegProvider.id,
       ...(typeof cachedResult?.["sceneId"] === "string"
         ? { sceneId: cachedResult["sceneId"] }
         : {}),

@@ -152,3 +152,29 @@
   Provider 只换注册与协商，项目文件不变。
 - 复审：第一个自动 API 生成 Provider 真接入时核对成本/配额口径；
   远程 worker 立项时复审履约与 runner 的关系。
+
+## ADR-016 Provider 统一执行口与架构债清偿（审计 P2-5/P3）
+- 状态：已接受（Air 2026-12-28 拍板先还架构债）
+- 背景：审计发现代码镜头/TTS 执行口在契约外（cli 私有注册表、
+  recipes NarrationPort、Provider.generate 仅生成类），每种 Provider
+  一套调用约定；service 上帝模块、cli 内藏 ffmpeg、studio 通道列表
+  硬编码、defineProvider/defineCheck 恒等门面无收益。
+- 决策：契约唯一执行口 `execute(request)`，请求/产出为判别联合
+  （code-scene / narration / generation / visual-scene），能力差异
+  只由 caps.mediaKinds + 联合变体表达；契约按履约方式判别——
+  automatic-api 必须有 execute，chat-mediated/manual-upload
+  禁止有 execute（挂起交付不假装自动，非法状态不可表示）。
+  协商/降级/成本/权利门同一管线（negotiate + executeWithFallback
+  直接调 execute，不再传 run 回调）。ffmpeg 抽 providers-ffmpeg 包
+  （visual-scene Provider + 探针/响度/拼接工具函数），cli 只做
+  组合根与命令面。service 按职责拆模块（见 docs/02），
+  AirReelService 只剩门面组装。studio 通道列表由注册表数据驱动
+  （组合根注入），ui.ts 不硬编码 Provider。恒等门面删除：
+  静态 Provider 直接写 ProviderContract 字面量，动态入表仍经
+  validateProviderContract 运行时校验（双轨保留、门面不保留）。
+- 备选：保留 generate + 各加 renderScene/synthesize 可选口
+  （否决：可选口组合爆炸、调用方到处判空）；execute 全可选
+  （否决：聊天中介假装自动）。
+- 后果：新 Provider = 一个包实现契约 + 组合根注册一行，
+  零核心改动由契约测试覆盖全部真实 Provider 证明。
+- 复审：出现第五种执行变体（音乐/字幕生成）时核对联合扩展方式。

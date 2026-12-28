@@ -63,11 +63,11 @@ curl -X POST localhost:8730/projects/dogfood/render \
         recipes    讲解配方：脚本→配音→分镜→渲染→QA（组合，端口注入）
         platform   命令总线 · 提案审批/部分接受 · store · runner · host
                               │
-        engine     compose F(t) · 动作图 plan · caps 协商（权利+许可过滤）· QA
+        engine     动作图 plan · caps 协商（权利+许可过滤）· QA · 统一 execute 契约
            ┌──────────────────┼───────────────────┐
-   providers-hyperframes  providers-remotion  providers-edge-tts（插件环）
+   providers-hyperframes  providers-remotion  providers-edge-tts  providers-ffmpeg（插件环）
         domain     项目 · 意见层 · variant 派生 · 成本账本 · 时间轴/字幕投影
-        core       tick 时间 · Signal · DAG · Schema 抽象 · 能力 · 规范编码哈希
+        core       tick 时间 · DAG · Schema 抽象 · 能力 · 规范编码哈希
 
 Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读白名单由
 边界检查执法，ADR-011）。

@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { validateProviderContract } from "@aircreach/air-reel-engine";
 import { buildChildEnv, hyperframesProvider, runProcess, sceneHtml } from "./index.js";
 
-test("契约：caps/确定性/履约方式齐全", () => {
+test("契约：caps/确定性/履约方式齐全，validate 通过，execute 变体匹配", async () => {
   assert.equal(hyperframesProvider.id, "hyperframes");
   assert.equal(hyperframesProvider.determinism, "deterministic");
   assert.equal(hyperframesProvider.fulfillment, "automatic-api");
   assert.ok(hyperframesProvider.caps.mediaKinds.includes("code-scene"));
   assert.equal(hyperframesProvider.caps.rights, "commercial-confirmed");
   assert.equal(hyperframesProvider.caps.license.class, "permissive");
+  assert.ok(validateProviderContract(hyperframesProvider).ok);
+  assert.equal(typeof hyperframesProvider.execute, "function");
+  // 异 kind 请求明确拒绝（不真渲染、不静默产出别的形状）。
+  const wrong = await hyperframesProvider.execute({ kind: "narration", text: "x" });
+  assert.equal(wrong.ok, false);
+  if (!wrong.ok) assert.match(wrong.error.message, /只支持 code-scene/);
 });
 
 test("sceneHtml：转义与 tick→秒边界量化", () => {

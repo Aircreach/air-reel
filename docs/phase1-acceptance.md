@@ -7,7 +7,7 @@
 ## 验收证据（实测，非宣称）
 - 配音探针：edge-tts 逐句 6 句，总 39.672 秒，量化镜头总时长
   39.7667 秒 = 4,772,000 tick，误差均值 15.78 ms；社区免费路线评估见
-  `spike/tts-probe/REPORT.md` §8，候选登记 docs/04。
+  原 `spike/tts-probe/REPORT.md` §8（已随探针残留删除），候选登记 docs/04。
 - 端到端：狗粮讲解视频 39.767 秒 1280×720@30，配音+字幕+代码镜头，
   `examples/dogfood/out/dogfood.mp4`；QA 五项全过（时长差 0 tick、分辨率、
   响度 -19.9 dBFS、字幕覆盖 6/6、出处 6/6），联系表同目录。

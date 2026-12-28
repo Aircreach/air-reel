@@ -9,13 +9,12 @@ import { dirname, join } from "node:path";
 import { err, hashBytes, ok, type Result } from "@aircreach/air-reel-core";
 import {
   defaultMapError,
-  defineProvider,
+  type AutomaticProviderContract,
   type CodeSceneInput,
-  type ProviderContract,
 } from "@aircreach/air-reel-engine";
 import { access } from "node:fs/promises";
 
-export const hyperframesProvider: ProviderContract = defineProvider({
+export const hyperframesProvider: AutomaticProviderContract = {
   id: "hyperframes",
   version: "hyperframes-0.10.79",
   caps: {
@@ -51,16 +50,34 @@ export const hyperframesProvider: ProviderContract = defineProvider({
     }
   },
   mapError: defaultMapError,
-});
-
-/** 代码镜头输入形状在 engine 契约（全部解释器共用，双通道可比）。 */
-export type SceneRenderInput = CodeSceneInput;
+  // 唯一执行口（ADR-016）：只处理 code-scene 变体，异 kind 明确拒绝。
+  execute: async (request) => {
+    if (request.kind !== "code-scene") {
+      return err({
+        kind: "validation",
+        message: `hyperframes 只支持 code-scene 执行请求，收到 ${request.kind}`,
+      });
+    }
+    const started = Date.now();
+    const rendered = await renderCodeScene(request.input, {
+      workDir: request.workDir,
+      ...(request.signal ? { signal: request.signal } : {}),
+    });
+    if (!rendered.ok) return rendered;
+    return ok({
+      kind: "code-scene" as const,
+      bytes: rendered.value,
+      mediaType: "video/mp4",
+      cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Math.max(0, Date.now() - started) },
+    });
+  },
+};
 
 const escapeHtml = (s: string): string =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /** 场景 HTML：同一 composition 供预览与导出（铁律 7）。 */
-export function sceneHtml(input: SceneRenderInput): string {
+export function sceneHtml(input: CodeSceneInput): string {
   const durationSeconds = (input.durationTicks / 120000).toFixed(6);
   const fps = input.fpsDen === 1 ? String(input.fpsNum) : `${input.fpsNum}/${input.fpsDen}`;
   return `<!doctype html>
@@ -116,7 +133,7 @@ function resolveGsap(): string {
   return require.resolve("gsap/dist/gsap.min.js");
 }
 
-export interface RenderSceneOptions {
+interface CodeSceneRenderOptions {
   readonly workDir: string;
   readonly signal?: AbortSignal;
   /** 子进程超时毫秒（缺省 10 分钟），可注入便于测试/组合根调参。 */
@@ -146,9 +163,9 @@ export function buildChildEnv(
 }
 
 /** 真渲染一个代码镜头，返回 MP4 字节。 */
-export async function renderScene(
-  input: SceneRenderInput,
-  options: RenderSceneOptions,
+async function renderCodeScene(
+  input: CodeSceneInput,
+  options: CodeSceneRenderOptions,
 ): Promise<Result<Uint8Array>> {
   const projectDir = join(options.workDir, `scene-${input.sceneId}`);
   const tmpDir = join(options.workDir, "tmp");
@@ -187,7 +204,7 @@ export async function renderScene(
 }
 
 /**
- * 子进程运行器（与 cli/ffmpeg 同语义，插件环不依赖 cli 故各一份）：
+ * 子进程运行器（与 providers-ffmpeg 同语义，插件环互不依赖故各一份）：
  * 已 abort 立即拒绝不启动；超时参数化；detached 进程组
  * SIGTERM→宽限→SIGKILL，孙进程（Chrome）不残留。
  */

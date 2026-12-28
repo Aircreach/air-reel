@@ -6,11 +6,10 @@ import type { ProviderContract } from "./contract.js";
 
 const DETERMINISM = ["deterministic", "seeded", "generative"];
 const FULFILLMENT = ["automatic-api", "chat-mediated", "manual-upload"];
-const MEDIA_KINDS = ["code-scene", "generated-video", "image", "narration", "music"];
+const MEDIA_KINDS = ["code-scene", "visual-scene", "generated-video", "image", "narration", "music"];
 const RIGHTS = ["commercial-confirmed", "commercial-unconfirmed", "noncommercial-only"];
 const LICENSE_CLASSES = ["permissive", "source-available-restricted", "copyleft", "proprietary"];
 const CAPABILITY_KINDS = ["fs-read", "fs-write", "net", "process", "clock", "random", "model-api"];
-const GENERATION_KINDS = ["image", "generated-video"];
 
 /** 动态 Provider 入表前校验：类型只防进程内，跨边界靠运行时（docs/03）。 */
 export function validateProviderContract(raw: unknown): Result<ProviderContract> {
@@ -62,17 +61,15 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
   if (typeof p["estimateCost"] !== "function") return bad("estimateCost");
   if (typeof p["healthCheck"] !== "function") return bad("healthCheck");
   if (typeof p["mapError"] !== "function") return bad("mapError");
-  if (p["generate"] !== undefined && typeof p["generate"] !== "function") return bad("generate");
-  const isGeneration = (mediaKinds as string[]).some((k) => GENERATION_KINDS.includes(k));
-  if (p["fulfillment"] !== "automatic-api" && p["generate"] !== undefined) {
-    // 聊天中介/人工上传靠请求单挂起交付，声明 generate 即假装自动（ADR-015）。
-    return bad("generate（chat-mediated/manual-upload 不得声明 generate）");
+  // 零兼容（ADR-016）：旧 generate 执行口字段出现即拒绝，不静默忽略。
+  if ("generate" in p) return bad("generate（旧执行口已删除，改用 execute 判别联合）");
+  // 履约判别与类型层同一规则（ADR-016）：automatic 必须有 execute，
+  // chat-mediated/manual-upload 禁止有 execute（挂起交付不假装自动）。
+  if (p["fulfillment"] === "automatic-api" && typeof p["execute"] !== "function") {
+    return bad("execute（automatic-api 必须声明 execute 唯一执行口）");
   }
-  if (p["fulfillment"] === "automatic-api" && isGeneration && p["generate"] === undefined) {
-    return bad("generate（automatic-api 生成类必须声明 generate 执行口）");
-  }
-  if (p["fulfillment"] === "automatic-api" && p["generate"] !== undefined && !isGeneration) {
-    return bad("generate（非生成类 Provider 不许声明生成执行口）");
+  if (p["fulfillment"] !== "automatic-api" && p["execute"] !== undefined) {
+    return bad("execute（chat-mediated/manual-upload 不得声明 execute）");
   }
   return ok(raw as ProviderContract);
 }

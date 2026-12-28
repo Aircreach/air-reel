@@ -3,15 +3,19 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ok, parseProjectId } from "@aircreach/air-reel-core";
-import { defaultMapError, defineProvider } from "@aircreach/air-reel-engine";
+import { err, ok, parseProjectId } from "@aircreach/air-reel-core";
+import {
+  defaultMapError,
+  type AutomaticProviderContract,
+  type SuspendedProviderContract,
+} from "@aircreach/air-reel-engine";
 import { AirReelService, CommandBus, FileStore } from "@aircreach/air-reel-platform";
 import {
   continueGeneratedRecipe, readContainedRecipeFile, runExplainerRecipe,
-  runGeneratedRecipe, type ExplainerPorts, type GeneratedPorts, type GeneratedScript,
+  runGeneratedRecipe, type GeneratedPorts, type GeneratedScript,
 } from "./index.js";
 
-const fakeChat = defineProvider({
+const fakeChat: SuspendedProviderContract = {
   id: "fake-chat-gen",
   version: "test-1",
   caps: {
@@ -23,38 +27,42 @@ const fakeChat = defineProvider({
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
   healthCheck: async () => ({ kind: "healthy" as const }),
   mapError: defaultMapError,
-});
+};
 
-const narrationPort = (synthesize?: ExplainerPorts["narration"]["synthesize"]) => ({
-  contract: defineProvider({
-    id: "fake-tts",
-    version: "test-1",
-    caps: {
-      mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
-      rights: "commercial-confirmed",
-      license: { class: "permissive", note: "test" },
-    },
-    capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
-    estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
-    healthCheck: async () => ({ kind: "healthy" as const }),
-    mapError: defaultMapError,
-  }),
-  synthesize: synthesize ?? (async (text: string) => ok({
-    audio: new TextEncoder().encode(`audio:${text}`),
-    mediaType: "audio/mpeg",
-    wordBoundaries: [{ text, offsetTicks: 0, durationTicks: 120000 }],
-    attempts: 1,
-    cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
-    provenance: {
-      source: "fake-tts", license: "test", rights: "commercial-confirmed" as const,
-      generator: "fake-tts",
-      cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
-    },
-  })),
+const narrationProvider = (
+  execute?: AutomaticProviderContract["execute"],
+): AutomaticProviderContract => ({
+  id: "fake-tts",
+  version: "test-1",
+  caps: {
+    mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
+    rights: "commercial-confirmed",
+    license: { class: "permissive", note: "test" },
+  },
+  capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
+  estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
+  healthCheck: async () => ({ kind: "healthy" as const }),
+  mapError: defaultMapError,
+  execute: execute ?? (async (request) =>
+    request.kind !== "narration"
+      ? err({ kind: "validation", message: `fake-tts 只支持 narration，收到 ${request.kind}` })
+      : ok({
+          kind: "narration" as const,
+          bytes: new TextEncoder().encode(`audio:${request.text}`),
+          mediaType: "audio/mpeg",
+          wordBoundaries: [{ text: request.text, offsetTicks: 0, durationTicks: 120000 }],
+          attempts: 1,
+          cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
+          provenance: {
+            source: "fake-tts", license: "test", rights: "commercial-confirmed" as const,
+            generator: "fake-tts",
+            cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
+          },
+        })),
 });
 
 const ports = (root: string, extra: Partial<GeneratedPorts> = {}): GeneratedPorts => ({
-  narration: narrationPort(),
+  narration: narrationProvider(),
   render: async (_id, outputName, options) => ok({
     outputPath: join(root, outputName), qaPass: true,
     qaVerdicts: { pass: true, verdicts: [] },
@@ -208,12 +216,16 @@ test("账本 append 失败上抛：生成/讲解配方不忽略", async () => {
   const root = await mkdtemp(join(tmpdir(), "air-reel-audit2-ledger-"));
   try {
     // 合成时把 ledger.jsonl 换成目录，append 必失败
-    const sabotage = (projectId: string) => narrationPort(async (text) => {
+    const sabotage = (projectId: string) => narrationProvider(async (request) => {
       const ledgerPath = join(root, "projects", projectId, "ledger.jsonl");
       await rm(ledgerPath, { force: true });
       await mkdir(ledgerPath, { recursive: true });
+      if (request.kind !== "narration") {
+        return err({ kind: "validation", message: "fake-tts 只支持 narration" });
+      }
       return ok({
-        audio: new TextEncoder().encode(`audio:${text}`),
+        kind: "narration" as const,
+        bytes: new TextEncoder().encode(`audio:${request.text}`),
         mediaType: "audio/mpeg", wordBoundaries: [], attempts: 1,
         cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
         provenance: {

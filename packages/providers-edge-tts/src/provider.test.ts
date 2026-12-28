@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { validateProviderContract } from "@aircreach/air-reel-engine";
 import {
   EdgeTtsError,
   classifyError,
   createEdgeTtsProvider,
-  edgeTtsProvenance,
   escapeSsmlText,
   parseBoundaries,
   validateMp3Audio,
@@ -31,27 +31,40 @@ const mp3Frame = (): Uint8Array => {
   return frame;
 };
 
-test("契约：caps 权利显式声明/确定性/履约/成本向量", async () => {
+test("契约：caps 权利显式声明/确定性/履约/成本向量，validate 通过", async () => {
   const { transport } = fakeTransport(async () => ({
     audio: mp3Frame(),
     boundaries: [],
   }));
   const provider = createEdgeTtsProvider({ transport, sleep: noSleep });
-  assert.equal(provider.contract.id, "edge-tts");
-  assert.equal(provider.contract.caps.rights, "commercial-unconfirmed");
-  assert.ok(provider.contract.caps.mediaKinds.includes("narration"));
-  assert.equal(provider.contract.determinism, "generative");
-  assert.equal(provider.contract.fulfillment, "automatic-api");
-  assert.deepEqual(provider.contract.capabilities, ["net"]);
-  const cost = provider.contract.estimateCost({ mediaKind: "narration", text: "你好世界" });
+  assert.equal(provider.id, "edge-tts");
+  assert.equal(provider.caps.rights, "commercial-unconfirmed");
+  assert.ok(provider.caps.mediaKinds.includes("narration"));
+  assert.equal(provider.determinism, "generative");
+  assert.equal(provider.fulfillment, "automatic-api");
+  assert.deepEqual(provider.capabilities, ["net"]);
+  const cost = provider.estimateCost({ mediaKind: "narration", text: "你好世界" });
   assert.equal(cost.currencyMinor, 0);
   assert.equal(cost.quotaUnits, 4);
   assert.ok(cost.wallClockMs > 0);
-  const health = await provider.contract.healthCheck();
+  const health = await provider.healthCheck();
   assert.equal(health.kind, "healthy");
-  const mapped = provider.contract.mapError(new Error("429 too many requests"));
+  const mapped = provider.mapError(new Error("429 too many requests"));
   assert.equal(mapped.kind, "provider");
   assert.match(mapped.message, /rate-limited/);
+  assert.ok(validateProviderContract(provider).ok);
+  assert.equal(typeof provider.execute, "function");
+  // 异 kind 请求明确拒绝。
+  const wrong = await provider.execute({
+    kind: "visual-scene",
+    input: {
+      assetPath: "/tmp/a.png", visualKind: "image", subtitle: "s",
+      durationTicks: 120000, width: 1280, height: 720, fpsNum: 30, fpsDen: 1,
+      workDir: "/tmp", sceneId: "s1", subtitleFontPx: 34, subtitleBottomPx: 52,
+    },
+  });
+  assert.equal(wrong.ok, false);
+  if (!wrong.ok) assert.match(wrong.error.message, /只支持 narration/);
 });
 
 test("合成：假传输成功、成本与出处、词边界 tick 量化", async () => {
@@ -79,16 +92,19 @@ test("合成：假传输成功、成本与出处、词边界 tick 量化", async
     },
   };
   const provider = createEdgeTtsProvider({ transport, sleep: noSleep, now: () => 1000 });
-  const result = await provider.synthesize({ text: "你好" });
+  const result = await provider.execute({ kind: "narration", text: "你好" });
   assert.ok(result.ok);
+  assert.equal(result.value.kind, "narration");
+  if (result.value.kind !== "narration") return;
   assert.equal(result.value.attempts, 1);
-  assert.equal(result.value.boundaries.length, 1);
-  assert.equal(result.value.boundaries[0]?.offsetTicks, 12000); // 0.1s * 120000
+  assert.equal(result.value.wordBoundaries.length, 1);
+  assert.equal(result.value.wordBoundaries[0]?.offsetTicks, 12000); // 0.1s * 120000
   assert.equal(result.value.cost.quotaUnits, 2);
-  const provenance = edgeTtsProvenance(result.value, "你好");
-  assert.match(provenance.license, /commercial-unconfirmed/);
-  assert.equal(provenance.rights, "unconfirmed");
-  assert.equal(provenance.params["voice"], "zh-CN-XiaoxiaoNeural");
+  // 出处在 execute 内组装：权利/音色/提示词齐全，调用方不拼。
+  assert.match(result.value.provenance.license, /commercial-unconfirmed/);
+  assert.equal(result.value.provenance.rights, "unconfirmed");
+  assert.equal(result.value.provenance.params?.["voice"], "zh-CN-XiaoxiaoNeural");
+  assert.equal(result.value.provenance.prompt, "你好");
 });
 
 test("重试：可重试错误退避后成功；不可重试立即失败", async () => {
@@ -105,8 +121,10 @@ test("重试：可重试错误退避后成功；不可重试立即失败", async
       delays.push(ms);
     },
   });
-  const result = await provider.synthesize({ text: "重试测试" });
+  const result = await provider.execute({ kind: "narration", text: "重试测试" });
   assert.ok(result.ok);
+  assert.equal(result.value.kind, "narration");
+  if (result.value.kind !== "narration") return;
   assert.equal(result.value.attempts, 3);
   assert.deepEqual(delays, [100, 200]);
 
@@ -118,7 +136,7 @@ test("重试：可重试错误退避后成功；不可重试立即失败", async
     maxAttempts: 3,
     sleep: noSleep,
   });
-  const failed = await provider2.synthesize({ text: "禁止" });
+  const failed = await provider2.execute({ kind: "narration", text: "禁止" });
   assert.equal(failed.ok, false);
   assert.equal(forbidden.calls(), 1);
   if (!failed.ok) assert.match(failed.error.message, /\[auth\]/);
@@ -170,7 +188,7 @@ test("合成：截断音频拒绝并重试，耗尽后失败不交付", async ()
     maxAttempts: 2,
     sleep: noSleep,
   });
-  const result = await provider.synthesize({ text: "截断测试" });
+  const result = await provider.execute({ kind: "narration", text: "截断测试" });
   assert.equal(result.ok, false);
   assert.equal(truncated.calls(), 2);
   if (!result.ok) assert.match(result.error.message, /音频不完整/);

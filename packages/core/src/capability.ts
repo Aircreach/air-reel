@@ -1,4 +1,4 @@
-// capability：能力类型与组合代数（并/交/收窄）。发放与执行归 L3 host。
+// capability：能力类型与集合判定（覆盖/缺失）。发放与执行归 L3 host。
 // 【炫技标注】能力凭证品牌化且构造只经 host 发放路径，
 // 消灭环境权限（ambient authority）与凭证伪造。
 import type { Brand } from "./kernel.js";
@@ -18,13 +18,6 @@ export type Capability = Brand<CapabilityKind, "Capability">;
 /** 能力集合代数。 */
 export type CapabilitySet = ReadonlySet<CapabilityKind>;
 export const capSet = (...kinds: readonly CapabilityKind[]): CapabilitySet => new Set(kinds);
-export const capUnion = (a: CapabilitySet, b: CapabilitySet): CapabilitySet =>
-  new Set([...a, ...b]);
-export const capIntersect = (a: CapabilitySet, b: CapabilitySet): CapabilitySet =>
-  new Set([...a].filter((k) => b.has(k)));
-/** 收窄：只保留 allowed 内的能力（最小权限）。 */
-export const capNarrow = (a: CapabilitySet, allowed: CapabilitySet): CapabilitySet =>
-  capIntersect(a, allowed);
 export const capCovers = (granted: CapabilitySet, needed: CapabilitySet): boolean =>
   [...needed].every((k) => granted.has(k));
 export const capMissing = (granted: CapabilitySet, needed: CapabilitySet): readonly CapabilityKind[] =>

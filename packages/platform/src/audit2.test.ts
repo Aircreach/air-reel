@@ -7,14 +7,14 @@ import { test } from "node:test";
 import {
   frameRate, ok, parseLayerId, parseProjectId, parseSeed, type JsonValue, type ProjectId,
 } from "@aircreach/air-reel-core";
-import { defaultMapError, defineProvider } from "@aircreach/air-reel-engine";
+import { defaultMapError, type SuspendedProviderContract } from "@aircreach/air-reel-engine";
 import { CommandBus } from "./bus.js";
 import { HTTP_READ_ROUTES, HTTP_WRITE_ROUTES, startHttpServer } from "./http.js";
 import { AirReelService, type ServicePorts } from "./service.js";
 import { FileStore } from "./store.js";
 import { findTool, toolDefs } from "./tools.js";
 
-const fakeChat = defineProvider({
+const fakeChat: SuspendedProviderContract = {
   id: "fake-chat-gen",
   version: "test-1",
   caps: {
@@ -26,7 +26,7 @@ const fakeChat = defineProvider({
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 700 }),
   healthCheck: async () => ({ kind: "healthy" as const }),
   mapError: defaultMapError,
-});
+};
 
 interface Setup {
   readonly root: string;

@@ -25,11 +25,8 @@ import {
   stateHash,
   type AssetRights,
   type Command,
-  type CostVector,
   type Layer,
-  type NarrationWord,
   type ProjectMeta,
-  type Provenance,
 } from "@aircreach/air-reel-domain";
 import {
   MAX_SCENES_PER_RENDER,
@@ -37,8 +34,9 @@ import {
   cheapestPolicy,
   estimateCostSafe,
   executeWithFallback,
+  type AutomaticProviderContract,
   type LicenseRequirement,
-  type ProviderContract,
+  type ProviderExecutionOutputFor,
   type RightsRequirement,
 } from "@aircreach/air-reel-engine";
 import {
@@ -301,19 +299,8 @@ export function parseExplainerScript(raw: unknown): Result<ExplainerScript> {
 }
 
 // ---- 端口（组合根注入具体 Provider/渲染管线）----
-export interface NarrationSynthesis {
-  readonly audio: Uint8Array;
-  readonly mediaType: string;
-  /** 词级边界实数据（tick 偏移），随场景意见保存供 Transcript 对齐。 */
-  readonly wordBoundaries: readonly NarrationWord[];
-  readonly attempts: number;
-  readonly cost: CostVector;
-  readonly provenance: Provenance;
-}
-export interface NarrationPort {
-  readonly contract: ProviderContract;
-  readonly synthesize: (text: string) => Promise<Result<NarrationSynthesis>>;
-}
+// 配音端口即契约本身（ADR-016）：automatic Provider 的 execute
+// narration 变体产出字节/词界/成本/出处，配方不再自带合成形状。
 export interface RecipeRenderOptions {
   readonly variant: string | null;
   readonly providerId?: string;
@@ -327,7 +314,7 @@ export interface RecipeRenderOptions {
   }) => void;
 }
 export interface ExplainerPorts {
-  readonly narration: NarrationPort;
+  readonly narration: AutomaticProviderContract;
   readonly render: (
     projectId: ProjectId,
     outputName: string,
@@ -468,11 +455,11 @@ export async function runExplainerRecipe(
 
   // 配音协商：权利/许可要求进硬过滤，失败降级留痕（机制与渲染同一套）。
   const registry = new ProviderRegistry();
-  const registered = registry.register(ports.narration.contract);
+  const registered = registry.register(ports.narration);
   if (!registered.ok) return registered;
   const host = new PluginHost();
-  host.grant(ports.narration.contract.id, [...ports.narration.contract.capabilities]);
-  const context = host.contextFor(ports.narration.contract);
+  host.grant(ports.narration.id, [...ports.narration.capabilities]);
+  const context = host.contextFor(ports.narration);
   if (!context.ok) return context;
   const rightsRequirement: RightsRequirement = script.rightsRequirement ?? "any";
   const licenseRequirement: LicenseRequirement = script.licenseRequirement ?? "any";
@@ -480,7 +467,7 @@ export async function runExplainerRecipe(
   const baseDir = options.baseDir ?? process.cwd();
 
   stage("narration", `${script.scenes.length} 句配音（主时钟）`);
-  const syntheses: (NarrationSynthesis | null)[] = script.scenes.map(() => null);
+  const syntheses: (ProviderExecutionOutputFor<"narration"> | null)[] = script.scenes.map(() => null);
   let cursor = 0;
   let synthError: Result<never> | null = null;
   const worker = async (): Promise<void> => {
@@ -491,7 +478,7 @@ export async function runExplainerRecipe(
       }
       const index = cursor++;
       const scene = script.scenes[index] as ExplainerScene;
-      const estimateResult = estimateCostSafe(ports.narration.contract, {
+      const estimateResult = estimateCostSafe(ports.narration, {
         mediaKind: "narration", text: scene.narration, sceneId: scene.id,
       });
       const estimate = estimateResult.cost;
@@ -501,23 +488,15 @@ export async function runExplainerRecipe(
           mediaKind: "narration", width: 0, height: 0, text: scene.narration,
           rightsRequirement, licenseRequirement,
         },
+        { kind: "narration", text: scene.narration },
         registry.list(),
         cheapestPolicy,
-        async (provider) => {
-          if (provider.id !== ports.narration.contract.id) {
-            return { ok: false as const, error: new Error(`未知配音 Provider: ${provider.id}`) };
-          }
-          const r = await ports.narration.synthesize(scene.narration);
-          return r.ok
-            ? { ok: true as const, value: r.value }
-            : { ok: false as const, error: new Error(r.error.message) };
-        },
       );
       if (!outcome.ok) {
         const appended = await store.appendLedger(meta.id, {
           id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
           actionKind: "narration",
-          providerId: ports.narration.contract.id,
+          providerId: ports.narration.id,
           sceneId: scene.id,
           estimate,
           actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Math.max(0, now() - started) },
@@ -562,13 +541,13 @@ export async function runExplainerRecipe(
   const reportScenes: ExplainerReport["scenes"][number][] = [];
   let totalDurationTicks = 0;
   for (const [index, scene] of script.scenes.entries()) {
-    const synthesis = syntheses[index] as NarrationSynthesis;
-    const narrationHash = await store.putBlob(synthesis.audio);
+    const synthesis = syntheses[index] as ProviderExecutionOutputFor<"narration">;
+    const narrationHash = await store.putBlob(synthesis.bytes);
     if (!narrationHash.ok) return narrationHash;
     const registeredAsset = await bus.registerAsset(meta.id, {
       hash: narrationHash.value,
       mediaType: synthesis.mediaType,
-      byteLength: synthesis.audio.length,
+      byteLength: synthesis.bytes.length,
       provenance: synthesis.provenance,
     });
     if (!registeredAsset.ok) return registeredAsset;
@@ -734,7 +713,7 @@ export async function runExplainerRecipe(
     project: meta.id,
     revision,
     stateHash: stateHash(state.value),
-    narrationProvider: ports.narration.contract.id,
+    narrationProvider: ports.narration.id,
     rightsRequirement,
     licenseRequirement,
     totalDurationTicks,

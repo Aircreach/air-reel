@@ -1,0 +1,19 @@
+{
+  "dependencies": {
+    "@aircreach/air-reel-core": "workspace:*",
+    "@aircreach/air-reel-engine": "workspace:*"
+  },
+  "exports": {
+    ".": {
+      "default": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "name": "@aircreach/air-reel-providers-ffmpeg",
+  "private": true,
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0"
+}

@@ -1,20 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { frameRate, parseLayerId, parseProjectId, parseSeed, type Tick } from "@aircreach/air-reel-core";
+import { err, frameRate, ok, parseLayerId, parseProjectId, parseSeed } from "@aircreach/air-reel-core";
 import { foldLog, type Command, type Layer, type ProjectMeta } from "@aircreach/air-reel-domain";
 import {
   ProviderRegistry,
   changedActions,
   cheapestPolicy,
-  composeAt,
   defaultMapError,
-  defineProvider,
   executeWithFallback,
   judgeAll,
   negotiate,
   planProject,
   validateProviderContract,
+  type AutomaticProviderContract,
 } from "./index.js";
+
+// negotiate-only 假件的 execute 占位：被直调即明确失败，不假装产出。
+const notExecuted: AutomaticProviderContract["execute"] = async () =>
+  err({ kind: "provider", message: "negotiate-only fake 不执行" });
+const narrationExecute = (id: string): AutomaticProviderContract["execute"] =>
+  async (request) =>
+    request.kind !== "narration"
+      ? err({ kind: "validation", message: `${id} 只支持 narration` })
+      : ok({
+          kind: "narration" as const,
+          bytes: new TextEncoder().encode(`audio-by-${id}`),
+          mediaType: "audio/mpeg",
+          wordBoundaries: [{ text: request.text, offsetTicks: 0, durationTicks: 120000 }],
+          attempts: 1,
+          cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 100 },
+          provenance: {
+            source: id, license: "test", rights: "commercial-confirmed" as const,
+            generator: id, prompt: request.text,
+            cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 100 },
+          },
+        });
 
 const stateWith = (subtitle2: string) => {
   const id = parseProjectId("demo");
@@ -45,14 +65,6 @@ const stateWith = (subtitle2: string) => {
   return state.value;
 };
 
-test("compose：同一 F 求值场景与字幕", () => {
-  const frame = composeAt(stateWith("字幕二"), 700000 as Tick);
-  assert.ok(frame.ok);
-  assert.equal(frame.value.scene.id, "s2");
-  assert.equal(frame.value.subtitle, "字幕二");
-  assert.equal(composeAt(stateWith("x"), 9999999 as Tick).ok, false);
-});
-
 test("plan：改一镜头只失效受影响子图", () => {
   const planOptions = {
     providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test",
@@ -66,18 +78,19 @@ test("plan：改一镜头只失效受影响子图", () => {
 });
 
 test("negotiate：可行性过滤 + 策略选择", () => {
-  const cheap = defineProvider({
+  const cheap: AutomaticProviderContract = {
     id: "cheap", version: "test-1", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 60000 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: defaultMapError,
-  });
-  const pricey = defineProvider({
+    execute: notExecuted,
+  };
+  const pricey: AutomaticProviderContract = {
     ...cheap, id: "pricey",
     estimateCost: () => ({ currencyMinor: 500, quotaUnits: 0, wallClockMs: 1000 }),
-  });
-  const wrong = defineProvider({ ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } } });
+  };
+  const wrong: AutomaticProviderContract = { ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } } };
   const result = negotiate({ mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" }, [pricey, cheap, wrong], cheapestPolicy);
   assert.equal(result.chosen?.id, "cheap");
   assert.equal(result.rejected.length, 1);
@@ -99,7 +112,7 @@ test("qa：判定逐条产出结论数据", () => {
 
 test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", async () => {
   // 模拟未来 providers-tts-* 包：只实现契约并注册，不改任何核心代码。
-  const edgeTts = defineProvider({
+  const edgeTts: AutomaticProviderContract = {
     id: "tts-edge",
     version: "test-1",
     caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
@@ -109,8 +122,9 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 1500 }),
     healthCheck: async () => ({ kind: "down" as const, detail: "非官方端点 403（模拟限流）" }),
     mapError: defaultMapError,
-  });
-  const azureTts = defineProvider({
+    execute: narrationExecute("tts-edge"),
+  };
+  const azureTts: AutomaticProviderContract = {
     id: "tts-azure",
     version: "test-1",
     caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
@@ -120,7 +134,8 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
     estimateCost: () => ({ currencyMinor: 2, quotaUnits: 0, wallClockMs: 1200 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: defaultMapError,
-  });
+    execute: narrationExecute("tts-azure"),
+  };
   const registry = new ProviderRegistry();
   assert.ok(registry.register(edgeTts).ok);
   assert.ok(registry.register(azureTts).ok);
@@ -130,13 +145,16 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
 
   const outcome = await executeWithFallback(
     { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any", licenseRequirement: "any" },
+    { kind: "narration", text: "你好" },
     registry.list(),
     cheapestPolicy,
-    async (provider) => ({ ok: true as const, value: `audio-by-${provider.id}` }),
   );
   assert.ok(outcome.ok);
-  // edge 更便宜先试，健康检查 down 后自动降级 azure，且留痕
+  // edge 更便宜先试，健康检查 down 后自动降级 azure，且留痕；
+  // 产出类型随请求收窄为 narration 变体（bytes/词界/出处齐全）。
   assert.equal(outcome.result.providerId, "tts-azure");
+  assert.equal(new TextDecoder().decode(outcome.result.value.bytes), "audio-by-tts-azure");
+  assert.equal(outcome.result.value.wordBoundaries[0]?.durationTicks, 120000);
   assert.deepEqual(
     outcome.result.attempts.map((a) => `${a.providerId}:${a.outcome}`),
     ["tts-edge:unhealthy", "tts-azure:success"],
@@ -144,7 +162,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
 });
 
 test("negotiate：商用要求硬过滤权利未明示通道", () => {
-  const unconfirmed = defineProvider({
+  const unconfirmed: AutomaticProviderContract = {
     id: "tts-free",
     version: "test-1",
     caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
@@ -152,13 +170,14 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: defaultMapError,
-  });
-  const confirmed = defineProvider({
+    execute: notExecuted,
+  };
+  const confirmed: AutomaticProviderContract = {
     ...unconfirmed, id: "tts-paid",
     version: "test-1",
     caps: { ...unconfirmed.caps, rights: "commercial-confirmed" as const },
     estimateCost: () => ({ currencyMinor: 100, quotaUnits: 0, wallClockMs: 100 }),
-  });
+  };
   const personal = negotiate(
     { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any", licenseRequirement: "any" },
     [confirmed, unconfirmed], cheapestPolicy,
@@ -215,7 +234,7 @@ test("plan：改响度目标只失效 concat+qa，不重渲镜头", () => {
 });
 
 test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤", () => {
-  const restricted = defineProvider({
+  const restricted: AutomaticProviderContract = {
     id: "remotion-like",
     version: "test-1",
     caps: {
@@ -227,13 +246,14 @@ test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: defaultMapError,
-  });
-  const permissive = defineProvider({
+    execute: notExecuted,
+  };
+  const permissive: AutomaticProviderContract = {
     ...restricted, id: "hyperframes-like",
     version: "test-1",
     caps: { ...restricted.caps, license: { class: "permissive" as const, note: "Apache-2.0" } },
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 200 }),
-  });
+  };
   const anyLicense = negotiate(
     { mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" },
     [permissive, restricted], cheapestPolicy,

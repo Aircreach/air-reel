@@ -3,20 +3,26 @@ import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateProviderContract } from "@aircreach/air-reel-engine";
 import {
   classifyRemotionError,
   remotionProvider,
-  renderScene,
   sceneProps,
 } from "./index.js";
 
-test("契约：许可类别显式声明，与产出权利分维", () => {
+test("契约：许可类别显式声明，与产出权利分维，validate 通过，execute 变体匹配", async () => {
   assert.equal(remotionProvider.id, "remotion");
   assert.equal(remotionProvider.caps.license.class, "source-available-restricted");
   assert.match(remotionProvider.caps.license.note, /≤3/);
   assert.equal(remotionProvider.caps.rights, "commercial-confirmed");
   assert.equal(remotionProvider.determinism, "deterministic");
   assert.ok(remotionProvider.caps.mediaKinds.includes("code-scene"));
+  assert.equal(remotionProvider.fulfillment, "automatic-api");
+  assert.ok(validateProviderContract(remotionProvider).ok);
+  assert.equal(typeof remotionProvider.execute, "function");
+  const wrong = await remotionProvider.execute({ kind: "narration", text: "x" });
+  assert.equal(wrong.ok, false);
+  if (!wrong.ok) assert.match(wrong.error.message, /只支持 code-scene/);
 });
 
 test("sceneProps：键集与 composition props 契约锁定", () => {
@@ -87,8 +93,12 @@ test("TMPDIR 串行锁：并行渲染排队改 env，结束后恢复原值", asy
     const controller = new AbortController();
     controller.abort();
     const [a, b] = await Promise.all([
-      renderScene(input, { workDir: join(root, "a"), signal: controller.signal }),
-      renderScene(input, { workDir: join(root, "b"), signal: controller.signal }),
+      remotionProvider.execute({
+        kind: "code-scene", input, workDir: join(root, "a"), signal: controller.signal,
+      }),
+      remotionProvider.execute({
+        kind: "code-scene", input, workDir: join(root, "b"), signal: controller.signal,
+      }),
     ]);
     assert.equal(a.ok, false);
     assert.equal(b.ok, false);

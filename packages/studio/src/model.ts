@@ -75,7 +75,7 @@ export function deriveStudioStates(input: StudioStateInput): readonly StudioStat
     states.push({
       kind: "provider-failed",
       message: `Provider/渲染失败：${latest.detail ?? "未知错误"}`,
-      action: "重试渲染，或切换渲染 Provider（HyperFrames / Remotion）后再试",
+      action: "重试渲染，或切换渲染通道后再试",
     });
   }
   if (input.qaPass === false) {
@@ -109,10 +109,22 @@ export function deriveStudioStates(input: StudioStateInput): readonly StudioStat
   return states;
 }
 
+/**
+ * 渲染通道呈现数据（注册表驱动，ADR-016）：组合根从注册的 Provider
+ * contract 派生后注入，studio 只收数据、不 import providers-*，
+ * ui.ts 不硬编码具体 Provider。新通道注册后自动出现在列表里。
+ */
+export interface RenderChannel {
+  readonly id: string;
+  readonly label: string;
+  readonly licenseNote: string;
+}
+
 export interface StoryboardDeps {
   readonly store: FileStore;
   readonly bus: CommandBus;
   readonly service: AirReelService;
+  readonly channels: readonly RenderChannel[];
 }
 
 /**
@@ -188,6 +200,7 @@ export async function buildStoryboard(
   return ok({
     project: id,
     title: state.value.meta.title,
+    channels: deps.channels.map((c) => ({ ...c })),
     revision: state.value.revision,
     variant: spec.value.name,
     variants: [...listVariants(state.value)],

@@ -6,7 +6,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   frameRate,
-  ok,
   parseProjectId,
   parseSeed,
   type Result,
@@ -27,10 +26,7 @@ import {
   validateOutputName,
   type RenderPort,
 } from "@aircreach/air-reel-platform";
-import {
-  createEdgeTtsProvider,
-  edgeTtsProvenance,
-} from "@aircreach/air-reel-providers-edge-tts";
+import { createEdgeTtsProvider } from "@aircreach/air-reel-providers-edge-tts";
 import {
   continueGeneratedRecipe,
   parseExplainerScript,
@@ -43,8 +39,8 @@ import {
   type GeneratedPorts,
 } from "@aircreach/air-reel-recipes";
 import { startStudioServer } from "@aircreach/air-reel-studio";
-import { probeDurationSeconds } from "./ffmpeg.js";
-import { measureProject, renderProject } from "./render.js";
+import { probeDurationSeconds } from "@aircreach/air-reel-providers-ffmpeg";
+import { measureProject, renderProject, studioRenderChannels } from "./render.js";
 
 const fail = (message: string): never => {
   console.error(`错误: ${message}`);
@@ -108,28 +104,12 @@ function makeRecipePorts(
   script: ExplainerScript,
 ): ExplainerPorts {
   const { store, bus } = composition;
-  const edgeTts = createEdgeTtsProvider({
-    ...(script.voice ? { voice: script.voice } : {}),
-    ...(script.rate ? { rate: script.rate } : {}),
-  });
   return {
-    narration: {
-      contract: edgeTts.contract,
-      synthesize: async (text) => {
-        const result = await edgeTts.synthesize({ text });
-        if (!result.ok) return result;
-        return ok({
-          audio: result.value.audio,
-          mediaType: result.value.mediaType,
-          wordBoundaries: result.value.boundaries.map((b) => ({
-            text: b.text, offsetTicks: b.offsetTicks, durationTicks: b.durationTicks,
-          })),
-          attempts: result.value.attempts,
-          cost: result.value.cost,
-          provenance: edgeTtsProvenance(result.value, text),
-        });
-      },
-    },
+    // 配音端口即契约本身（ADR-016）：脚本音色/语速作 Provider 缺省。
+    narration: createEdgeTtsProvider({
+      ...(script.voice ? { voice: script.voice } : {}),
+      ...(script.rate ? { rate: script.rate } : {}),
+    }),
     render: async (projectId, outputName, options) => {
       const output = join(store.root, "projects", projectId, "renders", outputName);
       await mkdir(join(store.root, "projects", projectId, "renders"), { recursive: true });
@@ -484,6 +464,8 @@ async function main(argv: readonly string[]): Promise<void> {
           store: composition.store,
           bus: composition.bus,
           service: composition.service,
+          // 通道列表注册表驱动（ADR-016）：组合根注入，studio 只收数据。
+          channels: studioRenderChannels,
           runRecipe: (script, onStage) =>
             runExplainerRecipe(
               composition.store,
@@ -517,20 +499,21 @@ async function main(argv: readonly string[]): Promise<void> {
       const text = req(positional[0], USAGE);
       const output = req(positional[1], USAGE);
       const provider = createEdgeTtsProvider(positional[2] ? { voice: positional[2] } : {});
-      const result = unwrap(await provider.synthesize({ text }));
-      await writeFile(output, result.audio);
+      const result = unwrap(await provider.execute({ kind: "narration", text }));
+      if (result.kind !== "narration") return fail(`配音产出 kind 不匹配: ${result.kind}`);
+      await writeFile(output, result.bytes);
       console.log(
         JSON.stringify(
           {
             output,
-            bytes: result.audio.length,
-            voice: result.voice,
-            rate: result.rate,
+            bytes: result.bytes.length,
+            voice: result.provenance.params?.["voice"],
+            rate: result.provenance.params?.["rate"],
             attempts: result.attempts,
-            wallClockMs: result.wallClockMs,
-            wordBoundaries: result.boundaries,
-            rights: provider.contract.caps.rights,
-            license: provider.contract.caps.license,
+            wallClockMs: result.cost.wallClockMs,
+            wordBoundaries: result.wordBoundaries,
+            rights: provider.caps.rights,
+            license: provider.caps.license,
           },
           null,
           2,

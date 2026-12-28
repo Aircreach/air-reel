@@ -11,8 +11,6 @@ import {
   intervalSubtract,
   intervalUnion,
   invalidatedBy,
-  keyframeSignal,
-  linear,
   parseSeed,
   quantizeUpToFrame,
   samplesToTick,
@@ -127,16 +125,6 @@ test("graph：拓扑与失效传播", () => {
   assert.ok(order.value.indexOf("b") < order.value.indexOf("c"));
   assert.deepEqual([...invalidatedBy(nodes, new Set(["a"]))].sort(), ["a", "b", "c"]);
   assert.equal(topologicalOrder([{ id: "x", dependsOn: ["x"] }]).ok, false);
-});
-
-test("signal：关键帧插值与钳制", () => {
-  const s = keyframeSignal([
-    { at: 0 as Tick, value: 0, easing: linear },
-    { at: 120000 as Tick, value: 10, easing: linear },
-  ]);
-  assert.equal(s.sample(0 as Tick), 0);
-  assert.equal(s.sample(60000 as Tick), 5);
-  assert.equal(s.sample(999999 as Tick), 10);
 });
 
 test("种子派生确定性", () => {

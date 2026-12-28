@@ -3,14 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "bin": {
     "air-reel": "./dist/main.js"
   },
@@ -20,6 +12,7 @@
     "@aircreach/air-reel-engine": "workspace:*",
     "@aircreach/air-reel-platform": "workspace:*",
     "@aircreach/air-reel-providers-edge-tts": "workspace:*",
+    "@aircreach/air-reel-providers-ffmpeg": "workspace:*",
     "@aircreach/air-reel-providers-hyperframes": "workspace:*",
     "@aircreach/air-reel-providers-remotion": "workspace:*",
     "@aircreach/air-reel-recipes": "workspace:*",

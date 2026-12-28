@@ -201,7 +201,7 @@ test("CLI：dispatch 改名、未知 flag、init 画布、outputName 穿越拒�
   }
 });
 
-test("实际 provider 如实上报：视觉镜头 ffmpeg-visual 进 outcome/QA/账本，缓存同理", async () => {
+test("实际 provider 如实上报：视觉镜头 ffmpeg（契约 id）进 outcome/QA/账本，缓存同理", async () => {
   const root = await mkdtemp(join(tmpdir(), "air-reel-audit2-provider-"));
   try {
     const { readFile } = await import("node:fs/promises");
@@ -230,24 +230,39 @@ test("实际 provider 如实上报：视觉镜头 ffmpeg-visual 进 outcome/QA/�
     const output = join(root, "out.mp4");
     const first = await renderProject(ctx.store, ctx.bus, ctx.id, output);
     assert.ok(first.ok, first.ok ? "" : first.error.message);
-    assert.equal(first.value.providerId, "ffmpeg-visual");
-    assert.deepEqual(first.value.sceneProviders, [{ sceneId: "s1", providerId: "ffmpeg-visual" }]);
+    assert.equal(first.value.providerId, "ffmpeg");
+    assert.deepEqual(first.value.sceneProviders, [{ sceneId: "s1", providerId: "ffmpeg" }]);
     const qaJson = JSON.parse(await readFile(first.value.qaPath, "utf8")) as {
       providerId: string; referencedAssets: number;
     };
-    assert.equal(qaJson.providerId, "ffmpeg-visual");
+    assert.equal(qaJson.providerId, "ffmpeg");
     assert.equal(qaJson.referencedAssets, 2);
     // 第二次全缓存：provider 仍如实（缓存值记录实际执行者），账本 cached 条目同理
     const second = await renderProject(ctx.store, ctx.bus, ctx.id, output);
     assert.ok(second.ok, second.ok ? "" : second.error.message);
-    assert.equal(second.value.providerId, "ffmpeg-visual");
+    assert.equal(second.value.providerId, "ffmpeg");
     assert.ok(second.value.cached.length > 0);
     const ledger = await ctx.store.readLedger(ctx.id);
     assert.ok(ledger.ok);
     const sceneEntries = ledger.value.filter((e) => e.actionKind === "render-scene");
     assert.ok(sceneEntries.length >= 2);
-    assert.ok(sceneEntries.every((e) => e.providerId === "ffmpeg-visual"));
+    assert.ok(sceneEntries.every((e) => e.providerId === "ffmpeg"));
     assert.ok(sceneEntries.some((e) => e.outcome === "cached"));
+    // concat/qa 账本同契约 id，不再有第二套字符串。
+    const finishing = ledger.value.filter(
+      (e) => e.actionKind === "concat" || e.actionKind === "qa",
+    );
+    assert.ok(finishing.length > 0);
+    assert.ok(finishing.every((e) => e.providerId === "ffmpeg"));
+    // permissive-only 硬过滤 copyleft 视觉通道：明确拒绝不静默（缓存命中也不放行）。
+    const permissiveOnly = await renderProject(ctx.store, ctx.bus, ctx.id, output, {
+      licenseRequirement: "permissive-only",
+    });
+    assert.equal(permissiveOnly.ok, false);
+    if (!permissiveOnly.ok) {
+      assert.match(permissiveOnly.error.message, /visual-scene/);
+      assert.match(permissiveOnly.error.message, /copyleft/);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

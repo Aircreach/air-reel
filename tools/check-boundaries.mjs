@@ -18,6 +18,7 @@ const allowed = {
   "providers-hyperframes": ["core", "engine"],
   "providers-edge-tts": ["core", "engine"],
   "providers-remotion": ["core", "engine"],
+  "providers-ffmpeg": ["core", "engine"],
   recipes: ["core", "domain", "engine", "platform"],
   studio: ["core", "domain", "platform", "recipes"],
   cli: [
@@ -28,6 +29,7 @@ const allowed = {
     "providers-hyperframes",
     "providers-edge-tts",
     "providers-remotion",
+    "providers-ffmpeg",
     "recipes",
     "studio",
   ],

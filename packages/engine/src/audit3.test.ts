@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { err, ok } from "@aircreach/air-reel-core";
 import {
   cheapestPolicy,
   defaultMapError,
-  defineProvider,
   executeWithFallback,
   negotiate,
   validateProviderContract,
+  type AutomaticProviderContract,
   type CostEstimateRequest,
-  type ProviderContract,
+  type ProviderExecutionRequest,
 } from "./index.js";
 
-const base = (overrides: Partial<ProviderContract> = {}): ProviderContract =>
-  defineProvider({
+const base = (
+  overrides: Partial<AutomaticProviderContract> = {},
+): AutomaticProviderContract => ({
     id: "p-base",
     version: "test-1",
     caps: {
@@ -28,8 +30,29 @@ const base = (overrides: Partial<ProviderContract> = {}): ProviderContract =>
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
     mapError: defaultMapError,
+    execute: async (request) =>
+      request.kind !== "code-scene"
+        ? err({ kind: "validation", message: `p-base 只支持 code-scene，收到 ${request.kind}` })
+        : ok({
+            kind: "code-scene" as const,
+            bytes: new TextEncoder().encode("scene-bytes"),
+            mediaType: "video/mp4",
+            cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 },
+          }),
     ...overrides,
   });
+const executionRequest: ProviderExecutionRequest = {
+  kind: "code-scene",
+  input: {
+    sceneId: "s1", title: "t", subtitle: "s", durationTicks: 600000,
+    width: 1280, height: 720, fpsNum: 30, fpsDen: 1,
+    layout: {
+      titleFontPx: 76, titlePaddingPx: 79, barWidthPx: 480, gapPx: 28,
+      subtitleFontPx: 34, subtitleBottomPx: 52, subtitleSidePx: 79,
+    },
+  },
+  workDir: "/tmp/air-reel-audit3",
+};
 const request = {
   mediaKind: "code-scene" as const,
   width: 1280,
@@ -84,10 +107,9 @@ test("fallback：degraded 不优先于 healthy，healthCheck 抛错归 down 留�
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 9999 }),
   });
   const outcome = await executeWithFallback(
-    request,
+    request, executionRequest,
     [degradedCheap, healthyPricey],
     cheapestPolicy,
-    async (provider) => ({ ok: true as const, value: provider.id }),
   );
   assert.ok(outcome.ok);
   assert.equal(outcome.result.providerId, "healthy-pricey");
@@ -99,10 +121,9 @@ test("fallback：degraded 不优先于 healthy，healthCheck 抛错归 down 留�
     },
   });
   const outcome2 = await executeWithFallback(
-    request,
+    request, executionRequest,
     [healthThrowing, healthyPricey],
     cheapestPolicy,
-    async (provider) => ({ ok: true as const, value: provider.id }),
   );
   assert.ok(outcome2.ok);
   assert.equal(outcome2.result.providerId, "healthy-pricey");
@@ -118,11 +139,11 @@ test("fallback：mapError 抛错不击穿，失败留痕含原始错误", async 
     mapError: () => {
       throw new Error("映射爆炸");
     },
+    execute: async () => {
+      throw new Error("原始失败");
+    },
   });
-  const outcome = await executeWithFallback(request, [bad], cheapestPolicy, async () => ({
-    ok: false as const,
-    error: new Error("原始失败"),
-  }));
+  const outcome = await executeWithFallback(request, executionRequest, [bad], cheapestPolicy);
   assert.equal(outcome.ok, false);
   if (!outcome.ok) {
     assert.match(outcome.attempts[0]?.detail ?? "", /mapError 抛错/);
@@ -130,7 +151,7 @@ test("fallback：mapError 抛错不击穿，失败留痕含原始错误", async 
   }
 });
 
-test("registry：契约校验矩阵（capabilities/画布/mediaKinds/generate/license/version）", () => {
+test("registry：契约校验矩阵（capabilities/画布/mediaKinds/execute/license/version）", () => {
   const good = base();
   assert.ok(validateProviderContract(good).ok);
   const cases: [string, unknown][] = [
@@ -145,43 +166,52 @@ test("registry：契约校验矩阵（capabilities/画布/mediaKinds/generate/li
     ["mediaKinds 重复", { ...good, caps: { ...good.caps, mediaKinds: ["image", "image"] } }],
     ["license note 空白", { ...good, caps: { ...good.caps, license: { class: "permissive", note: " " } } }],
     [
-      "chat-mediated 声明 generate",
+      "automatic-api 缺 execute",
+      { ...good, execute: undefined },
+    ],
+    [
+      "automatic-api execute 非函数",
+      { ...good, execute: "nope" },
+    ],
+    [
+      "chat-mediated 声明 execute（挂起假装自动）",
+      { ...good, fulfillment: "chat-mediated", caps: { ...good.caps, mediaKinds: ["image"] } },
+    ],
+    [
+      "manual-upload 声明 execute（挂起假装自动）",
+      { ...good, fulfillment: "manual-upload", caps: { ...good.caps, mediaKinds: ["generated-video"] } },
+    ],
+    [
+      "旧 generate 字段（automatic）",
+      { ...good, generate: async () => ({ ok: false as const, error: new Error("x") }) },
+    ],
+    [
+      "旧 generate 字段（chat-mediated）",
       {
-        ...good,
-        fulfillment: "chat-mediated",
+        ...good, fulfillment: "chat-mediated", execute: undefined,
         caps: { ...good.caps, mediaKinds: ["image"] },
         generate: async () => ({ ok: false as const, error: new Error("x") }),
       },
-    ],
-    [
-      "manual-upload 声明 generate",
-      {
-        ...good,
-        fulfillment: "manual-upload",
-        caps: { ...good.caps, mediaKinds: ["generated-video"] },
-        generate: async () => ({ ok: false as const, error: new Error("x") }),
-      },
-    ],
-    [
-      "automatic-api 生成类缺 generate",
-      { ...good, caps: { ...good.caps, mediaKinds: ["image"] } },
     ],
   ];
   for (const [name, raw] of cases) {
     assert.equal(validateProviderContract(raw).ok, false, name);
   }
-  // automatic-api 生成类带 generate 合法；配音类 automatic 无 generate 合法。
+  // automatic 各 mediaKind 带 execute 合法（含 generation/visual-scene）；
+  // 挂起契约无 execute 合法。
+  for (const mediaKinds of [["image"], ["generated-video"], ["visual-scene"], ["narration"]] as const) {
+    assert.ok(
+      validateProviderContract({
+        ...good,
+        caps: { ...good.caps, mediaKinds: [...mediaKinds], maxWidth: 1920, maxHeight: 1080 },
+      }).ok,
+      mediaKinds.join(","),
+    );
+  }
   assert.ok(
     validateProviderContract({
-      ...good,
+      ...good, fulfillment: "chat-mediated", execute: undefined,
       caps: { ...good.caps, mediaKinds: ["image"] },
-      generate: async () => ({ ok: false as const, error: new Error("x") }),
-    }).ok,
-  );
-  assert.ok(
-    validateProviderContract({
-      ...good,
-      caps: { ...good.caps, mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1 },
     }).ok,
   );
 });

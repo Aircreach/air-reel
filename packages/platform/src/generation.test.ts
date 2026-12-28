@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { hashBytes } from "@aircreach/air-reel-core";
-import { defaultMapError, defineProvider } from "@aircreach/air-reel-engine";
+import { defaultMapError, type SuspendedProviderContract } from "@aircreach/air-reel-engine";
 import { AirReelService } from "./service.js";
 import { CommandBus } from "./bus.js";
 import { FileStore } from "./store.js";
 import { findTool } from "./tools.js";
 
-const fakeChat = defineProvider({
+const fakeChat: SuspendedProviderContract = {
   id: "fake-chat-gen",
   version: "test-1",
   caps: {
@@ -22,7 +22,7 @@ const fakeChat = defineProvider({
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
   healthCheck: async () => ({ kind: "healthy" as const }),
   mapError: defaultMapError,
-});
+};
 
 test("生成履约全链路：关键帧门→交付幂等→提案审批→放行→账本/预算", async () => {
   const root = await mkdtemp(join(tmpdir(), "air-reel-gen-"));

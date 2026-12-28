@@ -41,9 +41,17 @@ import {
   type ProjectMeta,
   type Proposal,
 } from "@aircreach/air-reel-domain";
-import { estimateCostSafe, mapErrorSafe, type ProviderContract } from "@aircreach/air-reel-engine";
+import {
+  ProviderRegistry,
+  cheapestPolicy,
+  estimateCostSafe,
+  executeWithFallback,
+  mapErrorSafe,
+  type ProviderContract,
+} from "@aircreach/air-reel-engine";
 import {
   AirReelService,
+  PluginHost,
   validateOutputName,
   type CommandBus,
   type FileStore,
@@ -366,40 +374,65 @@ export async function runGeneratedRecipe(
   }
 
   // 配音主时钟（顺序合成；讲解配方的并发在此不复制，生成配方以闭环为主）。
+  // 与讲解配方同一管线（ADR-016）：注册表 + 协商/降级/权利门，不直调。
   stage("narration", `${script.scenes.length} 句配音（主时钟）`);
+  const narrationRegistry = new ProviderRegistry();
+  const narrationRegistered = narrationRegistry.register(ports.narration);
+  if (!narrationRegistered.ok) return narrationRegistered;
+  const narrationHost = new PluginHost();
+  narrationHost.grant(ports.narration.id, [...ports.narration.capabilities]);
+  const narrationContext = narrationHost.contextFor(ports.narration);
+  if (!narrationContext.ok) return narrationContext;
   const perFrame = ticksPerFrame(rate.value);
   const sceneEntries: JsonValue[] = [];
   for (const scene of script.scenes) {
     if (options.signal?.aborted) {
       return err({ kind: "capability", message: "配方运行已取消" });
     }
-    const estimateResult = estimateCostSafe(ports.narration.contract, {
+    const estimateResult = estimateCostSafe(ports.narration, {
       mediaKind: "narration", text: scene.narration, sceneId: scene.id,
     });
     const estimate = estimateResult.cost;
     const started = now();
-    const synthesis = await ports.narration.synthesize(scene.narration);
-    if (!synthesis.ok) return synthesis;
+    const outcome = await executeWithFallback(
+      {
+        mediaKind: "narration", width: 0, height: 0, text: scene.narration,
+        rightsRequirement: script.rightsRequirement ?? "any",
+        licenseRequirement: script.licenseRequirement ?? "any",
+      },
+      { kind: "narration", text: scene.narration },
+      narrationRegistry.list(),
+      cheapestPolicy,
+    );
+    if (!outcome.ok) {
+      return err({
+        kind: "provider",
+        message:
+          `场景 ${scene.id} 配音无可行通道（rights=${script.rightsRequirement ?? "any"}, ` +
+          `license=${script.licenseRequirement ?? "any"}）: ${JSON.stringify(outcome.attempts)}`,
+      });
+    }
+    const synthesis = outcome.result.value;
     const appended = await store.appendLedger(meta.id, {
       id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
       actionKind: "narration",
-      providerId: ports.narration.contract.id,
+      providerId: outcome.result.providerId,
       sceneId: scene.id,
       estimate,
-      actual: synthesis.value.cost,
+      actual: synthesis.cost,
       estimateSource: "provider-estimate",
       outcome: "succeeded",
       recordedAtMs: now(),
       ...(estimateResult.failure ? { detail: estimateResult.failure } : {}),
     });
     if (!appended.ok) return appended;
-    const narrationHash = await store.putBlob(synthesis.value.audio);
+    const narrationHash = await store.putBlob(synthesis.bytes);
     if (!narrationHash.ok) return narrationHash;
     const registered = await bus.registerAsset(meta.id, {
       hash: narrationHash.value,
-      mediaType: synthesis.value.mediaType,
-      byteLength: synthesis.value.audio.length,
-      provenance: synthesis.value.provenance,
+      mediaType: synthesis.mediaType,
+      byteLength: synthesis.bytes.length,
+      provenance: synthesis.provenance,
     });
     if (!registered.ok) return registered;
     const durationSeconds = await ports.probeDurationSeconds(store.blobPath(narrationHash.value));
@@ -411,13 +444,13 @@ export async function runGeneratedRecipe(
       narration: scene.narration, durationTicks, narrationAsset: narrationHash.value,
     };
     if (
-      synthesis.value.wordBoundaries.length > 0 &&
-      synthesis.value.wordBoundaries.every(
+      synthesis.wordBoundaries.length > 0 &&
+      synthesis.wordBoundaries.every(
         (w) => w.offsetTicks >= 0 && w.durationTicks > 0 &&
           w.offsetTicks + w.durationTicks <= durationTicks,
       )
     ) {
-      entry["narrationWords"] = synthesis.value.wordBoundaries.map((w) => ({ ...w }));
+      entry["narrationWords"] = synthesis.wordBoundaries.map((w) => ({ ...w }));
     }
     if (scene.visual) {
       const loaded = await readContainedRecipeFile(baseDir, scene.visual.file, MEDIA_TYPES);
@@ -550,11 +583,13 @@ export async function continueGeneratedRecipe(
     let delivery: {
       bytes: Uint8Array; mediaType: string; license: string;
       rights: AssetRights; deliveredBy: string; cost?: CostVector;
+      params?: Readonly<Record<string, string>>;
     } | null = null;
-    if (provider?.generate) {
-      let outcome: Awaited<ReturnType<NonNullable<typeof provider.generate>>>;
+    if (provider?.fulfillment === "automatic-api") {
+      // 自动生成口即契约 execute 的 generation 变体（ADR-016）。
+      let outcome: Awaited<ReturnType<typeof provider.execute>>;
       try {
-        outcome = await provider.generate(record.request);
+        outcome = await provider.execute({ kind: "generation", request: record.request });
       } catch (e) {
         return err({
           kind: "provider",
@@ -564,7 +599,15 @@ export async function continueGeneratedRecipe(
       if (!outcome.ok) {
         return err({
           kind: "provider",
-          message: `生成 Provider ${provider.id} 失败: ${mapErrorSafe(provider, outcome.error).message}`,
+          message: `生成 Provider ${provider.id} 失败: ${outcome.error.message}`,
+        });
+      }
+      if (outcome.value.kind !== "generation") {
+        return err({
+          kind: "provider",
+          message:
+            `生成 Provider ${provider.id} execute 产出 kind ${outcome.value.kind} ` +
+            `与请求 kind generation 不匹配（契约违规）`,
         });
       }
       delivery = {
@@ -574,6 +617,7 @@ export async function continueGeneratedRecipe(
         rights: outcome.value.rights,
         deliveredBy: provider.id,
         cost: outcome.value.cost,
+        ...(outcome.value.params ? { params: outcome.value.params } : {}),
       };
     } else if (ports.fulfillmentDriver) {
       const driven = await ports.fulfillmentDriver(record.request);
@@ -594,6 +638,7 @@ export async function continueGeneratedRecipe(
         rights: delivery.rights,
         deliveredBy: delivery.deliveredBy,
         ...(delivery.cost ? { cost: delivery.cost } : {}),
+        ...(delivery.params ? { params: delivery.params } : {}),
       },
       `deliver-${record.request.id}`,
       rev.value,

@@ -1,10 +1,94 @@
-// FFmpeg 收尾与测量（子进程调用系统 FFmpeg，GPL 二进制不传染，docs/04）。
+// providers-ffmpeg：visual-scene 视觉镜头 Provider + FFmpeg 收尾/测量
+// 工具函数（探针/响度/拼接归一化，组合根编排时同包取用，ADR-016）。
+// 子进程调用系统 FFmpeg：本机构建 --enable-gpl 为 GPL v2+ 二进制，
+// caps.license.class 如实声明 copyleft，permissive-only 协商可硬过滤
+// 本通道；子进程调用不传染本仓许可证、不随仓分发二进制（docs/04）。
+// 产出物权利与工具许可分维（ADR-012）：视觉镜头产出是用户素材的
+// 转码/混排，权利归素材本身并由渲染硬门逐项查素材 rights，FFmpeg
+// 本身不限制产出用途，故 caps.rights=commercial-confirmed——商用门
+// 查的是素材，不是把转码工具误报为权利未明示通道。
 // 响度：loudnorm 两遍（先测后归一化），QA 以 LUFS/真峰值判定（engine/qa）。
 import { spawn } from "node:child_process";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { err, ok, type Result } from "@aircreach/air-reel-core";
-import type { LoudnessTarget } from "@aircreach/air-reel-engine";
+import {
+  defaultMapError,
+  type AutomaticProviderContract,
+  type LoudnessTarget,
+  type VisualSceneInput,
+} from "@aircreach/air-reel-engine";
+
+export type { VisualSceneInput };
+
+export const FFMPEG_PROVIDER_ID = "ffmpeg";
+
+/**
+ * visual-scene 契约（唯一执行口 execute 判别联合，ADR-016）。
+ * version 含系统 FFmpeg 版本口径（docs/04 登记本机 9.1）：实际探针
+ * 指纹 ffmpegVersion() 另进动作缓存键，系统升级即失效旧缓存；
+ * 登记版本变化时 bump 本字段。
+ */
+export const ffmpegProvider: AutomaticProviderContract = {
+  id: FFMPEG_PROVIDER_ID,
+  version: "ffmpeg-9.1",
+  caps: {
+    mediaKinds: ["visual-scene"],
+    maxWidth: 7680,
+    maxHeight: 4320,
+    rights: "commercial-confirmed",
+    license: {
+      class: "copyleft",
+      note: "系统 FFmpeg 本机构建 --enable-gpl（GPL v2+，docs/04 登记）；子进程调用、不随仓分发，permissive-only 可过滤",
+    },
+  },
+  capabilities: ["process", "fs-read", "fs-write"],
+  determinism: "deterministic",
+  fulfillment: "automatic-api",
+  // 成本估计：libx264 medium 转码约 0.6 秒墙钟/秒成片（720p 口径），
+  // 像素比缩放；账本实际墙钟如实记偏差。
+  estimateCost: (request) => {
+    const durationTicks = request.durationTicks ?? 120000;
+    const width = request.width ?? 1280;
+    const height = request.height ?? 720;
+    const seconds = durationTicks / 120000;
+    const pixelRatio = (width * height) / (1280 * 720);
+    return {
+      currencyMinor: 0,
+      quotaUnits: 0,
+      wallClockMs: Math.round(seconds * 600 * Math.max(0.4, pixelRatio)),
+    };
+  },
+  healthCheck: async () => {
+    const version = await ffmpegVersion();
+    return version.ok
+      ? { kind: "healthy" as const }
+      : { kind: "down" as const, detail: `系统 FFmpeg 不可达: ${version.error.message}` };
+  },
+  mapError: defaultMapError,
+  // 唯一执行口（ADR-016）：只处理 visual-scene 变体，异 kind 明确拒绝。
+  execute: async (request) => {
+    if (request.kind !== "visual-scene") {
+      return err({
+        kind: "validation",
+        message: `ffmpeg 只支持 visual-scene 执行请求，收到 ${request.kind}`,
+      });
+    }
+    const started = Date.now();
+    const rendered = await renderVisualScene(request.input);
+    if (!rendered.ok) return rendered;
+    return ok({
+      kind: "visual-scene" as const,
+      bytes: rendered.value,
+      mediaType: "video/mp4",
+      cost: {
+        currencyMinor: 0,
+        quotaUnits: 0,
+        wallClockMs: Math.max(0, Date.now() - started),
+      },
+    });
+  },
+};
 
 export interface SubprocessOptions {
   readonly signal?: AbortSignal;
@@ -22,7 +106,7 @@ export const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
 export const FFPROBE_TIMEOUT_MS = 30 * 1000;
 
 /**
- * 子进程统一运行器（cli 层）：已 abort 立即拒绝不启动；超时参数化；
+ * 子进程统一运行器：已 abort 立即拒绝不启动；超时参数化；
  * detached 进程组，取消/超时对负 pid 发 SIGTERM，宽限后 SIGKILL，
  * 孙进程不残留。stdout/stderr 尾部截断防内存膨胀。
  */
@@ -354,30 +438,14 @@ async function findFont(): Promise<string | null> {
   return null;
 }
 
-export interface VisualSceneInput {
-  readonly assetPath: string;
-  readonly visualKind: "image" | "video";
-  readonly subtitle: string;
-  readonly durationTicks: number;
-  readonly width: number;
-  readonly height: number;
-  readonly fpsNum: number;
-  readonly fpsDen: number;
-  readonly workDir: string;
-  readonly sceneId: string;
-  /** 字幕安全区布局（engine/layout 派生，与代码镜头同一份）。 */
-  readonly subtitleFontPx: number;
-  readonly subtitleBottomPx: number;
-}
-
 /**
  * 视觉镜头渲染：素材铺满画布（scale+crop）、帧率对齐、字幕烧录，
  * 输出无声 MP4（配音在 mux 步统一处理，与代码镜头同管线）。
- * 图片定格、视频循环补足/裁剪到镜头时长。
+ * 图片定格、视频循环补足/裁剪到镜头时长。输入形状即契约
+ * VisualSceneInput（engine/contract，字幕布局由 engine/layout 派生）。
  */
 export async function renderVisualScene(
   input: VisualSceneInput,
-  signal?: AbortSignal,
 ): Promise<Result<Uint8Array>> {
   const seconds = (input.durationTicks / 120000).toFixed(6);
   const fps = input.fpsDen === 1 ? String(input.fpsNum) : `${input.fpsNum}/${input.fpsDen}`;
@@ -412,7 +480,7 @@ export async function renderVisualScene(
       "-t", seconds,
       outputPath,
     ],
-    signal,
+    input.signal,
   );
   if (!result.ok) return result;
   const { readFile } = await import("node:fs/promises");

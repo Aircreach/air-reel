@@ -9,10 +9,9 @@ import { readFileSync, accessSync } from "node:fs";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { err, ok, type CoreError, type Result } from "@aircreach/air-reel-core";
-import {
-  defineProvider,
-  type HealthStatus,
-  type ProviderContract,
+import type {
+  AutomaticProviderContract,
+  HealthStatus,
 } from "@aircreach/air-reel-engine";
 
 export const EDGE_TTS_PROVIDER_ID = "edge-tts";
@@ -29,13 +28,13 @@ export interface WordBoundary {
   readonly durationTicks: number;
 }
 
-export interface SynthesisRequest {
+interface SynthesisRequest {
   readonly text: string;
   readonly voice?: string;
   readonly rate?: string;
   readonly signal?: AbortSignal;
 }
-export interface SynthesisResult {
+interface SynthesisResult {
   readonly audio: Uint8Array;
   readonly mediaType: "audio/mpeg";
   readonly boundaries: readonly WordBoundary[];
@@ -288,11 +287,6 @@ export interface EdgeTtsOptions {
   readonly healthProbe?: () => Promise<HealthStatus>;
 }
 
-export interface EdgeTtsProvider {
-  readonly contract: ProviderContract;
-  readonly synthesize: (request: SynthesisRequest) => Promise<Result<SynthesisResult>>;
-}
-
 function defaultTransport(options: EdgeTtsOptions): EdgeTtsTransport {
   const proxyUrl =
     options.proxyUrl ?? process.env["https_proxy"] ?? process.env["HTTPS_PROXY"];
@@ -341,7 +335,9 @@ function defaultTransport(options: EdgeTtsOptions): EdgeTtsTransport {
   };
 }
 
-export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProvider {
+export function createEdgeTtsProvider(
+  options: EdgeTtsOptions = {},
+): AutomaticProviderContract {
   const transport = options.transport ?? defaultTransport(options);
   const defaultVoice = options.voice ?? DEFAULT_VOICE;
   const defaultRate = options.rate ?? DEFAULT_RATE;
@@ -416,7 +412,7 @@ export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProv
     });
   };
 
-  const contract: ProviderContract = defineProvider({
+  const contract: AutomaticProviderContract = {
     id: EDGE_TTS_PROVIDER_ID,
     version: "msedge-tts-2.1.1",
     caps: {
@@ -458,36 +454,49 @@ export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProv
       const classified = classifyError(error);
       return { kind: "provider", message: `edge-tts[${classified.kind}] ${classified.message}` };
     },
-  });
-
-  return { contract, synthesize };
-}
-
-/** 出处记录（结构兼容 domain Provenance；插件环不依赖 domain）。 */
-export function edgeTtsProvenance(
-  result: SynthesisResult,
-  text: string,
-): {
-  readonly source: string;
-  readonly license: string;
-  readonly rights: "unconfirmed";
-  readonly generator: string;
-  readonly prompt: string;
-  readonly params: Readonly<Record<string, string>>;
-  readonly cost: SynthesisResult["cost"];
-} {
-  return {
-    source: "Microsoft Edge Read Aloud endpoint via msedge-tts 2.1.1（非官方客户端）",
-    license: "生成音频商用权利未获微软明示（commercial-unconfirmed），仅个人/内部用途",
-    rights: "unconfirmed",
-    generator: "edge-tts",
-    prompt: text,
-    params: {
-      voice: result.voice,
-      rate: result.rate,
-      wordBoundaries: String(result.boundaries.length),
-      attempts: String(result.attempts),
+    // 唯一执行口（ADR-016）：只处理 narration 变体，异 kind 明确拒绝；
+    // 出处在包内组装（音色/语速/权利只有本包知道），调用方不拼。
+    execute: async (request) => {
+      if (request.kind !== "narration") {
+        return err({
+          kind: "validation",
+          message: `edge-tts 只支持 narration 执行请求，收到 ${request.kind}`,
+        });
+      }
+      const result = await synthesize({
+        text: request.text,
+        ...(request.voice !== undefined ? { voice: request.voice } : {}),
+        ...(request.rate !== undefined ? { rate: request.rate } : {}),
+      });
+      if (!result.ok) return result;
+      return ok({
+        kind: "narration" as const,
+        bytes: result.value.audio,
+        mediaType: result.value.mediaType,
+        wordBoundaries: result.value.boundaries.map((b) => ({
+          text: b.text,
+          offsetTicks: b.offsetTicks,
+          durationTicks: b.durationTicks,
+        })),
+        attempts: result.value.attempts,
+        cost: result.value.cost,
+        provenance: {
+          source: "Microsoft Edge Read Aloud endpoint via msedge-tts 2.1.1（非官方客户端）",
+          license: "生成音频商用权利未获微软明示（commercial-unconfirmed），仅个人/内部用途",
+          rights: "unconfirmed" as const,
+          generator: "edge-tts",
+          prompt: request.text,
+          params: {
+            voice: result.value.voice,
+            rate: result.value.rate,
+            wordBoundaries: String(result.value.boundaries.length),
+            attempts: String(result.value.attempts),
+          },
+          cost: result.value.cost,
+        },
+      });
     },
-    cost: result.cost,
   };
+
+  return contract;
 }
