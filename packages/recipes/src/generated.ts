@@ -25,6 +25,7 @@ import {
 import {
   checkKeyframeGate,
   composeGenerationPrompt,
+  generationGroups,
   isAssetRights,
   type AssetRights,
   listVariants,
@@ -76,6 +77,9 @@ export interface GeneratedCharacter {
   }[];
   readonly promptTemplate: string;
   readonly negativePrompt: string;
+  /** 对白音色/语速（多音色配音）；省略用配音 Provider 缺省。 */
+  readonly voice?: string;
+  readonly rate?: string;
 }
 export interface GeneratedScene extends ExplainerScene {
   readonly generation?: {
@@ -83,6 +87,15 @@ export interface GeneratedScene extends ExplainerScene {
     readonly kind: "image" | "video";
     readonly characterIds: readonly string[];
     readonly keyframe: boolean;
+    /** 生成组：同组共享一次履约（一镜头多句对白，漫剧配方用）。 */
+    readonly groupId?: string;
+  };
+  /** 说话人（对白场景）：voice/rate 决定本句配音音色。 */
+  readonly speaker?: {
+    readonly id: string;
+    readonly name: string;
+    readonly voice?: string;
+    readonly rate?: string;
   };
 }
 export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
@@ -113,7 +126,8 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
       (g["kind"] !== "image" && g["kind"] !== "video") ||
       !Array.isArray(g["characterIds"]) ||
       !g["characterIds"].every((c) => typeof c === "string" && c !== "") ||
-      typeof g["keyframe"] !== "boolean"
+      typeof g["keyframe"] !== "boolean" ||
+      (g["groupId"] !== undefined && (typeof g["groupId"] !== "string" || g["groupId"] === ""))
     ) {
       return err({ kind: "validation", message: `scenes[${i}].generation 形状不合法` });
     }
@@ -130,8 +144,30 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
         kind: g["kind"] as "image" | "video",
         characterIds: [...(g["characterIds"] as string[])],
         keyframe: g["keyframe"] as boolean,
+        ...(g["groupId"] !== undefined ? { groupId: g["groupId"] as string } : {}),
       },
     });
+  }
+  for (const [i, scene] of scenes.entries()) {
+    const s = rawScenes[i]?.["speaker"];
+    if (s === undefined) continue;
+    if (
+      !isRecord(s) || typeof s["id"] !== "string" || s["id"] === "" ||
+      typeof s["name"] !== "string" || s["name"] === "" ||
+      (s["voice"] !== undefined && (typeof s["voice"] !== "string" || s["voice"] === "")) ||
+      (s["rate"] !== undefined && (typeof s["rate"] !== "string" || s["rate"] === ""))
+    ) {
+      return err({ kind: "validation", message: `scenes[${i}].speaker 形状不合法` });
+    }
+    scenes[i] = {
+      ...scene,
+      speaker: {
+        id: s["id"] as string,
+        name: s["name"] as string,
+        ...(s["voice"] !== undefined ? { voice: s["voice"] as string } : {}),
+        ...(s["rate"] !== undefined ? { rate: s["rate"] as string } : {}),
+      },
+    };
   }
   const characters: GeneratedCharacter[] = [];
   if (raw["characters"] !== undefined) {
@@ -143,7 +179,9 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
         !isRecord(item) || typeof item["id"] !== "string" || item["id"] === "" ||
         typeof item["name"] !== "string" ||
         typeof item["promptTemplate"] !== "string" ||
-        typeof item["negativePrompt"] !== "string"
+        typeof item["negativePrompt"] !== "string" ||
+        (item["voice"] !== undefined && (typeof item["voice"] !== "string" || item["voice"] === "")) ||
+        (item["rate"] !== undefined && (typeof item["rate"] !== "string" || item["rate"] === ""))
       ) {
         return err({ kind: "validation", message: `characters[${i}] 形状不合法` });
       }
@@ -177,6 +215,8 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
         ...(referenceFiles.length > 0 ? { referenceFiles } : {}),
         promptTemplate: item["promptTemplate"] as string,
         negativePrompt: item["negativePrompt"] as string,
+        ...(item["voice"] !== undefined ? { voice: item["voice"] as string } : {}),
+        ...(item["rate"] !== undefined ? { rate: item["rate"] as string } : {}),
       });
     }
   }
@@ -366,6 +406,8 @@ export async function runGeneratedRecipe(
         id: character.id, name: character.name, referenceAssets: refs,
         promptTemplate: character.promptTemplate,
         negativePrompt: character.negativePrompt,
+        ...(character.voice ? { voice: character.voice } : {}),
+        ...(character.rate ? { rate: character.rate } : {}),
       });
     }
     const r = await dispatchLayer(bus, meta.id, "characters", 12, "characters", author,
@@ -400,7 +442,11 @@ export async function runGeneratedRecipe(
         rightsRequirement: script.rightsRequirement ?? "any",
         licenseRequirement: script.licenseRequirement ?? "any",
       },
-      { kind: "narration", text: scene.narration },
+      {
+        kind: "narration", text: scene.narration,
+        ...(scene.speaker?.voice ? { voice: scene.speaker.voice } : {}),
+        ...(scene.speaker?.rate ? { rate: scene.speaker.rate } : {}),
+      },
       narrationRegistry.list(),
       cheapestPolicy,
     );
@@ -472,12 +518,16 @@ export async function runGeneratedRecipe(
       entry["visualAsset"] = visualHash.value;
       entry["visualKind"] = scene.visual.kind;
     }
+    if (scene.speaker) {
+      entry["speaker"] = { id: scene.speaker.id, name: scene.speaker.name };
+    }
     if (scene.generation) {
       entry["generation"] = {
         prompt: scene.generation.prompt,
         kind: scene.generation.kind,
         characterIds: [...scene.generation.characterIds],
         keyframe: scene.generation.keyframe,
+        ...(scene.generation.groupId ? { groupId: scene.generation.groupId } : {}),
       };
     }
     sceneEntries.push(entry);
@@ -751,6 +801,13 @@ export async function continueGeneratedRecipe(
     );
     if (pendingScenes.length === 0) break;
     const scene = pendingScenes[0] as (typeof pendingScenes)[number];
+    // 生成组：同组场景共享本次履约（一镜头多句只生成一次），
+    // 组规格不一致在此拒绝，不进履约管线。
+    const groups = generationGroups(scenes.value);
+    if (!groups.ok) return groups;
+    const groupMembers = scene.generation?.groupId
+      ? (groups.value.get(scene.generation.groupId) ?? [scene])
+      : [scene];
     if (options.signal?.aborted) {
       return err({ kind: "capability", message: "配方运行已取消" });
     }
@@ -885,11 +942,14 @@ export async function continueGeneratedRecipe(
     if (visual.value.status !== "fulfilled") {
       return err({ kind: "conflict", message: `生成履约单状态 ${visual.value.status}` });
     }
-    generatedAssets.set(scene.id, {
-      asset: visual.value.delivery.assetHash,
-      kind: scene.generation?.kind ?? "image",
-      ...(keyframeAsset ? { keyframe: keyframeAsset } : {}),
-    });
+    for (const member of groupMembers) {
+      if (member.visualAsset) continue;
+      generatedAssets.set(member.id, {
+        asset: visual.value.delivery.assetHash,
+        kind: scene.generation?.kind ?? "image",
+        ...(keyframeAsset ? { keyframe: keyframeAsset } : {}),
+      });
+    }
   }
 
   // 混排回填：生成成品进场景意见（代码镜头不动），一层命令可回滚。

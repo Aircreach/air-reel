@@ -1,0 +1,42 @@
+{
+  "projectId": "comic-demo",
+  "title": "雨巷漫剧演示",
+  "seed": "air-reel-comic",
+  "generationProviderId": "chat-mediated-external",
+  "budget": { "quotaUnits": 1000 },
+  "variants": [
+    { "name": "square", "width": 1080, "height": 1080,
+      "subtitle": { "bottomPermille": 120, "sidePermille": 80, "fontPermille": 30 } }
+  ],
+  "characters": [
+    { "id": "lin", "name": "小林", "voice": "zh-CN-XiaoxiaoNeural",
+      "promptTemplate": "水彩漫剧风，短发少女红色围巾，{prompt}",
+      "negativePrompt": "多余手指，文字水印" },
+    { "id": "zhou", "name": "老周", "voice": "zh-CN-YunxiNeural", "rate": "-5%",
+      "promptTemplate": "水彩漫剧风，灰发老者深蓝外套，{prompt}",
+      "negativePrompt": "年轻化，文字水印" }
+  ],
+  "episodes": [
+    { "id": "ep1", "title": "第一集",
+      "acts": [
+        { "id": "act1", "title": "雨巷相遇",
+          "shots": [
+            { "id": "shot1", "title": "雨巷",
+              "visual": { "kind": "generation",
+                "prompt": "小林撑伞走进雨巷，老周在巷口等她，霓虹倒影",
+                "mediaKind": "video", "characterIds": ["lin", "zhou"], "keyframe": true },
+              "lines": [
+                { "speaker": "lin", "text": "周伯，你怎么在这里？" },
+                { "speaker": "zhou", "text": "等你很久了，伞拿好，别淋湿。" }
+              ] },
+            { "id": "shot2", "title": "特写",
+              "visual": { "kind": "generation",
+                "prompt": "小林回头特写，雨滴滑落伞沿",
+                "mediaKind": "image", "characterIds": ["lin"], "keyframe": false },
+              "lines": [
+                { "speaker": "lin", "text": "那我们走吧，前面就是车站。" }
+              ] }
+          ] }
+      ] }
+  ]
+}

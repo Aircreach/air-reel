@@ -164,3 +164,74 @@ test("关键帧门：未批拒绝、审批后放行、提示词变化旧审批�
       assert.ok(c.ok); return c.value; })());
   assert.ok(free.ok && free.value === null);
 });
+
+test("speaker/sourceClip 投影：合法解析、非法组合拒绝", () => {
+  const clipScene = {
+    id: "c1", title: "切片", subtitle: "字幕", narration: "字幕", durationTicks: 600000,
+    visualAsset: refHash, visualKind: "video",
+    speaker: { id: "lin", name: "小林" },
+    sourceClip: { startTicks: 240000, audio: "source", focusXPermille: 300, focusYPermille: 500 },
+  };
+  const state = stateOf([layer("clip", 20, { scenes: [clipScene] })]);
+  const parsed = projectScenes(state);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.value[0]?.speaker?.name, "小林");
+  assert.equal(parsed.value[0]?.sourceClip?.startTicks, 240000);
+  // 双音频源（source 音频 + 配音素材）拒绝
+  const dual = stateOf([layer("clip", 20, {
+    scenes: [{ ...clipScene, narrationAsset: refHash }],
+  })]);
+  assert.equal(projectScenes(dual).ok, false);
+  // sourceClip 与 generation 并存拒绝
+  const gen = stateOf([layer("clip", 20, {
+    scenes: [{
+      ...clipScene,
+      generation: { prompt: "p", kind: "video", characterIds: [], keyframe: false },
+    }],
+  })]);
+  assert.equal(projectScenes(gen).ok, false);
+});
+
+test("生成组：规格不一致拒绝、角色增删只失效引用镜头、音色不进指纹", () => {
+  const grouped = [
+    { id: "g1", title: "一", subtitle: "甲：台词一", narration: "台词一", durationTicks: 300000,
+      generation: { prompt: "同镜头", kind: "video", characterIds: ["hero"], keyframe: true, groupId: "shot1" } },
+    { id: "g2", title: "一", subtitle: "乙：台词二", narration: "台词二", durationTicks: 300000,
+      generation: { prompt: "同镜头", kind: "video", characterIds: ["hero"], keyframe: true, groupId: "shot1" } },
+    { id: "g3", title: "二", subtitle: "字幕", narration: "旁白", durationTicks: 300000,
+      generation: { prompt: "配角镜头", kind: "image", characterIds: ["side"], keyframe: false } },
+  ];
+  const base = stateOf([layer("grouped", 20, { scenes: grouped })]);
+  const keysBefore = generationActionKeys(base, "fake-chat");
+  assert.ok(keysBefore.ok);
+  // 改 hero 模板：只失效引用 hero 的 g1/g2，g3 不动（增量失效范围）
+  const changedHero = characters.map((c) =>
+    c.id === "hero" ? { ...c, promptTemplate: "新模板，{prompt}" } : c);
+  const afterHero = stateOf([
+    layer("grouped", 20, { scenes: grouped }),
+    layer("characters2", 30, { characters: changedHero }),
+  ]);
+  const keysAfter = generationActionKeys(afterHero, "fake-chat");
+  assert.ok(keysAfter.ok);
+  assert.notEqual(keysAfter.value.get("g1"), keysBefore.value.get("g1"));
+  assert.notEqual(keysAfter.value.get("g2"), keysBefore.value.get("g2"));
+  assert.equal(keysAfter.value.get("g3"), keysBefore.value.get("g3"));
+  // 只改 hero 音色：画面生成键全不变
+  const voiced = characters.map((c) =>
+    c.id === "hero" ? { ...c, voice: "zh-CN-YunxiNeural" } : c);
+  const afterVoice = stateOf([
+    layer("grouped", 20, { scenes: grouped }),
+    layer("characters2", 30, { characters: voiced }),
+  ]);
+  const keysVoice = generationActionKeys(afterVoice, "fake-chat");
+  assert.ok(keysVoice.ok);
+  assert.deepEqual([...keysVoice.value.entries()], [...keysBefore.value.entries()]);
+  const parsedChars = projectCharacters(afterVoice);
+  assert.ok(parsedChars.ok);
+  assert.equal(parsedChars.value[0]?.voice, "zh-CN-YunxiNeural");
+  // 组内规格不一致拒绝
+  const inconsistent = stateOf([layer("grouped", 20, {
+    scenes: [grouped[0] as never, { ...(grouped[1] as object), generation: { prompt: "别的", kind: "video", characterIds: ["hero"], keyframe: true, groupId: "shot1" } }],
+  })]);
+  assert.equal(generationActionKeys(inconsistent, "fake-chat").ok, false);
+});

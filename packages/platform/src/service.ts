@@ -26,15 +26,21 @@ import type { CommandBus } from "./bus.js";
 import { GenerationModule } from "./service/generation.js";
 import { ProposalsModule } from "./service/proposals.js";
 import { QueriesModule } from "./service/queries.js";
+import { RecipesModule } from "./service/recipes.js";
 import { RenderJobsModule } from "./service/render-jobs.js";
 import {
   ServiceContext,
+  type RecipeKind,
+  type RecipePortOptions,
   type RenderPortOptions,
   type ServicePorts,
 } from "./service/shared.js";
 import type { FileStore, JobRecord } from "./store.js";
 
 export type {
+  RecipeKind,
+  RecipePort,
+  RecipePortOptions,
   RenderOutcome,
   RenderPort,
   RenderPortOptions,
@@ -47,6 +53,7 @@ export class AirReelService {
   private readonly proposals: ProposalsModule;
   private readonly renderJobs: RenderJobsModule;
   private readonly generation: GenerationModule;
+  private readonly recipes: RecipesModule;
 
   constructor(store: FileStore, bus: CommandBus, ports: ServicePorts) {
     const ctx = new ServiceContext(store, bus, ports);
@@ -58,6 +65,7 @@ export class AirReelService {
       this.generation.sweepFulfillments(id),
     );
     this.renderJobs = new RenderJobsModule(ctx);
+    this.recipes = new RecipesModule(ctx);
   }
 
   // ---- 读工具（queries）----
@@ -237,5 +245,15 @@ export class AirReelService {
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
     return this.generation.keyframePropose(id, fulfillmentId, author, idempotencyKey, expectedRevision);
+  }
+  // ---- 配方（recipes，经注入 RecipePort）----
+  runRecipe(
+    kind: RecipeKind,
+    script: JsonValue,
+    idempotencyKey: string,
+    expectedRevision: number,
+    options: RecipePortOptions = {},
+  ): Promise<Result<JsonValue>> {
+    return this.recipes.runRecipe(kind, script, idempotencyKey, expectedRevision, options);
   }
 }

@@ -31,7 +31,7 @@ export const FFMPEG_PROVIDER_ID = "ffmpeg";
  */
 export const ffmpegProvider: AutomaticProviderContract = {
   id: FFMPEG_PROVIDER_ID,
-  version: "ffmpeg-9.1",
+  version: "ffmpeg-9.1-visual2",
   caps: {
     mediaKinds: ["visual-scene"],
     maxWidth: 7680,
@@ -458,18 +458,30 @@ export async function renderVisualScene(
   }
   const font = await findFont();
   const filterPath = (p: string): string => p.replaceAll("\\", "/").replaceAll(":", "\\:");
-  const drawtext =
-    `drawtext=${font ? `fontfile=${filterPath(font)}:` : ""}textfile=${filterPath(subtitlePath)}` +
-    `:fontsize=${input.subtitleFontPx}:fontcolor=white:borderw=2:bordercolor=black@0.6` +
-    `:box=1:boxcolor=black@0.65:boxborderw=12` +
-    `:x=(w-text_w)/2:y=h-text_h-${input.subtitleBottomPx}`;
+  // 空字幕（无字幕模式）不烧录：不画空框冒充字幕轨。
+  const drawtext = input.subtitle.trim() === ""
+    ? null
+    : `drawtext=${font ? `fontfile=${filterPath(font)}:` : ""}textfile=${filterPath(subtitlePath)}` +
+      `:fontsize=${input.subtitleFontPx}:fontcolor=white:borderw=2:bordercolor=black@0.6` +
+      `:box=1:boxcolor=black@0.65:boxborderw=12` +
+      `:x=(w-text_w)/2:y=h-text_h-${input.subtitleBottomPx}`;
+  // 重构图焦点：crop 位置按千分比在可裁余量内定位（500=居中）。
+  const focusX = input.focusXPermille ?? 500;
+  const focusY = input.focusYPermille ?? 500;
   const filter =
     `scale=${input.width}:${input.height}:force_original_aspect_ratio=increase,` +
-    `crop=${input.width}:${input.height},setsar=1,fps=${fps},format=yuv420p,${drawtext}`;
+    `crop=${input.width}:${input.height}:(in_w-out_w)*${focusX}/1000:(in_h-out_h)*${focusY}/1000,` +
+    `setsar=1,fps=${fps},format=yuv420p` +
+    (drawtext ? `,${drawtext}` : "");
+  // 选段裁切：-ss 精确seek 到源片段起点且不循环（段长由配方越界
+  // 校验保证，短于镜头时长时产出如实变短、QA 时长项判定）；
+  // 无选段的生成/导入视频循环补足到镜头时长。
   const inputArgs =
     input.visualKind === "image"
       ? ["-loop", "1", "-t", seconds, "-i", input.assetPath]
-      : ["-stream_loop", "-1", "-t", seconds, "-i", input.assetPath];
+      : input.trimStartTicks !== undefined
+        ? ["-ss", (input.trimStartTicks / 120000).toFixed(6), "-t", seconds, "-i", input.assetPath]
+        : ["-stream_loop", "-1", "-t", seconds, "-i", input.assetPath];
   const result = await runFfmpeg(
     [
       ...inputArgs,

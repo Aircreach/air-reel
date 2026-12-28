@@ -23,6 +23,13 @@ node packages/cli/dist/main.js recipe .air-reel-demo examples/dogfood/script.jso
 node packages/cli/dist/main.js replay .air-reel-demo dogfood
 node packages/cli/dist/main.js cost .air-reel-demo dogfood   # 成本账本：预估/实际/偏差
 
+# 漫剧配方：角色表+集/幕/镜头/对白→多音色配音→生成组关键帧先批→竖屏混排
+node packages/cli/dist/main.js comic-recipe .air-reel-comic examples/comic-drama/script.json
+node packages/cli/dist/main.js comic-resume .air-reel-comic comic-demo   # 交付/审批后继续
+# 切片配方：长视频导入（权利声明必填）→tick 选段→每条 variant 裁切/重构图
+cp examples/dogfood/out/dogfood.mp4 examples/clip/source.mp4            # 源素材不进仓
+node packages/cli/dist/main.js clip-recipe .air-reel-clip examples/clip/script.json
+
 # 二期演示：三规格派生（16:9/9:16/1:1）+ 双渲染通道 + Studio
 node packages/cli/dist/main.js recipe .air-reel-phase2 examples/phase2/script.json phase2.mp4
 node packages/cli/dist/main.js render .air-reel-phase2 phase2-demo out-remotion.mp4 --provider remotion
@@ -44,8 +51,11 @@ curl -X POST localhost:8730/projects/dogfood/render \
 ```
 
 读工具 `status/preview/timeline/transcript/fulfillments/qa/cost_report/proposal_diff`；写工具
-`create_project/propose/edit_propose/approve/apply/reject/render/cancel` 与生成履约
+`create_project/propose/edit_propose/approve/apply/reject/render/cancel`、生成履约
 `generation_request/fulfillment_deliver/fulfillment_reject/fulfillment_cancel/keyframe_propose`
+与配方 `comic_drama_recipe/clip_recipe/generation_resume`（经组合根注入的
+RecipePort 执行，脚本文件引用限制在 store 根内；新项目配方
+`expectedRevision=0`）
 一律带幂等键 +
 前置 revision：同键同请求重复调用返回既有结果（渲染返回既有 job、
 生成返回既有请求单），不重复执行、不重复记账；同键异请求冲突拒绝。
@@ -60,7 +70,7 @@ curl -X POST localhost:8730/projects/dogfood/render \
 ```
         cli（唯一组合根）/ Studio / HTTP / MCP / Agent 适配层（都是客户端）
                               │ 工具面（幂等键 + 前置 revision）
-        recipes    讲解配方：脚本→配音→分镜→渲染→QA（组合，端口注入）
+        recipes    讲解/生成混排/漫剧/切片配方（组合，端口注入）
         platform   命令总线 · 提案审批/部分接受 · store · runner · host
                               │
         engine     动作图 plan · caps 协商（权利+许可过滤）· QA · 统一 execute 契约
@@ -124,6 +134,13 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 - 真 TTS 配音（词级边界、重试、错误分类、代理/CA）、代码/图片/视频
   镜头混排、LUFS 测量与 loudnorm 归一化进 QA、增量渲染、日志回放。
 - HTTP + MCP 工具面、提案部分接受、渲染任务取消。
+- 漫剧配方（角色表音色/模板/参考 + 集/幕/镜头/对白剧本解析、多音色
+  配音主时钟、镜头生成组单履约、关键帧先批、说话人字幕、竖屏多规格）
+  与切片配方（长视频内容寻址导入+权利必填、tick 选段越界拒绝、每条
+  variant 裁切/重构图焦点/安全区、外挂字幕 cues 或无字幕、标题镜头、
+  源音频保留、共享单 blob、改一段只重跑该条），证据
+  `examples/comic-drama/evidence.json`、`examples/clip/evidence.json`；
+  工具面 `comic_drama_recipe/clip_recipe/generation_resume` HTTP/MCP 同定义。
 - 三期生成闭环后端（证据 `docs/phase3-generation-acceptance.md`、
   `examples/generated/evidence.json`）：聊天中介履约请求单状态机
   （挂起/交付回填/超时取消/幂等）、角色一致性意见、关键帧先批
@@ -135,7 +152,9 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 
 - 聊天中介真履约已跑通一条（关键帧审批→生成交付回填→混排成片
   20.5s 竖屏 QA 过）；自动 API 生成 Provider 未接（需账号/Key），
-  三期验收的占位素材证据不冒充真生成质量。
+  三期/漫剧验收的占位素材证据不冒充真生成质量。
+- 切片字幕只认外挂 cues 对齐或无字幕模式：ASR/高光自动选段未做，
+  不冒充自动字幕。
 
 - UI 后置（Air 决定，ADR-014）：Studio 只有 Storyboard 视图且样子未改，
   Timeline/Transcript 前端未做（后端投影/命令/工具面已备，不冒充三视图）。

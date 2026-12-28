@@ -1,0 +1,40 @@
+{
+  "projectId": "clip-demo",
+  "title": "狗粮长视频切片演示",
+  "seed": "air-reel-clip",
+  "source": {
+    "file": "source.mp4",
+    "source": "AirReel 狗粮讲解成片（examples/dogfood 自有生成，验收时复制为 source.mp4，媒体不进仓）",
+    "license": "自有生成；内含 edge-tts 配音，商用权利未明示",
+    "rights": "unconfirmed",
+    "generator": "air-reel explainer recipe"
+  },
+  "clips": [
+    {
+      "id": "clip-a",
+      "startTicks": 240000,
+      "endTicks": 960000,
+      "audio": "source",
+      "titleScene": { "title": "高光一", "subtitle": "视频是时间的函数", "durationTicks": 180000 },
+      "subtitles": {
+        "kind": "cues",
+        "cues": [
+          { "startTicks": 240000, "endTicks": 600000, "text": "AirReel 把视频看作时间的函数" },
+          { "startTicks": 720000, "endTicks": 960000, "text": "而非剪辑片段的堆叠" }
+        ]
+      }
+    },
+    {
+      "id": "clip-b",
+      "startTicks": 1440000,
+      "endTicks": 2040000,
+      "audio": "source",
+      "focusXPermille": 300,
+      "variant": {
+        "width": 1080, "height": 1080,
+        "subtitle": { "bottomPermille": 120, "sidePermille": 80, "fontPermille": 30 }
+      },
+      "subtitles": { "kind": "none" }
+    }
+  ]
+}

@@ -90,3 +90,47 @@ test("execute 真执行：图片素材视觉镜头产出可探针 MP4", async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("execute 选段裁切：trimStart+焦点+空字幕产出竖屏 MP4", async () => {
+  const root = await mkdtemp(join(tmpdir(), "air-reel-ffmpeg-clip-"));
+  try {
+    const srcPath = join(root, "source.mp4");
+    const made = await runFfmpeg([
+      "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=4",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", srcPath,
+    ]);
+    assert.ok(made.ok, made.ok ? "" : made.error.message);
+    const outcome = await ffmpegProvider.execute({
+      kind: "visual-scene",
+      input: {
+        assetPath: srcPath,
+        visualKind: "video",
+        subtitle: "",
+        durationTicks: 240000,
+        width: 360,
+        height: 640,
+        fpsNum: 30,
+        fpsDen: 1,
+        workDir: root,
+        sceneId: "clip1",
+        subtitleFontPx: 20,
+        subtitleBottomPx: 24,
+        trimStartTicks: 120000,
+        focusXPermille: 200,
+        focusYPermille: 500,
+      },
+    });
+    assert.ok(outcome.ok, outcome.ok ? "" : outcome.error.message);
+    if (outcome.value.kind !== "visual-scene") return;
+    const outPath = join(root, "clip-out.mp4");
+    await writeFile(outPath, outcome.value.bytes);
+    const probed = await probe(outPath);
+    assert.ok(probed.ok, probed.ok ? "" : probed.error.message);
+    assert.equal(probed.value.width, 360);
+    assert.equal(probed.value.height, 640);
+    assert.ok(Math.abs(probed.value.durationSeconds - 2) < 0.2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

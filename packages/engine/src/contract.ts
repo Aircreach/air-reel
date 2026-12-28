@@ -98,6 +98,11 @@ export interface VisualSceneInput {
   readonly sceneId: string;
   readonly subtitleFontPx: number;
   readonly subtitleBottomPx: number;
+  /** 源片段裁切起点 tick（导入长视频选段）；省略=从头循环补足。 */
+  readonly trimStartTicks?: number;
+  /** 重构图裁切焦点千分比（500=居中）；省略居中。 */
+  readonly focusXPermille?: number;
+  readonly focusYPermille?: number;
   readonly signal?: AbortSignal;
 }
 

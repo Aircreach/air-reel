@@ -31,6 +31,28 @@ export interface SceneGeneration {
   readonly characterIds: readonly string[];
   /** true=先生成关键帧并经提案审批后才放行视频/图片生成请求。 */
   readonly keyframe: boolean;
+  /**
+   * 生成组：同组场景共享一次履约与关键帧审批（一镜头多句对白）。
+   * 组内规格（prompt/kind/characterIds/keyframe）必须一致，
+   * domain/generation 的 generationGroups 校验，请求时长=组总时长。
+   */
+  readonly groupId?: string;
+}
+/** 结构化说话人（对白轨标注；字幕文本另含说话人前缀供烧录）。 */
+export interface SceneSpeaker {
+  readonly id: string;
+  readonly name: string;
+}
+/**
+ * 源片段（导入长视频选段）：visualAsset 内的裁切起点与音频来源。
+ * audio=source 保留源音频（与 narrationAsset 互斥），silent 静音；
+ * 焦点千分比决定竖屏重构图裁切位置（500=居中）。
+ */
+export interface SceneSourceClip {
+  readonly startTicks: number;
+  readonly audio: "source" | "silent";
+  readonly focusXPermille: number;
+  readonly focusYPermille: number;
 }
 export interface Scene {
   readonly id: string;
@@ -48,6 +70,8 @@ export interface Scene {
   /** 生成镜头规格（与 visualAsset 成品分开：规格是意图，素材是冻结结果）。 */
   readonly generation?: SceneGeneration;
   readonly keyframeAsset?: AssetHash;
+  readonly speaker?: SceneSpeaker;
+  readonly sourceClip?: SceneSourceClip;
 }
 
 export interface TimelineClip {
@@ -95,6 +119,7 @@ export interface TranscriptSentence {
   readonly alignment: "word" | "sentence";
   readonly words: readonly TranscriptWord[];
   readonly narrationStale: boolean;
+  readonly speaker?: SceneSpeaker;
 }
 export interface Transcript {
   readonly sentences: readonly TranscriptSentence[];
@@ -184,11 +209,15 @@ export function projectScenes(
       ) {
         return err({ kind: "validation", message: `scenes[${i}].generation 形状不合法` });
       }
+      if (g["groupId"] !== undefined && !isIdString(g["groupId"])) {
+        return err({ kind: "validation", message: `scenes[${i}].generation.groupId 不合法（ID 规则）` });
+      }
       withAssets.generation = {
         prompt: g["prompt"] as string,
         kind: g["kind"] as VisualKind,
         characterIds: [...(g["characterIds"] as string[])],
         keyframe: g["keyframe"] as boolean,
+        ...(g["groupId"] !== undefined ? { groupId: g["groupId"] as string } : {}),
       };
     }
     const stale = r["narrationStale"];
@@ -224,6 +253,51 @@ export function projectScenes(
         });
       }
       withAssets.narrationWords = parsedWords;
+    }
+    const speaker = r["speaker"];
+    if (speaker !== undefined) {
+      const s = asRecord(speaker as JsonValue);
+      if (!s || !isIdString(s["id"]) || typeof s["name"] !== "string" || s["name"] === "") {
+        return err({ kind: "validation", message: `scenes[${i}].speaker 须含合法 id 与非空 name` });
+      }
+      withAssets.speaker = { id: s["id"] as string, name: s["name"] as string };
+    }
+    const sourceClip = r["sourceClip"];
+    if (sourceClip !== undefined) {
+      const c = asRecord(sourceClip as JsonValue);
+      const permilleOk = (v: JsonValue | undefined): v is number =>
+        typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1000;
+      if (
+        !c || typeof c["startTicks"] !== "number" || !Number.isInteger(c["startTicks"]) ||
+        (c["startTicks"] as number) < 0 ||
+        (c["audio"] !== "source" && c["audio"] !== "silent") ||
+        !permilleOk(c["focusXPermille"]) || !permilleOk(c["focusYPermille"])
+      ) {
+        return err({
+          kind: "validation",
+          message: `scenes[${i}].sourceClip 形状不合法（startTicks 非负整数、audio=source|silent、焦点 0..1000 千分比）`,
+        });
+      }
+      // 非法组合不可表示：选段须有视频成品素材、不得与生成意图并存、
+      // 源音频不得与配音素材双音频源。
+      if (withAssets.visualKind !== "video" || withAssets.generation !== undefined) {
+        return err({
+          kind: "validation",
+          message: `scenes[${i}].sourceClip 须 visualKind=video 且不得与 generation 并存（成品选段或生成意图二选一）`,
+        });
+      }
+      if (c["audio"] === "source" && withAssets.narrationAsset !== undefined) {
+        return err({
+          kind: "validation",
+          message: `scenes[${i}] sourceClip.audio=source 与 narrationAsset 双音频源互斥`,
+        });
+      }
+      withAssets.sourceClip = {
+        startTicks: c["startTicks"] as number,
+        audio: c["audio"] as "source" | "silent",
+        focusXPermille: c["focusXPermille"] as number,
+        focusYPermille: c["focusYPermille"] as number,
+      };
     }
     scenes.push(withAssets);
   }
@@ -284,7 +358,13 @@ export function projectTimeline(
     tracks: [
       track("visual", "画面", (s) => s.visualKind ?? "code-scene"),
       track("narration", "配音", (s) =>
-        s.narrationStale ? "待重配音" : s.narrationAsset ? "已配音" : "无配音"),
+        s.narrationStale
+          ? "待重配音"
+          : s.sourceClip?.audio === "source"
+            ? "源音频"
+            : s.narrationAsset
+              ? s.speaker ? `已配音（${s.speaker.name}）` : "已配音"
+              : "无配音"),
       track("subtitle", "字幕", (s) => s.subtitle),
     ],
     source: sceneOpinionSource(state, variant),
@@ -342,6 +422,7 @@ export function projectTranscript(
         alignment: words.length > 0 ? "word" as const : "sentence" as const,
         words,
         narrationStale: stale,
+        ...(clip.scene.speaker ? { speaker: clip.scene.speaker } : {}),
       };
     }),
     source: timeline.value.source,
@@ -466,6 +547,8 @@ export const sceneToOpinionJson = (scene: Scene): JsonValue => ({
     ? { generation: { ...scene.generation, characterIds: [...scene.generation.characterIds] } }
     : {}),
   ...(scene.keyframeAsset ? { keyframeAsset: scene.keyframeAsset } : {}),
+  ...(scene.speaker ? { speaker: { ...scene.speaker } } : {}),
+  ...(scene.sourceClip ? { sourceClip: { ...scene.sourceClip } } : {}),
 });
 
 function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<readonly Scene[]> {
@@ -535,6 +618,10 @@ function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<reado
       };
       const second: Scene = {
         ...secondBase,
+        // 选段分割：后段裁切起点随分割点后移，源时间轴不断裂。
+        ...(scene.sourceClip
+          ? { sourceClip: { ...scene.sourceClip, startTicks: scene.sourceClip.startTicks + intent.atTick } }
+          : {}),
         id: intent.newSceneId,
         title: `${scene.title}（续）`,
         subtitle: subtitleChars.slice(cut).join("") || scene.subtitle,

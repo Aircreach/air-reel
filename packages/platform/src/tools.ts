@@ -25,7 +25,7 @@ import {
 } from "@aircreach/air-reel-domain";
 import type { AirReelService } from "./service.js";
 
-type FieldType = "string" | "integer" | "string[]" | "commands" | "intents";
+type FieldType = "string" | "integer" | "boolean" | "string[]" | "commands" | "intents" | "script";
 interface FieldSpec {
   readonly type: FieldType;
   readonly required: boolean;
@@ -48,6 +48,13 @@ const fieldJsonSchema = (spec: FieldSpec): JsonValue => {
       return { type: "string", description: spec.description };
     case "integer":
       return { type: "integer", description: spec.description };
+    case "boolean":
+      return { type: "boolean", description: spec.description };
+    case "script":
+      return {
+        type: "object",
+        description: spec.description,
+      };
     case "string[]":
       return { type: "array", items: { type: "string" }, description: spec.description };
     case "commands":
@@ -98,6 +105,19 @@ function parseInput(fields: FieldSpecs, raw: unknown): Result<ParsedInput> {
       case "integer":
         if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
           return err({ kind: "validation", message: `${name} 必须是非负整数` });
+        }
+        out[name] = value;
+        break;
+      case "boolean":
+        if (typeof value !== "boolean") {
+          return err({ kind: "validation", message: `${name} 必须是布尔` });
+        }
+        out[name] = value;
+        break;
+      case "script":
+        // 脚本深校验在配方包运行时解析；工具面只保证 JSON 对象信封。
+        if (typeof value !== "object" || value === null || Array.isArray(value)) {
+          return err({ kind: "validation", message: `${name} 必须是脚本对象` });
         }
         out[name] = value;
         break;
@@ -192,6 +212,19 @@ export function validateOutputName(outputName: string): Result<string> {
     : err({ kind: "validation", message: `outputName 不合法（须为单段 *.mp4 文件名）: ${outputName}` });
 }
 const int = (input: ParsedInput, name: string): number => input[name] as number;
+
+/** 配方工具便捷路由注入的 projectId 须与 script.projectId 一致（防打错项目）。 */
+const recipeProjectMatches = (input: ParsedInput): Result<true> => {
+  const projectId = input["projectId"] as string | undefined;
+  if (projectId === undefined) return ok(true);
+  const script = input["script"] as Record<string, unknown>;
+  return script["projectId"] === projectId
+    ? ok(true)
+    : err({
+        kind: "validation",
+        message: `projectId ${projectId} 与 script.projectId ${String(script["projectId"])} 不一致`,
+      });
+};
 
 export const toolDefs: readonly ToolDef[] = [
   defineTool("status", "项目状态：revision/哈希/场景/提案/任务", true, { projectId: projectField },
@@ -723,6 +756,98 @@ export const toolDefs: readonly ToolDef[] = [
       return service.keyframePropose(
         id.value, str(input, "fulfillmentId"), str(input, "author"),
         str(input, "idempotencyKey"), int(input, "expectedRevision"),
+      );
+    }),
+  defineTool("comic_drama_recipe",
+    "漫剧配方：角色表+集/幕/镜头/对白剧本→多音色配音主时钟→生成组关键帧先批→混排多规格→QA（创建新项目，expectedRevision=0；生成待履约/待审批时返回 awaiting，外部交付+审批后 generation_resume）",
+    false,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入，须与 script.projectId 一致）" },
+      script: { type: "script", required: true, description: "漫剧剧本 JSON（characters/episodes，文件引用限制在 store 根内）" },
+      outputName: { type: "string", required: false, description: "输出文件名（*.mp4）" },
+      approver: { type: "string", required: false, description: "关键帧代批审批人（须与作者不同；省略停待审批）" },
+      autoApprove: { type: "boolean", required: false, description: "显式自批关键帧（留痕）" },
+      author: { type: "string", required: false, description: "配方作者（默认 recipe）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const matches = recipeProjectMatches(input);
+      if (!matches.ok) return matches;
+      const outputName = input["outputName"] as string | undefined;
+      if (outputName !== undefined) {
+        const checked = validateOutputName(outputName);
+        if (!checked.ok) return checked;
+      }
+      return service.runRecipe(
+        "comic-drama",
+        input["script"] as JsonValue,
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+        {
+          ...(outputName ? { outputName } : {}),
+          ...((input["approver"] as string | undefined)
+            ? { approver: input["approver"] as string } : {}),
+          ...(input["autoApprove"] !== undefined
+            ? { autoApprove: input["autoApprove"] as boolean } : {}),
+          ...((input["author"] as string | undefined)
+            ? { author: input["author"] as string } : {}),
+        },
+      );
+    }),
+  defineTool("clip_recipe",
+    "切片配方：导入长视频（权利声明必填）→tick 选段→每条 variant 裁切/竖屏重构图→外挂字幕或无字幕→QA（创建新项目，expectedRevision=0；不做 ASR）",
+    false,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入，须与 script.projectId 一致）" },
+      script: { type: "script", required: true, description: "切片脚本 JSON（source/clips，源文件限制在 store 根内）" },
+      author: { type: "string", required: false, description: "配方作者（默认 recipe）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const matches = recipeProjectMatches(input);
+      if (!matches.ok) return matches;
+      return service.runRecipe(
+        "clip",
+        input["script"] as JsonValue,
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+        {
+          ...((input["author"] as string | undefined)
+            ? { author: input["author"] as string } : {}),
+        },
+      );
+    }),
+  defineTool("generation_resume",
+    "生成闭环续跑：外部交付/审批后继续关键帧→生成→混排回填→多规格渲染→QA（漫剧/生成混排共用）",
+    false,
+    {
+      projectId: projectField,
+      outputName: { type: "string", required: false, description: "输出文件名（*.mp4）" },
+      approver: { type: "string", required: false, description: "关键帧代批审批人（须与作者不同）" },
+      autoApprove: { type: "boolean", required: false, description: "显式自批关键帧（留痕）" },
+      author: { type: "string", required: false, description: "配方作者（默认 recipe）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const outputName = input["outputName"] as string | undefined;
+      if (outputName !== undefined) {
+        const checked = validateOutputName(outputName);
+        if (!checked.ok) return checked;
+      }
+      return service.runRecipe(
+        "generation-resume",
+        { projectId: str(input, "projectId") },
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+        {
+          ...(outputName ? { outputName } : {}),
+          ...((input["approver"] as string | undefined)
+            ? { approver: input["approver"] as string } : {}),
+          ...(input["autoApprove"] !== undefined
+            ? { autoApprove: input["autoApprove"] as boolean } : {}),
+          ...((input["author"] as string | undefined)
+            ? { author: input["author"] as string } : {}),
+        },
       );
     }),
 ];

@@ -11,7 +11,7 @@ import { AirReelService } from "./service.js";
 
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const readSrc = (rel: string): string => readFileSync(join(srcDir, rel), "utf8");
-const MODULES = ["shared", "queries", "proposals", "render-jobs", "generation"] as const;
+const MODULES = ["shared", "queries", "proposals", "render-jobs", "generation", "recipes"] as const;
 
 test("结构：service.ts 只剩门面组装（行数上限，逻辑回潮即红）", () => {
   const facade = readSrc("service.ts");
@@ -24,7 +24,7 @@ test("结构：service.ts 只剩门面组装（行数上限，逻辑回潮即红
   }
 });
 
-test("结构：五职责模块齐全且兄弟互不 import（只经 shared 与构造注入）", () => {
+test("结构：六职责模块齐全且兄弟互不 import（只经 shared 与构造注入）", () => {
   for (const name of MODULES) {
     const source = readSrc(join("service", `${name}.ts`));
     assert.ok(source.length > 0, `service/${name}.ts 存在`);
@@ -61,7 +61,7 @@ test("结构：门面方法齐全（公开工具面不因拆分缺项）", () =>
     "createProject", "propose", "approve", "apply", "reject", "editPropose",
     "render", "cancel", "waitJob",
     "sweepFulfillments", "fulfillments", "requestGeneration", "deliverFulfillment",
-    "rejectFulfillment", "cancelFulfillment", "keyframePropose",
+    "rejectFulfillment", "cancelFulfillment", "keyframePropose", "runRecipe",
   ] as const;
   for (const method of methods) {
     assert.equal(

@@ -5,9 +5,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
+  err,
   frameRate,
+  ok,
   parseProjectId,
   parseSeed,
+  type JsonValue,
   type Result,
 } from "@aircreach/air-reel-core";
 import {
@@ -24,16 +27,24 @@ import {
   serveMcpStdio,
   startHttpServer,
   validateOutputName,
+  type RecipePort,
   type RenderPort,
 } from "@aircreach/air-reel-platform";
 import { createEdgeTtsProvider } from "@aircreach/air-reel-providers-edge-tts";
 import {
   continueGeneratedRecipe,
+  parseClipScript,
+  parseComicDramaScript,
   parseExplainerScript,
   parseGeneratedScript,
+  runClipFromFile,
+  runClipRecipe,
+  runComicDramaFromFile,
+  runComicDramaRecipe,
   runExplainerFromFile,
   runExplainerRecipe,
   runGeneratedFromFile,
+  type ClipPorts,
   type ExplainerPorts,
   type ExplainerScript,
   type GeneratedPorts,
@@ -51,13 +62,19 @@ const req = (value: string | undefined, usage: string): string =>
   value === undefined ? fail(usage) : value;
 
 const USAGE =
-  "用法: air-reel <init|recipe|gen-recipe|gen-resume|dispatch|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
+  "用法: air-reel <init|recipe|gen-recipe|gen-resume|comic-recipe|comic-resume|clip-recipe|dispatch|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
   "  init   <root> <projectId> <title> [width height]  画布正偶数整数、≤8K\n" +
   "  recipe <root> <script.json> [outputName]  讲解配方一条命令（脚本→分镜→配音→渲染→QA）\n" +
   "  gen-recipe <root> <script.json> [outputName] [--approver <name>] [--auto-approve]\n" +
   "             生成混排配方（聊天中介挂起待履约；关键帧默认不自批，停待审批）\n" +
   "  gen-resume <root> <projectId> [outputName] [--approver <name>] [--auto-approve]\n" +
   "             外部交付/审批后继续生成闭环\n" +
+  "  comic-recipe <root> <script.json> [outputName] [--approver <name>] [--auto-approve]\n" +
+  "             漫剧配方（角色表+集/幕/镜头/对白→多音色配音→生成组关键帧先批→竖屏混排→QA）\n" +
+  "  comic-resume <root> <projectId> [outputName] [--approver <name>] [--auto-approve]\n" +
+  "             漫剧外部交付/审批后继续生成闭环\n" +
+  "  clip-recipe <root> <script.json>\n" +
+  "             切片配方（长视频导入→tick 选段→每条 variant 裁切/重构图→字幕→QA）\n" +
   "  dispatch <root> <projectId> <command.json>  直落命令（绕提案审批，本地运维用）\n" +
   "  status <root> <projectId>\n" +
   "  cost   <root> <projectId>                 成本报告（账本实际/偏差/预算/区间）\n" +
@@ -95,22 +112,69 @@ function makeComposition(root: string): Composition {
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     });
   };
-  return { store, bus, service: new AirReelService(store, bus, { render: renderPort }) };
+  const core = { store, bus };
+  const recipePort: RecipePort = async (kind, script, options) => {
+    // 工具面脚本文件引用限制在 store 根内（contained 校验在配方内）。
+    const baseDir = resolve(store.root);
+    const author = options.author ?? "air";
+    if (kind === "generation-resume") {
+      const rawId = (script as Record<string, JsonValue>)["projectId"];
+      if (typeof rawId !== "string") {
+        return err({ kind: "validation", message: "generation-resume 需要 projectId" });
+      }
+      const projectId = parseProjectId(rawId);
+      if (!projectId.ok) return projectId;
+      const report = await continueGeneratedRecipe(
+        store, bus,
+        makeGeneratedPorts(core, {
+          projectId: rawId, title: rawId, seed: "resume", scenes: [],
+        }),
+        {
+          projectId: projectId.value,
+          author,
+          ...(options.approver ? { approver: options.approver } : {}),
+          ...(options.autoApprove !== undefined ? { autoApprove: options.autoApprove } : {}),
+          ...(options.outputName ? { outputName: options.outputName } : {}),
+        },
+      );
+      return report.ok ? ok(JSON.parse(JSON.stringify(report.value)) as JsonValue) : report;
+    }
+    if (kind === "comic-drama") {
+      const parsed = parseComicDramaScript(script);
+      if (!parsed.ok) return parsed;
+      const report = await runComicDramaRecipe(
+        store, bus, parsed.value,
+        makeGeneratedPorts(core, {
+          projectId: parsed.value.projectId, title: parsed.value.title,
+          seed: parsed.value.seed, scenes: [],
+        }),
+        {
+          baseDir, author,
+          ...(options.approver ? { approver: options.approver } : {}),
+          ...(options.autoApprove !== undefined ? { autoApprove: options.autoApprove } : {}),
+          ...(options.outputName ? { outputName: options.outputName } : {}),
+        },
+      );
+      return report.ok ? ok(JSON.parse(JSON.stringify(report.value)) as JsonValue) : report;
+    }
+    const parsed = parseClipScript(script);
+    if (!parsed.ok) return parsed;
+    const report = await runClipRecipe(store, bus, parsed.value, makeClipPorts(core), {
+      baseDir, author,
+    });
+    return report.ok ? ok(JSON.parse(JSON.stringify(report.value)) as JsonValue) : report;
+  };
+  return {
+    store,
+    bus,
+    service: new AirReelService(store, bus, { render: renderPort, recipe: recipePort }),
+  };
 }
 
-/** 配方端口组装：edge-tts 配音 + 本管线渲染（cli 与 studio 共用）。 */
-function makeRecipePorts(
-  composition: Composition,
-  script: ExplainerScript,
-): ExplainerPorts {
+/** 配方渲染端口：本管线渲染 + 任务登记（全部配方共用一份）。 */
+function makeRecipeRender(composition: Pick<Composition, "store" | "bus">): ExplainerPorts["render"] {
   const { store, bus } = composition;
-  return {
-    // 配音端口即契约本身（ADR-016）：脚本音色/语速作 Provider 缺省。
-    narration: createEdgeTtsProvider({
-      ...(script.voice ? { voice: script.voice } : {}),
-      ...(script.rate ? { rate: script.rate } : {}),
-    }),
-    render: async (projectId, outputName, options) => {
+  return async (projectId, outputName, options) => {
       const output = join(store.root, "projects", projectId, "renders", outputName);
       await mkdir(join(store.root, "projects", projectId, "renders"), { recursive: true });
       const outcome = await renderProject(store, bus, projectId, output, {
@@ -155,9 +219,29 @@ function makeRecipePorts(
         if (!written.ok) return written;
       }
       return outcome;
-    },
+  };
+}
+
+/** 配方端口组装：edge-tts 配音 + 本管线渲染（cli 与 studio 共用）。 */
+function makeRecipePorts(
+  composition: Pick<Composition, "store" | "bus">,
+  script: ExplainerScript,
+): ExplainerPorts {
+  return {
+    // 配音端口即契约本身（ADR-016）：脚本音色/语速作 Provider 缺省；
+    // 漫剧每句音色经 execute 请求覆盖（角色表音色）。
+    narration: createEdgeTtsProvider({
+      ...(script.voice ? { voice: script.voice } : {}),
+      ...(script.rate ? { rate: script.rate } : {}),
+    }),
+    render: makeRecipeRender(composition),
     probeDurationSeconds,
   };
+}
+
+/** 切片端口：渲染 + 源时长探针（无配音）。 */
+function makeClipPorts(composition: Pick<Composition, "store" | "bus">): ClipPorts {
+  return { render: makeRecipeRender(composition), probeDurationSeconds };
 }
 
 function makeMeta(
@@ -212,7 +296,7 @@ const checkedOutputName = (raw: string | undefined): string | undefined =>
 
 /** 生成配方端口：无真生成 Provider 注册（聊天中介挂起，适配层履约）。 */
 function makeGeneratedPorts(
-  composition: Composition,
+  composition: Pick<Composition, "store" | "bus">,
   script: ExplainerScript,
 ): GeneratedPorts {
   return { ...makeRecipePorts(composition, script), generationProviders: [] };
@@ -323,6 +407,82 @@ async function main(argv: readonly string[]): Promise<void> {
       if (report.status === "completed" && !report.renders.every((r) => r.qaPass)) {
         process.exit(1);
       }
+      return;
+    }
+    case "comic-recipe": {
+      const { positional, flags } = parseFlags(args, ["approver", "auto-approve"]);
+      const root = req(positional[0], USAGE);
+      const scriptPath = req(positional[1], USAGE);
+      const outputName = checkedOutputName(positional[2]);
+      const composition = makeComposition(root);
+      const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
+      const script = unwrap(parseComicDramaScript(raw));
+      const report = unwrap(
+        await runComicDramaFromFile(
+          composition.store, composition.bus, scriptPath,
+          makeGeneratedPorts(composition, {
+            projectId: script.projectId, title: script.title, seed: script.seed, scenes: [],
+          }),
+          {
+            author: "air",
+            ...(flags["approver"] ? { approver: flags["approver"] } : {}),
+            ...(flags["auto-approve"] ? { autoApprove: true } : {}),
+            ...(outputName ? { outputName } : {}),
+            onStage: (stageName, detail) =>
+              console.error(`[comic-recipe] ${stageName}: ${detail}`),
+          },
+        ),
+      );
+      console.log(JSON.stringify(report, null, 2));
+      if (report.result.status === "completed" && !report.result.renders.every((r) => r.qaPass)) {
+        process.exit(1);
+      }
+      return;
+    }
+    case "comic-resume": {
+      const { positional, flags } = parseFlags(args, ["approver", "auto-approve"]);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const outputName = checkedOutputName(positional[2]) ?? "comic-drama.mp4";
+      const composition = makeComposition(root);
+      const report = unwrap(
+        await continueGeneratedRecipe(
+          composition.store, composition.bus,
+          makeGeneratedPorts(composition, {
+            projectId, title: projectId, seed: "resume", scenes: [],
+          }),
+          {
+            projectId: unwrap(parseProjectId(projectId)),
+            author: "air",
+            ...(flags["approver"] ? { approver: flags["approver"] } : {}),
+            ...(flags["auto-approve"] ? { autoApprove: true } : {}),
+            outputName,
+            onStage: (stageName, detail) =>
+              console.error(`[comic-resume] ${stageName}: ${detail}`),
+          },
+        ),
+      );
+      console.log(JSON.stringify(report, null, 2));
+      if (report.status === "completed" && !report.renders.every((r) => r.qaPass)) {
+        process.exit(1);
+      }
+      return;
+    }
+    case "clip-recipe": {
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const scriptPath = req(positional[1], USAGE);
+      const composition = makeComposition(root);
+      const report = unwrap(
+        await runClipFromFile(composition.store, composition.bus, scriptPath,
+          makeClipPorts(composition), {
+            author: "air",
+            onStage: (stageName, detail) =>
+              console.error(`[clip-recipe] ${stageName}: ${detail}`),
+          }),
+      );
+      console.log(JSON.stringify(report, null, 2));
+      if (!report.clips.every((c) => c.qaPass)) process.exit(1);
       return;
     }
     case "dispatch": {

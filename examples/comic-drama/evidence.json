@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-28",
+  "note": "真 edge-tts 多音色配音（小林 Xiaoxiao / 老周 Yunxi）+ 真 FFmpeg 混排渲染；生成交付为 ffmpeg 程序生成占位素材（非真生成），经聊天中介请求单交付回填，关键帧走提案审批",
+  "flow": [
+    "comic-recipe → awaiting-fulfillment（shot1 keyframe 请求单，角色模板合成提示词，组时长=两句对白总时长）",
+    "fulfillment_deliver 关键帧 → keyframe_propose → approve（哈希+审批人 air+时间）→ apply（revision 4→5）",
+    "comic-resume → awaiting shot1 visual（携带已审批关键帧）→ 交付",
+    "comic-resume → awaiting shot2 visual → 交付",
+    "comic-resume → completed：混排回填（shot1 两句共享同一生成素材）+ 竖屏/方形双规格渲染"
+  ],
+  "dialogue": { "episodes": 1, "acts": 1, "shots": 2, "lines": 3,
+    "speakers": [
+      { "id": "lin", "voice": "zh-CN-XiaoxiaoNeural", "lines": 2 },
+      { "id": "zhou", "voice": "zh-CN-YunxiNeural", "lines": 1 }
+    ] },
+  "renders": [
+    { "variant": null, "canvas": "720x1280", "qaPass": true, "qa": "5/5",
+      "durationTicks": 1088000, "loudness": "-13.81 LUFS, TP -1.47 dBTP", "provenance": "6/6" },
+    { "variant": "square", "canvas": "1080x1080", "qaPass": true, "qa": "5/5" }
+  ],
+  "fulfillments": [
+    { "sceneId": "ep1.act1.shot1.1", "stage": "keyframe", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "ep1.act1.shot1.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "ep1.act1.shot2.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 }
+  ],
+  "ledger": { "entryCount": 16, "totalActualQuotaUnits": 40,
+    "narrationQuotaUnits": 37, "generationQuotaUnits": 3 },
+  "replay": { "revision": 6,
+    "stateHash": "9933889a260ac6428af3edaf89c57743762743eab39bd079b47b0d25b4845407",
+    "replayEqual": true },
+  "media": ".air-reel-comic/（gitignore，媒体不进仓）"
+}

@@ -29,6 +29,9 @@ export interface CharacterProfile {
   /** 提示词模板，`{prompt}` 为场景提示词占位；无占位则模板前置拼接。 */
   readonly promptTemplate: string;
   readonly negativePrompt: string;
+  /** 对白音色/语速（漫剧多音色）；不进角色指纹，改音色不失效画面。 */
+  readonly voice?: string;
+  readonly rate?: string;
 }
 
 const asRecord = (v: JsonValue | undefined): Record<string, JsonValue> | null =>
@@ -63,12 +66,20 @@ export function projectCharacters(
       if (!hash.ok) return hash;
       refs.push(hash.value);
     }
+    if (
+      (r["voice"] !== undefined && (typeof r["voice"] !== "string" || r["voice"] === "")) ||
+      (r["rate"] !== undefined && (typeof r["rate"] !== "string" || r["rate"] === ""))
+    ) {
+      return err({ kind: "validation", message: `characters[${i}].voice/rate 必须是非空字符串` });
+    }
     out.push({
       id: r["id"] as string,
       name: r["name"] as string,
       referenceAssets: refs,
       promptTemplate: r["promptTemplate"] as string,
       negativePrompt: r["negativePrompt"] as string,
+      ...(r["voice"] !== undefined ? { voice: r["voice"] as string } : {}),
+      ...(r["rate"] !== undefined ? { rate: r["rate"] as string } : {}),
     });
   }
   const ids = new Set(out.map((c) => c.id));
@@ -137,8 +148,57 @@ export const generationPromptHash = (composed: ComposedPrompt): AssetHash =>
   });
 
 /**
- * 生成动作缓存键：只含该场景生成输入（合成提示词/角色指纹/时长/画布/
- * Provider/关键帧）。改角色意见只改引用它的场景键——增量失效范围判据。
+ * 生成组划分：同 groupId 场景共享一次履约（无 groupId 自成一组）。
+ * 组内规格不一致（prompt/kind/characterIds/keyframe 不同）当场拒绝——
+ * 同组两份规格会让"共享哪次履约"不可判定，非法状态不进履约管线。
+ * 返回组首场景 id → 成员场景（保持场景序）。
+ */
+export function generationGroups(
+  scenes: readonly Scene[],
+): Result<ReadonlyMap<string, readonly Scene[]>> {
+  const groups = new Map<string, Scene[]>();
+  for (const scene of scenes) {
+    if (!scene.generation) continue;
+    const key = scene.generation.groupId ?? scene.id;
+    const members = groups.get(key) ?? [];
+    const leader = members[0];
+    if (leader?.generation) {
+      const a = leader.generation;
+      const b = scene.generation;
+      if (
+        a.prompt !== b.prompt || a.kind !== b.kind || a.keyframe !== b.keyframe ||
+        a.characterIds.join("\n") !== b.characterIds.join("\n")
+      ) {
+        return err({
+          kind: "validation",
+          message:
+            `生成组 ${key} 规格不一致：场景 ${leader.id} 与 ${scene.id} 的 ` +
+            `prompt/kind/characterIds/keyframe 必须相同（同组共享一次履约）`,
+        });
+      }
+    }
+    members.push(scene);
+    groups.set(key, members);
+  }
+  return ok(groups);
+}
+
+/** 场景所属生成组总时长（请求单时长口径：一镜头多句生成整段）。 */
+export function generationGroupDurationTicks(
+  scenes: readonly Scene[],
+  scene: Scene,
+): Result<number> {
+  const groups = generationGroups(scenes);
+  if (!groups.ok) return groups;
+  const key = scene.generation?.groupId ?? scene.id;
+  const members = groups.value.get(key) ?? [scene];
+  return ok(members.reduce((sum, s) => sum + s.durationTicks, 0));
+}
+
+/**
+ * 生成动作缓存键：只含该场景生成输入（合成提示词/角色指纹/组时长/画布/
+ * Provider/关键帧）。改角色意见只改引用它的场景键——增量失效范围判据；
+ * 改组内任一句时长改组时长，同组键全变、组外不动。
  */
 export function generationActionKeys(
   state: ProjectState,
@@ -148,18 +208,24 @@ export function generationActionKeys(
   if (!scenes.ok) return scenes;
   const characters = projectCharacters(state);
   if (!characters.ok) return characters;
+  const groups = generationGroups(scenes.value);
+  if (!groups.ok) return groups;
   const keys = new Map<string, AssetHash>();
   for (const scene of scenes.value) {
     if (!scene.generation) continue;
     const composed = composeGenerationPrompt(scene, characters.value);
     if (!composed.ok) return composed;
+    const groupKey = scene.generation.groupId ?? scene.id;
+    const groupDuration = (groups.value.get(groupKey) ?? [scene])
+      .reduce((sum, s) => sum + s.durationTicks, 0);
     keys.set(
       scene.id,
       hashJson({
         sceneId: scene.id,
+        groupId: scene.generation.groupId ?? null,
         promptHash: generationPromptHash(composed.value),
         kind: scene.generation.kind,
-        durationTicks: scene.durationTicks,
+        durationTicks: groupDuration,
         canvas: { width: state.meta.canvas.width, height: state.meta.canvas.height },
         providerId,
         keyframeAsset: scene.keyframeAsset ?? null,
@@ -265,7 +331,22 @@ export function checkKeyframeGate(
   if (!scene.generation?.keyframe) return ok(null);
   const keyframes = projectKeyframes(state);
   if (!keyframes.ok) return keyframes;
-  const approved = keyframes.value.get(scene.id);
+  // 生成组共享关键帧审批：组内任一成员名下的已批关键帧（提示词哈希
+  // 匹配）即放行全组——审批绑的是提示词，不是某一句对白。
+  let approved = keyframes.value.get(scene.id);
+  if (!approved && scene.generation.groupId) {
+    const scenes = projectScenes(state);
+    if (!scenes.ok) return scenes;
+    const groups = generationGroups(scenes.value);
+    if (!groups.ok) return groups;
+    for (const member of groups.value.get(scene.generation.groupId) ?? []) {
+      const candidate = keyframes.value.get(member.id);
+      if (candidate && candidate.promptHash === generationPromptHash(composed)) {
+        approved = candidate;
+        break;
+      }
+    }
+  }
   if (!approved) {
     return err({
       kind: "conflict",

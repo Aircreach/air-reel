@@ -19,7 +19,12 @@
 - `asset`：内容寻址模型、出处/许可/结构化权利状态（rights 必填枚举）/成本记录；渲染权利门查场景实际引用集。禁止：路径作为身份、引用解析 IO。
 投影（只读，无状态）：
 - `timeline`：画面/配音/字幕三轨、片段 tick 布局、意见来源与锁定状态的
-  只读投影；选中/播放头是投影参数（`resolveSelection` 纯函数解析，
+  只读投影；场景可带结构化说话人 `speaker{id,name}`（对白轨标注，
+  字幕文本含说话人前缀供烧录）与源片段 `sourceClip{startTicks,
+  audio:source|silent,focusX/YPermille}`（导入长视频选段：裁切起点、
+  源音频/静音、重构图焦点；与 narrationAsset/generation 互斥、
+  须 visualKind=video，非法组合投影期拒绝）。
+  选中/播放头是投影参数（`resolveSelection` 纯函数解析，
   不进状态）。移动/裁剪/分割/删除等编辑意图纯函数生成提案命令。
   禁止：第二份时间轴真相、编辑直接改状态。
 - `text`：文稿/字幕/逐句逐词对齐投影，与时间轴互为投影。词级边界随场景
@@ -33,7 +38,10 @@
   禁止：变体成为第二份项目真相、把规格写进 meta。
 - `generation`：生成请求单与履约状态机（requested/fulfilled/rejected/
   expired/cancelled，判别联合、非法转移冲突拒绝）、角色/风格参考意见
-  投影（`characters`：参考素材哈希/提示词模板/负面约束）、关键帧审批
+  投影（`characters`：参考素材哈希/提示词模板/负面约束/可选音色
+  voice+rate——音色不进角色指纹，改音色不失效画面生成）、生成组
+  （`generation.groupId`：同组场景共享一次履约与关键帧审批，组内
+  规格必须一致、请求时长=组总时长，漫剧一镜头多句对白用）、关键帧审批
   意见投影（`keyframes`）与放行判定、生成动作缓存键（角色意见只失效
   引用它的生成动作）。确定性分级 generative：结果冻结为内容寻址素材
   靠哈希引用，不承诺重跑一致。禁止：写死任何具体生成服务、墙钟
@@ -71,7 +79,11 @@
 - `service`：总线之上的工具面（status/preview/timeline/transcript/fulfillments/qa/
   cost_report/proposal_diff 读；edit_propose 把编辑意图经 domain 生成提案后
   走 propose，界面将来只是投影呈现；
-  create/propose/approve/apply/reject/render/cancel 写；生成履约：
+  create/propose/approve/apply/reject/render/cancel 写；配方写：
+  comic_drama_recipe/clip_recipe/generation_resume 经注入的
+  RecipePort 执行（platform 不认识配方包，组合根组装；新项目配方
+  expectedRevision=0、幂等记录落盘后同键同脚本返回原报告，
+  项目已存在且无幂等命中冲突拒绝不覆盖）；生成履约：
   generation_request 发请求单（关键帧未批不放行视频生成、超预算显式
   拒绝）、fulfillment_deliver 回填冻结素材+出处+账本（幂等交付不
   重复记账）、fulfillment_reject/cancel、keyframe_propose 把已交付
@@ -88,7 +100,8 @@
   （status/preview/timeline/transcript/qa/cost/proposalDiff 只读）、
   `proposals`（create/propose/approve/apply/reject/editPropose）、
   `render-jobs`（render/cancel/任务登记/并发槽）、`generation`
-  （履约请求单/交付/拒绝/取消/关键帧提案）、`shared`
+  （履约请求单/交付/拒绝/取消/关键帧提案）、`recipes`
+  （配方工具面语义：revision/幂等/冲突，执行经 RecipePort）、`shared`
   （幂等/revision 校验/摘要形状）；`service.ts` 只剩
   AirReelService 门面组装与 RenderPort 类型。模块间只经
   shared 与构造注入协作，禁止互相 import 形成环。
@@ -112,7 +125,18 @@ ui.ts 禁止硬编码具体 Provider（ADR-016，前端呈现本身不变）。
 ## recipes（B 级）
 讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令；
 生成混排配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
-关键帧提案审批→生成镜头+代码镜头混排→多规格→QA。聊天中介通道无
+关键帧提案审批→生成镜头+代码镜头混排→多规格→QA。
+漫剧配方（comic-drama）：角色表（音色/模板/参考）+ 集/幕/镜头/
+对白剧本运行时解析（未定义角色说台词、重复 id、空镜头当场拒）→
+每句对白按角色音色配音主时钟（同一协商管线）→ 镜头生成组
+（关键帧先批、角色一致性指纹，一镜头多句只履约一次）→ 生成画面
++说话人字幕混排→竖屏多规格→QA；角色增删只失效引用它的生成动作。
+切片配方（clip）：导入长视频（内容寻址+出处+权利声明必填，缺
+rights 拒绝）→ tick 精确选段（帧网格对齐、越界拒绝）→ 每条切片
+一个 variant（裁切/竖屏重构图焦点/字幕安全区）→ 字幕外挂 cues
+对齐分段或无字幕模式（诚实标注，不做 ASR）→ 标题代码镜头可选
+→ QA；源素材单 blob 共享，改一段只失效该 variant 动作子图。
+聊天中介通道无
 驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动；关键帧默认不自批，返回 awaiting-approval 待外部审批后 resume（显式异名 approver 或 autoApprove 才代批）。
 被 cli 与 studio 消费；TTS/渲染以端口注入（组合根组装），配方只组合
 公开能力（bus/engine 协商/账本），不加新原语、不认识具体 Provider 包。
@@ -125,7 +149,8 @@ caps.rights=commercial-unconfirmed 显式声明，商用协商可过滤）、
 providers-remotion（代码镜头第二解释器，caps.license.class=
 source-available-restricted 显式声明，permissive-only 协商可过滤；
 产出物权利与工具许可分开声明，见 ADR-012）、providers-ffmpeg
-（visual-scene 视觉镜头混排 Provider，caps.license.class=copyleft
+（visual-scene 视觉镜头混排 Provider，含源片段裁切起点/重构图
+焦点/空字幕不烧录，caps.license.class=copyleft
 如实声明本机 GPL 构建；探针/响度测量/拼接归一化等收尾工具函数
 同包导出，cli 不再内藏 ffmpeg 实现）。
 统一契约（唯一接入面，ADR-016）：caps（含权利状态 rights 与许可类别 license）、能力需求、成本向量

@@ -105,6 +105,12 @@ interface ScenePayload {
     readonly narrationAsset?: string;
     readonly visualAsset?: string;
     readonly visualKind?: "image" | "video";
+    readonly sourceClip?: {
+      readonly startTicks: number;
+      readonly audio: "source" | "silent";
+      readonly focusXPermille: number;
+      readonly focusYPermille: number;
+    };
   };
   readonly canvas: {
     readonly width: number;
@@ -157,12 +163,31 @@ function parseScenePayload(payload: JsonValue): ScenePayload | null {
   if (visualKindRaw !== undefined && visualKindRaw !== "image" && visualKindRaw !== "video") {
     return null;
   }
+  let sourceClip: ScenePayload["scene"]["sourceClip"];
+  if (scene["sourceClip"] !== undefined) {
+    const c = scene["sourceClip"];
+    if (
+      !isRecord(c) ||
+      typeof c["startTicks"] !== "number" || !Number.isInteger(c["startTicks"]) ||
+      (c["startTicks"] as number) < 0 ||
+      (c["audio"] !== "source" && c["audio"] !== "silent") ||
+      typeof c["focusXPermille"] !== "number" ||
+      typeof c["focusYPermille"] !== "number"
+    ) return null;
+    sourceClip = {
+      startTicks: c["startTicks"] as number,
+      audio: c["audio"] as "source" | "silent",
+      focusXPermille: c["focusXPermille"] as number,
+      focusYPermille: c["focusYPermille"] as number,
+    };
+  }
   return {
     scene: {
       id, title, subtitle, durationTicks,
       ...(narrationAsset ? { narrationAsset } : {}),
       ...(visualAsset ? { visualAsset } : {}),
       ...(visualKindRaw ? { visualKind: visualKindRaw } : {}),
+      ...(sourceClip ? { sourceClip } : {}),
     },
     canvas: { width, height, frameRate: { num, den } },
     variant: typeof payload["variant"] === "string" ? payload["variant"] : null,
@@ -397,6 +422,23 @@ export async function checkRenderGate(
       });
     }
   }
+  // 选段越界硬门：sourceClip 起点+场景时长不得超源素材实测时长
+  // （一帧容差）；循环补足不许掩盖选段越界。
+  for (const scene of scenes) {
+    if (!scene.sourceClip || !scene.visualAsset) continue;
+    const seconds = await probeDurationSeconds(store.blobPath(scene.visualAsset));
+    if (!seconds.ok) return seconds;
+    const sourceTicks = Math.round(seconds.value * 120000);
+    if (scene.sourceClip.startTicks + scene.durationTicks > sourceTicks + tolerance) {
+      return err({
+        kind: "validation",
+        message:
+          `拒绝渲染：场景 ${scene.id} 选段 ${scene.sourceClip.startTicks}..` +
+          `${scene.sourceClip.startTicks + scene.durationTicks} 越出源素材时长 ${sourceTicks} ticks；` +
+          `请收紧选段或换源素材`,
+      });
+    }
+  }
   return ok(references.value);
 }
 
@@ -626,6 +668,13 @@ export async function renderProject(
               sceneId: scene.id,
               subtitleFontPx: payload.layout.subtitleFontPx,
               subtitleBottomPx: payload.layout.subtitleBottomPx,
+              ...(scene.sourceClip
+                ? {
+                    trimStartTicks: scene.sourceClip.startTicks,
+                    focusXPermille: scene.sourceClip.focusXPermille,
+                    focusYPermille: scene.sourceClip.focusYPermille,
+                  }
+                : {}),
               signal: ctx.signal,
             },
           },
@@ -714,9 +763,27 @@ export async function renderProject(
       const muxedPath = join(workDir, `${scene.id}-muxed.mp4`);
       await writeFile(silentPath, silentBytes);
       const seconds = (scene.durationTicks / 120000).toFixed(6);
-      const muxArgs = scene.narrationAsset
+      const sourceAudioPath =
+        scene.sourceClip?.audio === "source" && scene.visualAsset
+          ? store.blobPath(
+              (() => {
+                const h = parseAssetHash(scene.visualAsset as string);
+                if (!h.ok) throw new Error(h.error.message);
+                return h.value;
+              })(),
+            )
+          : null;
+      const muxArgs = sourceAudioPath
         ? [
             "-i", silentPath,
+            "-ss", ((scene.sourceClip?.startTicks ?? 0) / 120000).toFixed(6),
+            "-i", sourceAudioPath,
+            "-filter_complex", `[1:a]apad,atrim=0:${seconds},aresample=48000[a]`,
+            "-map", "0:v", "-map", "[a]",
+          ]
+        : scene.narrationAsset
+          ? [
+              "-i", silentPath,
             "-i", store.blobPath(
               (() => {
                 const h = parseAssetHash(scene.narrationAsset as string);
@@ -724,14 +791,14 @@ export async function renderProject(
                 return h.value;
               })(),
             ),
-            "-filter_complex", `[1:a]apad,atrim=0:${seconds},aresample=48000[a]`,
-            "-map", "0:v", "-map", "[a]",
-          ]
-        : [
-            "-i", silentPath,
-            "-f", "lavfi", "-t", seconds, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-            "-map", "0:v", "-map", "1:a",
-          ];
+              "-filter_complex", `[1:a]apad,atrim=0:${seconds},aresample=48000[a]`,
+              "-map", "0:v", "-map", "[a]",
+            ]
+          : [
+              "-i", silentPath,
+              "-f", "lavfi", "-t", seconds, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+              "-map", "0:v", "-map", "1:a",
+            ];
       const mux = await runFfmpeg(
         [...muxArgs, "-c:v", "copy", "-c:a", "aac", "-t", seconds, muxedPath],
         ctx.signal,

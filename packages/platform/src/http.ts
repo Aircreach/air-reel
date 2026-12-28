@@ -4,7 +4,7 @@
 // proposal_diff,fulfillments}（可带 ?variant=&sceneId=&playheadTick=&status=）、
 // POST /projects（create_project）、POST /projects/:id/{propose,edit_propose,
 // approve,apply,reject,render,cancel,generation_request,fulfillment_deliver,
-// fulfillment_reject,fulfillment_cancel,keyframe_propose}
+// fulfillment_reject,fulfillment_cancel,keyframe_propose,comic_drama_recipe,clip_recipe,generation_resume}
 // 便捷路由与 toolDefs 全覆盖一致（一致性测试执法），无独占功能。
 // 传输面防护：Host 只认 loopback 名、Origin 存在须 loopback、
 // POST 必须 application/json——防 DNS rebinding / 跨站表单打本地服务。
@@ -23,7 +23,8 @@ export const PROPOSE_MAX_BODY_BYTES = 16 * 1024 * 1024;
 export const bodyLimitForTool = (toolName: string): number =>
   toolName === "fulfillment_deliver"
     ? DELIVER_MAX_BODY_BYTES
-    : toolName === "propose" || toolName === "edit_propose" || toolName === "keyframe_propose"
+    : toolName === "propose" || toolName === "edit_propose" || toolName === "keyframe_propose" ||
+        toolName === "comic_drama_recipe" || toolName === "clip_recipe"
       ? PROPOSE_MAX_BODY_BYTES
       : MAX_BODY_BYTES;
 
@@ -98,6 +99,9 @@ export const HTTP_WRITE_ROUTES: Readonly<Record<string, string>> = {
   fulfillment_reject: "fulfillment_reject",
   fulfillment_cancel: "fulfillment_cancel",
   keyframe_propose: "keyframe_propose",
+  comic_drama_recipe: "comic_drama_recipe",
+  clip_recipe: "clip_recipe",
+  generation_resume: "generation_resume",
 };
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);

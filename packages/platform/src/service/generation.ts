@@ -26,6 +26,7 @@ import {
   composeGenerationPrompt,
   expireRecord,
   fulfillRecord,
+  generationGroupDurationTicks,
   generationPromptHash,
   isAssetRights,
   judgeBudget,
@@ -172,6 +173,10 @@ export class GenerationModule {
         }
         const spec = projectVariant(state.value, input.variant ?? null);
         if (!spec.ok) return spec;
+        // 生成组请求时长=组总时长（一镜头多句生成整段，不按首句截断）。
+        const groupDuration = generationGroupDurationTicks(scenes.value, scene);
+        if (!groupDuration.ok) return groupDuration;
+        const requestDurationTicks = groupDuration.value;
         const mediaKind = input.stage === "keyframe"
           ? "image" as const
           : scene.generation.kind === "video" ? "generated-video" as const : "image" as const;
@@ -225,7 +230,7 @@ export class GenerationModule {
               mediaKind,
               width: spec.value.canvas.width,
               height: spec.value.canvas.height,
-              durationTicks: scene.durationTicks,
+              durationTicks: requestDurationTicks,
               rightsRequirement: input.rightsRequirement ?? "any",
               licenseRequirement: input.licenseRequirement ?? "any",
               ...(input.fulfillments ? { fulfillments: input.fulfillments } : {}),
@@ -272,7 +277,7 @@ export class GenerationModule {
           const estimateResult = estimateCostSafe(chosen, {
             sceneId: scene.id, stage: input.stage, mediaKind,
             width: spec.value.canvas.width, height: spec.value.canvas.height,
-            durationTicks: scene.durationTicks,
+            durationTicks: requestDurationTicks,
           });
           estimate = estimateResult.cost;
           if (estimateResult.failure) {
@@ -329,7 +334,7 @@ export class GenerationModule {
           prompt: composed.value.prompt,
           negativePrompt: composed.value.negativePrompt,
           promptHash,
-          durationTicks: scene.durationTicks,
+          durationTicks: requestDurationTicks,
           width: spec.value.canvas.width,
           height: spec.value.canvas.height,
           referenceAssets: [

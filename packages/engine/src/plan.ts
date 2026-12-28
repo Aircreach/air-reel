@@ -76,6 +76,9 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
         ...(clip.scene.narrationAsset ? { narrationAsset: clip.scene.narrationAsset } : {}),
         ...(clip.scene.visualAsset ? { visualAsset: clip.scene.visualAsset } : {}),
         ...(clip.scene.visualKind ? { visualKind: clip.scene.visualKind } : {}),
+        // 说话人/选段进载荷：改对白标注或选段起点只失效该镜头。
+        ...(clip.scene.speaker ? { speaker: { ...clip.scene.speaker } } : {}),
+        ...(clip.scene.sourceClip ? { sourceClip: { ...clip.scene.sourceClip } } : {}),
       },
       canvas,
       // 变体与布局进载荷：换规格只失效该规格子图，基础规格缓存不受影响。

@@ -61,8 +61,27 @@ export type RenderPort = (
   options: RenderPortOptions,
 ) => Promise<Result<RenderOutcome>>;
 
+/**
+ * 配方端口：组合根注入（platform 不依赖 recipes 包，无环）。
+ * kind 判别配方；script 为未解析脚本 JSON（解析在配方包运行时校验），
+ * generation-resume 时 script 为 {projectId}。产出报告 JSON。
+ */
+export type RecipeKind = "comic-drama" | "clip" | "generation-resume";
+export interface RecipePortOptions {
+  readonly outputName?: string;
+  readonly approver?: string;
+  readonly autoApprove?: boolean;
+  readonly author?: string;
+}
+export type RecipePort = (
+  kind: RecipeKind,
+  script: JsonValue,
+  options: RecipePortOptions,
+) => Promise<Result<JsonValue>>;
+
 export interface ServicePorts {
   readonly render?: RenderPort;
+  readonly recipe?: RecipePort;
   /** 生成 Provider 注册表（组合根注入）；缺省时请求单按聊天中介挂起。 */
   readonly generationProviders?: readonly ProviderContract[];
   /** 时钟注入（履约超时/审批时刻）；缺省 Date.now。 */

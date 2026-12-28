@@ -11,7 +11,11 @@
    工具名以实际为准）：写：`create_project` / `propose` / `edit_propose` /
    `approve` / `apply` / `reject` / `render` / `cancel` /
    `generation_request` / `fulfillment_deliver` / `fulfillment_reject` /
-   `fulfillment_cancel` / `keyframe_propose`；读：`status` / `preview` /
+   `fulfillment_cancel` / `keyframe_propose` / `comic_drama_recipe` /
+   `clip_recipe` / `generation_resume`（配方经组合根注入的
+   RecipePort 执行，脚本文件引用限制在 store 根内；漫剧生成仍
+   聊天履约挂起 awaiting，外部交付+审批后 generation_resume
+   继续）；读：`status` / `preview` /
    `timeline` / `transcript` / `fulfillments` / `qa` / `cost_report` /
    `proposal_diff`。`publish` 不是现有工具：发布流水线未做（预留，
    触发=第一次真实发布，docs/02），适配层不许假装可发布。

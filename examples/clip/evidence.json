@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-28",
+  "note": "源素材为狗粮讲解成片（1280x720，39.97s，自有生成，rights=unconfirmed 如实声明）；真裁切/竖屏重构图/源音频保留/loudnorm，字幕为外挂 cues 对齐（clip-a）与无字幕模式（clip-b），未做 ASR",
+  "flow": [
+    "clip-recipe → 导入 source.mp4 内容寻址单 blob（两条切片共享，不重复存储）",
+    "clip-a：标题代码镜头 + 2s..8s 选段按 cues 分三段（说话字幕烧录，源音频）→ 720x1280",
+    "clip-b：12s..17s 选段无字幕、焦点 300‰ 重构图 → 1080x1080 variant"
+  ],
+  "renders": [
+    { "clip": "clip-a", "canvas": "720x1280", "qaPass": true, "qa": "5/5",
+      "durationTicks": 900000, "loudness": "-14.02 LUFS, TP -3.75 dBTP",
+      "subtitleSource": "external-cues", "cueCount": 2, "provenance": "1/1" },
+    { "clip": "clip-b", "canvas": "1080x1080", "qaPass": true, "qa": "5/5",
+      "durationTicks": 600000, "loudness": "-14.30 LUFS, TP -1.48 dBTP",
+      "subtitleSource": "none", "cueCount": 0, "provenance": "1/1" }
+  ],
+  "incremental": {
+    "change": "variant.clip-b.scenes 选段后移 1s（意见层 revision 2→3）",
+    "clipBExecuted": ["render:clip-b-seg-1", "concat", "qa"],
+    "clipAExecuted": [],
+    "clipACached": ["render:clip-a-title", "render:clip-a-seg-1", "render:clip-a-seg-2", "render:clip-a-seg-3", "concat", "qa"],
+    "qaPass": true
+  },
+  "toolSurface": "HTTP POST /tools/clip_recipe 真跑 QA 过，同键同脚本幂等返回原报告；MCP tools/list 含 comic_drama_recipe/clip_recipe/generation_resume",
+  "replay": { "revision": 3,
+    "stateHash": "0c524a052d209e883021a20c8248a493805764ea3bd8ecc58daf6f6f2fa74848",
+    "replayEqual": true },
+  "media": ".air-reel-clip/（gitignore，媒体不进仓；examples/clip/source.mp4 为验收复制件，gitignore）"
+}
