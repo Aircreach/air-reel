@@ -39,6 +39,7 @@ import {
   type BibleEntryKey,
   type SeriesBible,
 } from "./bible.js";
+import { parseContinuityFrame, validateContinuityFrames, type ContinuityFrameSignature } from "./annotation.js";
 
 export type Framing =
   | "extreme-wide" | "wide" | "medium-wide" | "medium" | "medium-close-up"
@@ -178,6 +179,9 @@ export interface ShotSpec {
   /** 出姿态（尾锚=hold 落点姿态，ADR-029）：不是摆幅/动作顶点
    * ——顶点帧裙摆夸张易崩；落点是动作收住、裙摆沉降的姿态。 */
   readonly exitPose?: PoseAnchor;
+  /** 入/出接缝帧签名（ADR-032）：匹配边必填成对校验画面/光线/相位。 */
+  readonly entryFrame?: ContinuityFrameSignature;
+  readonly exitFrame?: ContinuityFrameSignature;
   /** 切点节拍顶点：匹配边必填，非匹配边禁止。 */
   readonly cutBeat?: CutBeat;
   /** 接缝舞步：匹配边必填（转场与舞蹈动作融合），非匹配边禁止。 */
@@ -866,6 +870,12 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
           const exitPose = shotRaw["exitPose"] === undefined
             ? ok(undefined) : parsePoseAnchor(shotRaw["exitPose"], `${where}.exitPose`);
           if (!exitPose.ok) return exitPose;
+          const entryFrame = shotRaw["entryFrame"] === undefined
+            ? ok(undefined) : parseContinuityFrame(shotRaw["entryFrame"], `${where}.entryFrame`);
+          if (!entryFrame.ok) return entryFrame;
+          const exitFrame = shotRaw["exitFrame"] === undefined
+            ? ok(undefined) : parseContinuityFrame(shotRaw["exitFrame"], `${where}.exitFrame`);
+          if (!exitFrame.ok) return exitFrame;
           let cutBeat: CutBeat | undefined;
           if (shotRaw["cutBeat"] !== undefined) {
             const cb = shotRaw["cutBeat"];
@@ -987,6 +997,8 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
             ...(continuity.value !== undefined ? { continuity: continuity.value } : {}),
             ...(entryPose.value !== undefined ? { entryPose: entryPose.value } : {}),
             ...(exitPose.value !== undefined ? { exitPose: exitPose.value } : {}),
+            ...(entryFrame.value !== undefined ? { entryFrame: entryFrame.value } : {}),
+            ...(exitFrame.value !== undefined ? { exitFrame: exitFrame.value } : {}),
             ...(cutBeat !== undefined ? { cutBeat } : {}),
             ...(danceMove !== undefined ? { danceMove } : {}),
             beats,
@@ -1081,6 +1093,11 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
       if (!shot.entryPose) {
         return bad(`${where} continuity=${shot.continuity} 必须声明 entryPose（入姿态首帧锚点）`);
       }
+      if (!shot.entryFrame || !prev.shot.exitFrame) {
+        return bad(`${where} continuity=${shot.continuity} 必须成对声明 entryFrame/exitFrame 接缝签名（ADR-032：画面/光线/相位量化校验）`);
+      }
+      const frameCheck = validateContinuityFrames(prev.shot.exitFrame, shot.entryFrame, undefined, where);
+      if (!frameCheck.ok) return frameCheck;
       if (!prev.shot.exitPose) {
         return bad(`${where} continuity=${shot.continuity} 上一镜必须声明 exitPose（出姿态尾帧锚点，与本镜 entryPose 成对）`);
       }

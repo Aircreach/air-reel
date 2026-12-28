@@ -12,3 +12,4 @@ export * from "./quality.js";
 export * from "./takes.js";
 export * from "./music-clock.js";
 export * from "./mechanisms.js";
+export * from "./annotation.js";

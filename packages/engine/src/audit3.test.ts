@@ -23,7 +23,7 @@ const base = (
       maxHeight: 1080,
       rights: "commercial-confirmed",
       license: { class: "permissive", note: "test" },
-      firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false,
+      firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false, maxConcurrency: 1,
     },
     capabilities: ["process"],
     determinism: "deterministic",
@@ -165,7 +165,7 @@ test("registry：契约校验矩阵（capabilities/画布/mediaKinds/execute/lic
     ["maxWidth 无穷", { ...good, caps: { ...good.caps, maxWidth: Number.POSITIVE_INFINITY } }],
     ["mediaKinds 空", { ...good, caps: { ...good.caps, mediaKinds: [] } }],
     ["mediaKinds 重复", { ...good, caps: { ...good.caps, mediaKinds: ["image", "image"] } }],
-    ["license note 空白", { ...good, caps: { ...good.caps, license: { class: "permissive", note: " " }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false } }],
+    ["license note 空白", { ...good, caps: { ...good.caps, license: { class: "permissive", note: " " }, firstLastFrame: false, maxReferenceImages: 4, seedControl: "declared" as const, frameInterpolation: false, maxConcurrency: 1 } }],
     [
       "automatic-api 缺 execute",
       { ...good, execute: undefined },

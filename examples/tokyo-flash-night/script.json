@@ -235,6 +235,13 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 0
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -345,6 +352,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 1
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -451,6 +472,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 2
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -556,6 +591,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 3
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -662,6 +711,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 4
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -767,6 +830,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 5
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 },
                 {
@@ -874,6 +951,20 @@
                   "segment": {
                     "groupId": "one-take-interior",
                     "index": 6
+                  },
+                  "entryFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
+                  },
+                  "exitFrame": {
+                    "subjectXPermille": 500,
+                    "subjectYPermille": 520,
+                    "subjectHeightPermille": 650,
+                    "colorTempK": 3800,
+                    "motionPhasePermille": 500
                   }
                 }
               ]

@@ -40,6 +40,7 @@ export const ffmpegProvider: AutomaticProviderContract = {
     rights: "commercial-confirmed",
     firstLastFrame: false,
     maxReferenceImages: 0,
+    maxConcurrency: 2,
     seedControl: "enforced",
     frameInterpolation: true,
     license: {

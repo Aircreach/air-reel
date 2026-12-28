@@ -51,7 +51,7 @@ export type FulfillmentKind = "automatic-api" | "chat-mediated" | "manual-upload
 /** 关键帧锚角色（ADR-025）：每镜首/尾双单，成对审批。 */
 export type KeyframeAnchorRole = "first-frame" | "last-frame";
 /** 订单参考素材角色：普通参考（角色/风格）或首尾锚帧。 */
-export type ReferenceAssetRole = "reference" | KeyframeAnchorRole;
+export type ReferenceAssetRole = "reference" | "pose" | "motion" | KeyframeAnchorRole;
 export interface RoleReferenceAsset {
   readonly hash: AssetHash;
   readonly role: ReferenceAssetRole;
@@ -681,7 +681,7 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
     const entry = ref as Record<string, unknown>;
     const hash = parseAssetHash(entry["hash"]);
     if (!hash.ok) return bad("referenceAssets.hash");
-    if (!["reference", "first-frame", "last-frame"].includes(entry["role"] as string)) {
+    if (!["reference", "pose", "motion", "first-frame", "last-frame"].includes(entry["role"] as string)) {
       return bad("referenceAssets.role");
     }
     refs.push({ hash: hash.value, role: entry["role"] as ReferenceAssetRole });
@@ -928,17 +928,19 @@ export interface GenerationQueueEntry {
 export function generationQueue(
   records: readonly FulfillmentRecord[],
   nowMs: number,
+  maxConcurrency = 1,
 ): readonly GenerationQueueEntry[] {
   const pending = records
     .filter((r) => r.status === "requested" && r.request.fulfillment === "chat-mediated")
     .sort((a, b) => a.request.createdAtMs - b.request.createdAtMs ||
       a.request.id.localeCompare(b.request.id));
-  const inFlight = pending.some((r) => r.request.queueClaimedBy !== null);
+  const inFlightCount = pending.filter((r) => r.request.queueClaimedBy !== null).length;
+  const inFlight = inFlightCount >= Math.max(1, maxConcurrency);
   return pending.map((record, position) => {
     if (record.request.queueClaimedBy !== null) {
       return { record, position, state: "in-flight" as const, waitMs: 0 };
     }
-    if (inFlight || position > 0) {
+    if (inFlight || position >= Math.max(1, maxConcurrency)) {
       return { record, position, state: "queued" as const, waitMs: 0 };
     }
     const waitMs = Math.max(0, record.request.queueNextAttemptAtMs - nowMs);

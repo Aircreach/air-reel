@@ -77,6 +77,8 @@ export interface ProviderCaps {
   readonly seedControl: SeedControl;
   /** 补帧能力（ADR-030 救场）：ffmpeg minterpolate 通道 true。 */
   readonly frameInterpolation: boolean;
+  /** 并发上限（ADR-032）：队列按此领取，聊天中介声明 1。 */
+  readonly maxConcurrency: number;
 }
 
 /**

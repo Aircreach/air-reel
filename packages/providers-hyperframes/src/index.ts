@@ -25,7 +25,7 @@ export const hyperframesProvider: AutomaticProviderContract = {
     firstLastFrame: false,
     maxReferenceImages: 0,
     seedControl: "enforced",
-    frameInterpolation: false,
+    frameInterpolation: false, maxConcurrency: 1,
     license: { class: "permissive", note: "HyperFrames Apache-2.0（docs/04 登记）" },
   },
   capabilities: ["process", "fs-read", "fs-write"],

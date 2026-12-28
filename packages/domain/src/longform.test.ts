@@ -57,6 +57,7 @@ const QUALITY = {
   tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
   lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
 };
+const FRAME = { subjectXPermille: 500, subjectYPermille: 520, subjectHeightPermille: 700, colorTempK: 4500, motionPhasePermille: 500 };
 const shot = (id: string, extra: Record<string, unknown> = {}) => ({
   id, framing: "medium", angle: "eye-level",
   camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
@@ -65,6 +66,8 @@ const shot = (id: string, extra: Record<string, unknown> = {}) => ({
   visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true }, quality: QUALITY,
   anchors: [],
   beats: [{ kind: "dialogue", speaker: "lin", text: "走吧。" }],
+  ...(extra["entryPose"] ? { entryFrame: FRAME } : {}),
+  ...(extra["exitPose"] ? { exitFrame: FRAME } : {}),
   ...extra,
 });
 const scriptRaw = () => ({

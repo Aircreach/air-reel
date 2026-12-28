@@ -565,3 +565,8 @@
   同场景缝合、无跨场景转场）、98 BPM 4/4 乐句 beatMap
   （只借 tempo/乐句结构，不复制原曲旋律音频）。
 - 复审：队列领取超时回收（claimed 长时间无回报）触发再做。
+
+## ADR-032 通用标注/参考输入/接缝签名/并发能力
+- 状态：已接受（Air 2026-12-28：注意抽象、好好设计）
+- 决策：①ProviderCaps.maxConcurrency 必填，队列按能力领取（聊天中介=1，自动通道可声明更高），不写死串行。②参考输入角色 pose/motion 与 character/scene 同级进圣经 referenceSet 与订单 referenceAssets，姿势/动作参考一等公民。③匹配接缝成对 entryFrame/exitFrame 签名（位置/尺度/色温/运动相位）容差校验，poseId 文字对齐不再 sufficient。④音频分析纯函数 analyzeAudioBeatMap（包络 onset 自相关估 BPM、强弱拍分重音/呼吸、16 拍乐句），beatMap 是分析产物非手填网格。⑤skill v2 七道门。
+- 后果：旧 caps/旧匹配边脚本零兼容作废，须补 maxConcurrency 与接缝签名。

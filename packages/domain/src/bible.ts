@@ -18,7 +18,7 @@ import type { ProjectState } from "./command.js";
 
 /** 参考图组条目（ADR-030）：多角度/用途成组钉版，主图标记供
  * 单参考通道降级选图；组指纹进条目指纹（缓存/失效）。 */
-export type ReferenceRole = "character" | "outfit" | "scene" | "prop" | "style" | "camera";
+export type ReferenceRole = "character" | "outfit" | "scene" | "prop" | "style" | "camera" | "pose" | "motion";
 export interface ReferenceSetEntry {
   readonly hash: AssetHash;
   readonly role: ReferenceRole;
@@ -153,8 +153,8 @@ export function parseReferenceSet(raw: unknown, where: string, owner: Record<str
     if (!isRecord(item)) return bad(`${where}.referenceSet[${i}] 必须是对象 {hash,role,primary}`);
     const hash = parseAssetHash(item["hash"]);
     if (!hash.ok) return bad(`${where}.referenceSet[${i}].hash 非法素材哈希`);
-    if (!["character", "outfit", "scene", "prop", "style", "camera"].includes(item["role"] as string)) {
-      return bad(`${where}.referenceSet[${i}].role 必须是 character|outfit|scene|prop|style|camera`);
+    if (!["character", "outfit", "scene", "prop", "style", "camera", "pose", "motion"].includes(item["role"] as string)) {
+      return bad(`${where}.referenceSet[${i}].role 必须是 character|outfit|scene|prop|style|camera|pose|motion`);
     }
     if (typeof item["primary"] !== "boolean") {
       return bad(`${where}.referenceSet[${i}].primary 必须是布尔（主图标记）`);

@@ -46,6 +46,9 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
   if (!["none", "declared", "enforced"].includes(caps["seedControl"] as string)) {
     return bad("caps.seedControl（none|declared|enforced，ADR-030）");
   }
+  if (!Number.isInteger(caps["maxConcurrency"]) || (caps["maxConcurrency"] as number) < 1) {
+    return bad("caps.maxConcurrency（正整数并发上限，ADR-032）");
+  }
   if (typeof caps["frameInterpolation"] !== "boolean") {
     return bad("caps.frameInterpolation（布尔，ADR-030）");
   }

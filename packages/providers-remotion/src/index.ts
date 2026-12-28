@@ -66,7 +66,7 @@ export const remotionProvider: AutomaticProviderContract = {
     firstLastFrame: false,
     maxReferenceImages: 0,
     seedControl: "enforced",
-    frameInterpolation: false,
+    frameInterpolation: false, maxConcurrency: 1,
     license: {
       class: "source-available-restricted",
       note: "Remotion 自有许可证：个人/≤3 人/非营利免费，更大营利组织付费（docs/04）",

@@ -425,7 +425,7 @@ export function createEdgeTtsProvider(
       firstLastFrame: false,
     maxReferenceImages: 0,
     seedControl: "none",
-    frameInterpolation: false,
+    frameInterpolation: false, maxConcurrency: 1,
       // 工具许可与产出权利分维（ADR-012）：客户端 MIT，端点非官方。
       license: { class: "permissive", note: "msedge-tts MIT；端点为非官方 API" },
     },
