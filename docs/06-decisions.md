@@ -75,3 +75,41 @@
   日志与快照本地文件（追加写 JSONL 日志 + 规范编码快照 + 内容寻址 blob），
   接口在 domain、实现 platform/FileStore 可替换。
 - 复审：远程 worker 或多机渲染立项时。
+
+## ADR-011 Studio 技术选型（二期）
+- 状态：已接受（二期实现决策）
+- 背景：Studio 需要 Storyboard + 提案 diff + 审批；本机 4 核 7.8GiB 无 GPU；
+  界面状态不是真相，写经总线、读直达读模型。
+- 决策：零前端框架。studio 包内 Node HTTP 服务 + 服务端渲染 HTML +
+  少量原生 JS 增强（fetch 工具面）；无构建步骤、无新依赖。
+  理由：二期交互以列表/卡片/表单/轮询为主，框架收益抵不过依赖与构建
+  复杂度；SSR 使状态呈现可被无头浏览器截图与快照直接验证。
+- 备选：React/Vite（否决：二期用不到组件生态，引入构建链与依赖面；
+  Timeline 拖拽编辑立项时复审）；Electron（否决：docs/04 已否）。
+- 复审：Timeline/Transcript 交互复杂度实测超出原生 JS 可维护范围时。
+
+## ADR-012 许可类别与产出权利分维、runtime 锁定落地
+- 状态：已接受（二期实现决策）
+- 背景：Remotion 工具许可受限（个人/≤3 人/非营利免费）但产出物权利
+  不因此受限；edge-tts 工具免费但产出商用权利未明示。两件事混在一个
+  字段会互相误杀。ADR-005 要求提案时锁定 runtime，此前无机制。
+- 决策：caps 分两维——rights（产出物权利）与 license.class（工具许可
+  类别：permissive / source-available-restricted / copyleft / proprietary），
+  请求侧 rightsRequirement / licenseRequirement 分别硬过滤（机制层）。
+  runtime 锁定 = 意见层 `runtime.providerId`（提案命令可携带），渲染时
+  与显式 providerId 冲突即拒绝、锁定通道不可行即报错，不静默切换；
+  未锁定时协商+降级照常并留痕。
+- 后果：下游大组织可用 permissive-only 一键排除 Remotion 通道；
+  同一提案多次渲染通道固定、结果可比。
+- 复审：出现第三类许可约束（如按渲染计费）时。
+
+## ADR-013 成本账本触发条件更新
+- 状态：已接受（二期评估）
+- 背景：docs/02 原触发=第一个付费 Provider 接入；二期仍无付费 Provider
+  （edge-tts 免费配额、Remotion 个人免费、HyperFrames 免费）。
+- 决策：触发条件更新为「Studio 成本呈现（区间+来源+超预算警告）或
+  第一个付费 Provider 任一成立」。理由：成本区间必须有实测偏差依据，
+  否则只能编造；墙钟/配额实际消耗与预估偏差是协商策略与预算判定的
+  输入，越晚记历史越缺。二期落地 domain/ledger + store 追加写 +
+  cost_report 读；货币维在付费 Provider 接入前恒为 0，如实呈现。
+- 复审：第一个付费 Provider 接入时核对货币维口径（币种/最小单位）。

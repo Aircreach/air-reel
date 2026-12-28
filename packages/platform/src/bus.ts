@@ -142,6 +142,38 @@ export class CommandBus {
     return this.store.readProposals(id);
   }
 
+  /** 拒绝提案：proposed/partially-applied → rejected，命令保留供审计。 */
+  async reject(id: ProjectId, proposalId: ProposalId): Promise<Result<Proposal<"rejected">>> {
+    const proposals = await this.store.readProposals(id);
+    if (!proposals.ok) return proposals;
+    const target = proposals.value.find((p) => p.id === proposalId);
+    if (!target) return err({ kind: "not-found", message: `提案不存在: ${proposalId}` });
+    if (target.status !== "proposed" && target.status !== "partially-applied") {
+      return err({ kind: "conflict", message: `提案状态 ${target.status} 不可拒绝` });
+    }
+    const rejected: Proposal<"rejected"> = {
+      id: target.id,
+      baseRevision: target.baseRevision,
+      author: target.author,
+      commands: target.commands,
+      acceptedCommandIds: target.acceptedCommandIds,
+      status: "rejected",
+    };
+    const written = await this.store.writeProposals(
+      id,
+      proposals.value.map((p) => (p.id === proposalId ? rejected : p)),
+    );
+    return written.ok ? ok(rejected) : written;
+  }
+
+  /** 读模型直达：meta + 日志原文（diff 模拟、回放校验用，只读）。 */
+  async meta(id: ProjectId): Promise<Result<ProjectMeta>> {
+    return this.store.readMeta(id);
+  }
+  async log(id: ProjectId): Promise<Result<readonly Command[]>> {
+    return this.store.readLog(id);
+  }
+
   /**
    * 部分接受（命令粒度）：接受子集落日志，剩余重基重验——
    * 有效标 partially-applied 待重新审批，冲突标 invalidated（docs/07）。

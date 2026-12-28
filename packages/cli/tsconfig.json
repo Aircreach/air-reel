@@ -26,6 +26,15 @@
     },
     {
       "path": "../providers-edge-tts"
+    },
+    {
+      "path": "../providers-remotion"
+    },
+    {
+      "path": "../recipes"
+    },
+    {
+      "path": "../studio"
     }
   ]
 }

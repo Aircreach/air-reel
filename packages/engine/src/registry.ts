@@ -8,6 +8,7 @@ const DETERMINISM = ["deterministic", "seeded", "generative"];
 const FULFILLMENT = ["automatic-api", "chat-mediated", "manual-upload"];
 const MEDIA_KINDS = ["code-scene", "generated-video", "image", "narration", "music"];
 const RIGHTS = ["commercial-confirmed", "commercial-unconfirmed", "noncommercial-only"];
+const LICENSE_CLASSES = ["permissive", "source-available-restricted", "copyleft", "proprietary"];
 
 /** 动态 Provider 入表前校验：类型只防进程内，跨边界靠运行时（docs/03）。 */
 export function validateProviderContract(raw: unknown): Result<ProviderContract> {
@@ -28,6 +29,14 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
     !RIGHTS.includes(caps["rights"] as string)
   ) {
     return bad("caps");
+  }
+  const license = caps["license"] as Record<string, unknown> | undefined;
+  if (
+    !license ||
+    !LICENSE_CLASSES.includes(license["class"] as string) ||
+    typeof license["note"] !== "string"
+  ) {
+    return bad("caps.license");
   }
   if (!Array.isArray(p["capabilities"])) return bad("capabilities");
   if (!DETERMINISM.includes(p["determinism"] as string)) return bad("determinism");

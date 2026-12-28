@@ -1,1 +1,28 @@
-{"author":"Aircreach","description":"AirReel：通用视频制作平台——人、Agent、程序共用同一套项目模型、命令层与渲染图","devDependencies":{"@types/node":"^24.0.0","typescript":"^5.7.0"},"engines":{"node":">=24"},"license":"Apache-2.0","name":"air-reel","packageManager":"pnpm@10.15.0","private":true,"repository":{"type":"git","url":"https://github.com/Aircreach/air-reel.git"},"scripts":{"build":"tsc -b packages/core packages/domain packages/engine packages/platform packages/providers-hyperframes packages/providers-edge-tts packages/cli","check":"pnpm lint && pnpm test","lint":"node tools/check-boundaries.mjs","test":"pnpm build && node --test \"packages/*/dist/**/*.test.js\"","typecheck":"tsc -b packages/core packages/domain packages/engine packages/platform packages/providers-hyperframes packages/providers-edge-tts packages/cli --pretty false"},"type":"module","version":"0.1.0"}
+{
+  "author": "Aircreach",
+  "description": "AirReel\uff1a\u901a\u7528\u89c6\u9891\u5236\u4f5c\u5e73\u53f0\u2014\u2014\u4eba\u3001Agent\u3001\u7a0b\u5e8f\u5171\u7528\u540c\u4e00\u5957\u9879\u76ee\u6a21\u578b\u3001\u547d\u4ee4\u5c42\u4e0e\u6e32\u67d3\u56fe",
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "license": "Apache-2.0",
+  "name": "air-reel",
+  "packageManager": "pnpm@10.15.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aircreach/air-reel.git"
+  },
+  "scripts": {
+    "build": "tsc -b packages/core packages/domain packages/engine packages/platform packages/providers-hyperframes packages/providers-edge-tts packages/providers-remotion packages/recipes packages/studio packages/cli",
+    "check": "pnpm lint && pnpm test",
+    "lint": "node tools/check-boundaries.mjs",
+    "test": "pnpm build && node --test \"packages/*/dist/**/*.test.js\"",
+    "typecheck": "tsc -b packages/core packages/domain packages/engine packages/platform packages/providers-hyperframes packages/providers-edge-tts packages/providers-remotion packages/recipes packages/studio packages/cli --pretty false"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

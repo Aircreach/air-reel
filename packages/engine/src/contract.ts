@@ -23,11 +23,47 @@ export type RightsStatus =
 /** 请求侧权利要求：any 不过滤；commercial-confirmed 只放行明示可商用通道。 */
 export type RightsRequirement = "any" | "commercial-confirmed";
 
+/**
+ * 工具许可类别（ADR-012）：与产出物权利 rights 分维声明。
+ * Remotion 工具许可受限但产出权利不受限；edge-tts 工具免费但产出
+ * 商用权利未明示——混在一个字段会互相误杀。
+ */
+export type LicenseClass =
+  | "permissive"
+  | "source-available-restricted"
+  | "copyleft"
+  | "proprietary";
+export interface LicenseTerms {
+  readonly class: LicenseClass;
+  /** 人读说明：免费范围/付费门槛，呈现给审批者，不参与机制判定。 */
+  readonly note: string;
+}
+/** 请求侧许可要求：permissive-only 硬过滤受限许可通道。 */
+export type LicenseRequirement = "any" | "permissive-only";
+
 export interface ProviderCaps {
   readonly mediaKinds: readonly MediaKind[];
   readonly maxWidth: number;
   readonly maxHeight: number;
   readonly rights: RightsStatus;
+  readonly license: LicenseTerms;
+}
+
+/**
+ * 代码镜头输入（计划 AST 的一个节点形状）：全部代码镜头解释器共用，
+ * 布局数值由 engine/layout 派生，解释器只负责把同一 composition
+ * 采样成帧（预览即导出、双通道可比）。
+ */
+export interface CodeSceneInput {
+  readonly sceneId: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly durationTicks: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fpsNum: number;
+  readonly fpsDen: number;
+  readonly layout: import("./layout.js").SceneLayout;
 }
 
 export interface ProviderContract {
@@ -66,4 +102,6 @@ export interface RenderRequest {
   readonly height: number;
   /** 权利要求必填：调用方必须显式声明用途，不许默认放行（docs/03 禁默认掩盖决策）。 */
   readonly rightsRequirement: RightsRequirement;
+  /** 许可要求必填：同上，下游组织可一键排除受限许可通道。 */
+  readonly licenseRequirement: LicenseRequirement;
 }

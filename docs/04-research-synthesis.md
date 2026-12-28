@@ -36,7 +36,9 @@
 | 依赖 | 版本 | 许可证 | 用途 | 替代方案 |
 |---|---|---|---|---|
 | HyperFrames | 0.10.79（2026-12-28 实测） | Apache-2.0（npm license 字段；包内未附 LICENSE，一期引入时核仓库原文 https://github.com/heygen-com/hyperframes ） | 一期渲染通道 | Remotion / FFmpeg 直出 |
-| Remotion | 4.0.551 | 自有许可证：个人/≤3 人/非营利免费，更大营利组织付费（https://www.remotion.dev/docs/license/faq ） | 二期第二解释器 | HyperFrames |
+| Remotion（remotion / @remotion/renderer / @remotion/bundler） | 4.0.551（2026-12-28 npm 实查，三包同版） | 自有 source-available 许可证（SEE LICENSE IN LICENSE.md）：个人/≤3 人/非营利免费，更大营利组织付费（https://www.remotion.dev/docs/license/faq ）；caps.license.class=source-available-restricted，permissive-only 协商硬过滤 | 二期第二渲染解释器（providers-remotion） | HyperFrames |
+| React / ReactDOM | 19.3.1（npm 实查；Remotion peer >=16.8.0） | MIT | Remotion composition 运行时（仅 providers-remotion 包内） | — |
+| @remotion/bundler 传递依赖（webpack/esbuild/rspack 等） | 随 bundler 4.0.551 锁定（pnpm-lock） | 各自开源许可证（MIT/Apache-2.0 为主） | composition 打包（构建期） | — |
 | FFmpeg（系统） | 9.1 | 本机构建 `--enable-gpl` → GPL v2+ 二进制；子进程调用不传染，分发打包需合规（https://ffmpeg.org/legal.html ） | 编码/收尾/QA 抽帧 | LGPL 构建 |
 | GSAP | 3.15.1 | Standard No Charge License（免费商用，禁与 Webflow 竞争的工具） | HyperFrames 场景动画 | CSS 动画 |
 | TypeScript | 5.7 | Apache-2.0 | 构建/类型检查（dev） | — |

@@ -1,0 +1,6 @@
+[recipe] script: AirReel 二期演示
+[recipe] narration: 3 句配音（主时钟）
+[recipe] storyboard: 分镜结构意见层
+[recipe] render: 动作图渲染 + QA
+[recipe] qa: QA 全过
+[recipe] done: phase2-demo

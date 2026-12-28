@@ -1,6 +1,6 @@
 // store：本地文件 blob/日志/快照存储。禁止业务规则进存储层。
 // 跨边界输入（落盘文件）一律运行时解析校验。
-import { mkdir, readFile, writeFile, appendFile, access } from "node:fs/promises";
+import { mkdir, readFile, writeFile, appendFile, access, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   err,
@@ -14,9 +14,11 @@ import {
 import {
   assetSchema,
   commandSchema,
+  parseLedgerEntry,
   projectMetaSchema,
   type Asset,
   type Command,
+  type LedgerEntry,
   type ProjectMeta,
   type Proposal,
   parseProposal,
@@ -34,10 +36,20 @@ export interface IdempotencyRecord {
   readonly result: JsonValue;
 }
 export type JobStatus = "running" | "succeeded" | "failed" | "cancelled";
+export interface JobProgress {
+  readonly done: number;
+  readonly total: number;
+  readonly current: string;
+}
 export interface JobRecord {
   readonly id: string;
-  readonly kind: "render";
+  readonly kind: "render" | "recipe";
   readonly status: JobStatus;
+  readonly progress?: JobProgress;
+  readonly variant?: string;
+  readonly providerId?: string;
+  readonly proposalId?: string;
+  readonly stage?: string;
   readonly outputPath?: string;
   readonly detail?: string;
   readonly qaPass?: boolean;
@@ -72,6 +84,7 @@ export class FileStore {
       await writeFile(join(this.projectDir(meta.id), "assets.json"), "[]");
       await writeFile(join(this.projectDir(meta.id), "idempotency.json"), "[]");
       await writeFile(join(this.projectDir(meta.id), "jobs.json"), "[]");
+      await writeFile(join(this.projectDir(meta.id), "ledger.jsonl"), "");
       return ok(undefined);
     } catch (e) {
       return ioErr(e);
@@ -208,7 +221,11 @@ export class FileStore {
     for (const item of raw.value) {
       const r = item as Record<string, unknown>;
       const statuses: readonly string[] = ["running", "succeeded", "failed", "cancelled"];
-      if (typeof r["id"] !== "string" || r["kind"] !== "render" || !statuses.includes(r["status"] as string)) {
+      if (
+        typeof r["id"] !== "string" ||
+        (r["kind"] !== "render" && r["kind"] !== "recipe") ||
+        !statuses.includes(r["status"] as string)
+      ) {
         return err({ kind: "validation", message: "jobs.json 记录形状不合法" });
       }
       out.push(item as JobRecord);
@@ -222,6 +239,51 @@ export class FileStore {
     } catch (e) {
       return ioErr(e);
     }
+  }
+  /** 成本账本追加写（ADR-013）：只追加不改写，审计可回放。 */
+  async appendLedger(id: ProjectId, entry: LedgerEntry): Promise<Result<void>> {
+    try {
+      await appendFile(join(this.projectDir(id), "ledger.jsonl"), `${JSON.stringify(entry)}\n`);
+      return ok(undefined);
+    } catch (e) {
+      return ioErr(e);
+    }
+  }
+  async readLedger(id: ProjectId): Promise<Result<readonly LedgerEntry[]>> {
+    try {
+      const text = await readFile(join(this.projectDir(id), "ledger.jsonl"), "utf8");
+      const entries: LedgerEntry[] = [];
+      for (const line of text.split("\n").filter((l) => l.trim() !== "")) {
+        const parsed = parseLedgerEntry(JSON.parse(line) as unknown);
+        if (!parsed.ok) return parsed;
+        entries.push(parsed.value);
+      }
+      return ok(entries);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return ok([]);
+      return ioErr(e);
+    }
+  }
+  async listProjects(): Promise<Result<readonly string[]>> {
+    try {
+      const names = await readdir(join(this.root, "projects"));
+      const out: string[] = [];
+      for (const name of names.sort()) {
+        try {
+          await access(join(this.root, "projects", name, "meta.json"));
+          out.push(name);
+        } catch {
+          // 非项目目录跳过
+        }
+      }
+      return ok(out);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return ok([]);
+      return ioErr(e);
+    }
+  }
+  projectPath(id: ProjectId): string {
+    return this.projectDir(id);
   }
   /** 内容寻址写入：同内容同哈希，天然去重。 */
   async putBlob(bytes: Uint8Array): Promise<Result<AssetHash>> {

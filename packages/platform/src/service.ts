@@ -15,13 +15,24 @@ import {
 } from "@aircreach/air-reel-core";
 import {
   addCost,
+  estimateRange,
+  foldLog,
+  judgeBudget,
+  listVariants,
+  projectBudget,
+  projectRuntimeLock,
+  projectScenes,
   projectSubtitles,
   projectTimeline,
+  projectVariant,
   proposalHash,
+  rebaseCommands,
   stateHash,
+  summarizeLedger,
   zeroCost,
   type ProjectMeta,
   type Proposal,
+  type Scene,
 } from "@aircreach/air-reel-domain";
 import type { CommandBus } from "./bus.js";
 import type { FileStore, JobRecord } from "./store.js";
@@ -34,12 +45,28 @@ export interface RenderOutcome {
   readonly cached: readonly string[];
   readonly finalHash: string;
   readonly durationTicks: number;
+  readonly providerId: string;
+  readonly variant: string | null;
+}
+export interface RenderPortOptions {
+  readonly variant?: string | null;
+  readonly providerId?: string;
+  /** 提案预览渲染：模拟折叠提案命令后渲染，不落日志（改后联系表）。 */
+  readonly proposalId?: ProposalId;
+  readonly licenseRequirement?: "any" | "permissive-only";
+  readonly rightsRequirement?: "any" | "commercial-confirmed";
+  readonly onProgress?: (progress: {
+    readonly done: number;
+    readonly total: number;
+    readonly current: string;
+  }) => void;
 }
 /** 渲染端口：组合根注入。signal 取消必须被尊重（子进程终止）。 */
 export type RenderPort = (
   projectId: ProjectId,
   outputName: string,
   signal: AbortSignal,
+  options: RenderPortOptions,
 ) => Promise<Result<RenderOutcome>>;
 
 export interface ServicePorts {
@@ -60,6 +87,11 @@ const jobSummary = (j: JobRecord): JsonValue => ({
   id: j.id,
   kind: j.kind,
   status: j.status,
+  ...(j.progress !== undefined ? { progress: { ...j.progress } } : {}),
+  ...(j.variant !== undefined ? { variant: j.variant } : {}),
+  ...(j.providerId !== undefined ? { providerId: j.providerId } : {}),
+  ...(j.proposalId !== undefined ? { proposalId: j.proposalId } : {}),
+  ...(j.stage !== undefined ? { stage: j.stage } : {}),
   ...(j.outputPath !== undefined ? { outputPath: j.outputPath } : {}),
   ...(j.detail !== undefined ? { detail: j.detail } : {}),
   ...(j.qaPass !== undefined ? { qaPass: j.qaPass } : {}),
@@ -88,6 +120,14 @@ export class AirReelService {
     const jobs = await this.store.readJobs(id);
     if (!jobs.ok) return jobs;
     const timeline = projectTimeline(state.value);
+    const runtimeLock = projectRuntimeLock(state.value);
+    const budget = projectBudget(state.value);
+    const ledger = await this.store.readLedger(id);
+    const ledgerSummary = ledger.ok ? summarizeLedger(ledger.value) : null;
+    const budgetVerdict =
+      budget.ok && budget.value && ledgerSummary
+        ? judgeBudget(budget.value, ledgerSummary.totalActual)
+        : null;
     return ok({
       project: state.value.meta.id,
       title: state.value.meta.title,
@@ -101,17 +141,22 @@ export class AirReelService {
       layers: state.value.layers.map((l) => l.id),
       sceneCount: timeline.ok ? timeline.value.clips.length : 0,
       totalDurationTicks: timeline.ok ? timeline.value.totalDuration : 0,
+      variants: [...listVariants(state.value)],
+      runtimeLock: runtimeLock.ok ? runtimeLock.value : null,
+      overBudget: budgetVerdict ? budgetVerdict.overBudget : false,
       proposals: proposals.value.map(proposalSummary),
       jobs: jobs.value.map(jobSummary),
     });
   }
 
-  async preview(id: ProjectId): Promise<Result<JsonValue>> {
+  async preview(id: ProjectId, variant?: string | null): Promise<Result<JsonValue>> {
     const state = await this.bus.state(id);
     if (!state.ok) return state;
-    const timeline = projectTimeline(state.value);
+    const spec = projectVariant(state.value, variant ?? null);
+    if (!spec.ok) return spec;
+    const timeline = projectTimeline(state.value, variant ?? null);
     if (!timeline.ok) return timeline;
-    const cues = projectSubtitles(state.value);
+    const cues = projectSubtitles(state.value, variant ?? null);
     if (!cues.ok) return cues;
     const jobs = await this.store.readJobs(id);
     if (!jobs.ok) return jobs;
@@ -129,14 +174,26 @@ export class AirReelService {
     return ok({
       project: id,
       revision: state.value.revision,
+      variant: spec.value.name,
+      canvas: {
+        width: spec.value.canvas.width,
+        height: spec.value.canvas.height,
+        frameRate: { ...spec.value.canvas.frameRate },
+      },
+      subtitleSafeArea: { ...spec.value.subtitle },
+      variants: [...listVariants(state.value)],
       totalDurationTicks: timeline.value.totalDuration,
       scenes: timeline.value.clips.map((clip) => ({
         id: clip.scene.id,
         title: clip.scene.title,
         subtitle: clip.scene.subtitle,
+        narration: clip.scene.narration,
+        durationTicks: clip.scene.durationTicks,
         startTick: clip.interval.start,
         endTick: clip.interval.end,
         visualKind: clip.scene.visualKind ?? "code-scene",
+        ...(clip.scene.narrationAsset ? { narrationAsset: clip.scene.narrationAsset } : {}),
+        ...(clip.scene.visualAsset ? { visualAsset: clip.scene.visualAsset } : {}),
       })),
       subtitles: cues.value.map((cue) => ({
         sceneId: cue.sceneId,
@@ -165,8 +222,11 @@ export class AirReelService {
     });
   }
 
-  /** 成本汇总：素材出处成本向量求和（完整成本账本待付费 Provider 触发，docs/02）。 */
-  async cost(id: ProjectId): Promise<Result<JsonValue>> {
+  /**
+   * 成本报告（cost_report）：素材出处向量 + 成本账本实际消耗/预估偏差
+   * + 预算判定 + 下一次整片渲染的成本区间（带来源，docs/07）。
+   */
+  async costReport(id: ProjectId): Promise<Result<JsonValue>> {
     const assets = await this.bus.assets(id);
     if (!assets.ok) return assets;
     let total = zeroCost;
@@ -176,11 +236,139 @@ export class AirReelService {
       const generator = asset.provenance.generator ?? "(none)";
       byGenerator.set(generator, (byGenerator.get(generator) ?? 0) + 1);
     }
+    const ledger = await this.store.readLedger(id);
+    if (!ledger.ok) return ledger;
+    const summary = summarizeLedger(ledger.value);
+    const state = await this.bus.state(id);
+    const budget = state.ok ? projectBudget(state.value) : null;
+    const verdict =
+      budget && budget.ok && budget.value
+        ? judgeBudget(budget.value, summary.totalActual)
+        : null;
+    // 下一次渲染区间：以账本最近一次 render-scene 预估合计为基数展宽；
+    // 无历史时区间基数为零并如实标注来源，不编造数字。
+    const lastRenderEstimate = ledger.value
+      .filter((e) => e.actionKind === "render-scene")
+      .reduce((acc, e) => addCost(acc, e.estimate), zeroCost);
+    const range = estimateRange(lastRenderEstimate, ledger.value);
     return ok({
       project: id,
       assetCount: assets.value.length,
-      total: { ...total },
+      assetCostTotal: { ...total },
       assetsByGenerator: Object.fromEntries(byGenerator),
+      ledger: {
+        entryCount: summary.entryCount,
+        totalEstimate: { ...summary.totalEstimate },
+        totalActual: { ...summary.totalActual },
+        deviation: { ...summary.deviation },
+        deviationPermille: { ...summary.deviationPermille },
+        byProvider: JSON.parse(JSON.stringify(summary.byProvider)) as JsonValue,
+        byActionKind: JSON.parse(JSON.stringify(summary.byActionKind)) as JsonValue,
+        recent: ledger.value.slice(-20).map((e) => ({
+          id: e.id,
+          actionKind: e.actionKind,
+          providerId: e.providerId,
+          outcome: e.outcome,
+          estimate: { ...e.estimate },
+          actual: { ...e.actual },
+          estimateSource: e.estimateSource,
+          ...(e.sceneId !== undefined ? { sceneId: e.sceneId } : {}),
+          ...(e.variant !== undefined ? { variant: e.variant } : {}),
+        })),
+      },
+      budget: verdict
+        ? {
+            overBudget: verdict.overBudget,
+            exceededDimensions: [...verdict.exceededDimensions],
+            budget: { ...verdict.budget },
+            actual: { ...verdict.actual },
+          }
+        : null,
+      nextRenderRange: {
+        low: { ...range.low },
+        high: { ...range.high },
+        source: range.source,
+        detail: range.detail,
+      },
+    });
+  }
+
+  /**
+   * 提案 diff：命令逐条 + 改前/改后场景对照。改后状态由纯折叠模拟，
+   * 不落日志；模拟失败即冲突呈现（不静默合并，docs/07）。
+   */
+  async proposalDiff(id: ProjectId, proposalId: ProposalId): Promise<Result<JsonValue>> {
+    const proposals = await this.bus.proposals(id);
+    if (!proposals.ok) return proposals;
+    const target = proposals.value.find((p) => p.id === proposalId);
+    if (!target) return err({ kind: "not-found", message: `提案不存在: ${proposalId}` });
+    const meta = await this.bus.meta(id);
+    if (!meta.ok) return meta;
+    const log = await this.bus.log(id);
+    if (!log.ok) return log;
+    const before = foldLog(meta.value, log.value);
+    if (!before.ok) return before;
+    const rebased = rebaseCommands(target.commands, log.value.length);
+    const after = foldLog(meta.value, [...log.value, ...rebased]);
+    const sceneSummary = (scenes: readonly Scene[]): JsonValue =>
+      scenes.map((s) => ({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        narration: s.narration,
+        durationTicks: s.durationTicks,
+        visualKind: s.visualKind ?? "code-scene",
+      }));
+    const beforeScenes = projectScenes(before.value);
+    const afterScenes = after.ok ? projectScenes(after.value) : null;
+    const jobs = await this.store.readJobs(id);
+    const latestRender = jobs.ok
+      ? [...jobs.value].reverse().find((j) => j.status === "succeeded" && j.outputPath && !j.proposalId)
+      : undefined;
+    const previewRender = jobs.ok
+      ? [...jobs.value]
+          .reverse()
+          .find((j) => j.status === "succeeded" && j.outputPath && j.proposalId === proposalId)
+      : undefined;
+    return ok({
+      project: id,
+      proposal: proposalSummary(target),
+      revision: before.value.revision,
+      conflict: after.ok ? null : after.error.message,
+      commands: target.commands.map((c) => ({
+        id: c.id,
+        author: c.author,
+        reason: c.reason,
+        scope: c.scope,
+        reversibility: c.reversibility,
+        body:
+          c.body.kind === "add-layer"
+            ? {
+                kind: "add-layer",
+                layerId: c.body.layer.id,
+                strength: c.body.layer.strength,
+                locksScope: c.body.layer.locksScope,
+                opinionKeys: Object.keys(c.body.layer.opinions),
+                opinions: c.body.layer.opinions as JsonValue,
+              }
+            : { kind: "remove-layer", layerId: c.body.layerId },
+      })),
+      before: {
+        stateHash: stateHash(before.value),
+        scenes: beforeScenes.ok ? sceneSummary(beforeScenes.value) : [],
+        ...(latestRender?.outputPath
+          ? { contactSheetPath: `${latestRender.outputPath}.contact.jpg` }
+          : {}),
+      },
+      after: after.ok
+        ? {
+            stateHash: stateHash(after.value),
+            scenes: afterScenes && afterScenes.ok ? sceneSummary(afterScenes.value) : [],
+            ...(previewRender?.outputPath
+              ? { contactSheetPath: `${previewRender.outputPath}.contact.jpg` }
+              : {}),
+          }
+        : null,
     });
   }
 
@@ -350,16 +538,47 @@ export class AirReelService {
     );
   }
 
-  async render(
+  async reject(
     id: ProjectId,
-    outputName: string,
+    proposalId: ProposalId,
     idempotencyKey: string,
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
     return this.idempotent(
       id,
       idempotencyKey,
-      { tool: "render", outputName, expectedRevision },
+      { tool: "reject", proposal: proposalId, expectedRevision },
+      async () => {
+        const revision = await this.checkRevision(id, expectedRevision);
+        if (!revision.ok) return revision;
+        const rejected = await this.bus.reject(id, proposalId);
+        return rejected.ok
+          ? ok({ proposal: proposalSummary(rejected.value), revision: expectedRevision })
+          : rejected;
+      },
+    );
+  }
+
+  async render(
+    id: ProjectId,
+    outputName: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+    options: RenderPortOptions = {},
+  ): Promise<Result<JsonValue>> {
+    return this.idempotent(
+      id,
+      idempotencyKey,
+      {
+        tool: "render",
+        outputName,
+        expectedRevision,
+        variant: options.variant ?? null,
+        providerId: options.providerId ?? null,
+        proposalId: options.proposalId ?? null,
+        licenseRequirement: options.licenseRequirement ?? "any",
+        rightsRequirement: options.rightsRequirement ?? "any",
+      },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
@@ -369,13 +588,39 @@ export class AirReelService {
         const jobId = `job-${hashJson({ project: id, key: idempotencyKey }).slice(0, 16)}`;
         const jobs = await this.store.readJobs(id);
         if (!jobs.ok) return jobs;
-        const running: JobRecord = { id: jobId, kind: "render", status: "running" };
+        const running: JobRecord = {
+          id: jobId,
+          kind: "render",
+          status: "running",
+          progress: { done: 0, total: 0, current: "queued" },
+          ...(options.variant ? { variant: options.variant } : {}),
+          ...(options.providerId ? { providerId: options.providerId } : {}),
+          ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+        };
         await this.store.writeJobs(id, [...jobs.value.filter((j) => j.id !== jobId), running]);
         const controller = new AbortController();
         this.controllers.set(jobId, controller);
         const port = this.ports.render;
+        // 任务记录写入串行化：进度写不得在完成写之后落地复活 running。
+        let writeChain: Promise<void> = Promise.resolve();
+        const enqueueJobWrite = (update: (jobs: readonly JobRecord[]) => JobRecord[]): Promise<void> => {
+          writeChain = writeChain.then(async () => {
+            const current = await this.store.readJobs(id);
+            if (current.ok) await this.store.writeJobs(id, update(current.value));
+          });
+          return writeChain;
+        };
         const promise = (async (): Promise<JobRecord> => {
-          const outcome = await port(id, outputName, controller.signal);
+          const outcome = await port(id, outputName, controller.signal, {
+            ...options,
+            onProgress: (progress) => {
+              void enqueueJobWrite((jobs) =>
+                jobs.map((j) =>
+                  j.id === jobId && j.status === "running" ? { ...j, progress } : j,
+                ),
+              );
+            },
+          });
           const finished: JobRecord = outcome.ok
             ? {
                 id: jobId,
@@ -388,20 +633,22 @@ export class AirReelService {
                 durationTicks: outcome.value.durationTicks,
                 executed: outcome.value.executed,
                 cached: outcome.value.cached,
+                providerId: outcome.value.providerId,
+                ...(outcome.value.variant ? { variant: outcome.value.variant } : {}),
+                ...(options.proposalId ? { proposalId: options.proposalId } : {}),
               }
             : {
                 id: jobId,
                 kind: "render",
                 status: controller.signal.aborted ? "cancelled" : "failed",
                 detail: outcome.error.message,
+                ...(options.variant ? { variant: options.variant } : {}),
+                ...(options.providerId ? { providerId: options.providerId } : {}),
+                ...(options.proposalId ? { proposalId: options.proposalId } : {}),
               };
-          const current = await this.store.readJobs(id);
-          if (current.ok) {
-            await this.store.writeJobs(
-              id,
-              current.value.map((j) => (j.id === jobId ? finished : j)),
-            );
-          }
+          await enqueueJobWrite((jobs) =>
+            jobs.map((j) => (j.id === jobId ? finished : j)),
+          );
           this.controllers.delete(jobId);
           return finished;
         })();

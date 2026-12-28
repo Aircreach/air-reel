@@ -220,6 +220,9 @@ export interface VisualSceneInput {
   readonly fpsDen: number;
   readonly workDir: string;
   readonly sceneId: string;
+  /** 字幕安全区布局（engine/layout 派生，与代码镜头同一份）。 */
+  readonly subtitleFontPx: number;
+  readonly subtitleBottomPx: number;
 }
 
 /**
@@ -241,13 +244,12 @@ export async function renderVisualScene(
     return err({ kind: "io", message: e instanceof Error ? e.message : String(e) });
   }
   const font = await findFont();
-  const fontSize = Math.max(20, Math.round(input.height / 20));
   const filterPath = (p: string): string => p.replaceAll("\\", "/").replaceAll(":", "\\:");
   const drawtext =
     `drawtext=${font ? `fontfile=${filterPath(font)}:` : ""}textfile=${filterPath(subtitlePath)}` +
-    `:fontsize=${fontSize}:fontcolor=white:borderw=2:bordercolor=black@0.6` +
+    `:fontsize=${input.subtitleFontPx}:fontcolor=white:borderw=2:bordercolor=black@0.6` +
     `:box=1:boxcolor=black@0.65:boxborderw=12` +
-    `:x=(w-text_w)/2:y=h-text_h-${Math.round(input.height / 14)}`;
+    `:x=(w-text_w)/2:y=h-text_h-${input.subtitleBottomPx}`;
   const filter =
     `scale=${input.width}:${input.height}:force_original_aspect_ratio=increase,` +
     `crop=${input.width}:${input.height},fps=${fps},format=yuv420p,${drawtext}`;

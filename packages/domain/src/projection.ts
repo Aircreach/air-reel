@@ -12,6 +12,7 @@ import {
   type Tick,
 } from "@aircreach/air-reel-core";
 import type { ProjectState } from "./command.js";
+import { resolveOpinions } from "./project.js";
 
 export type VisualKind = "image" | "video";
 export interface Scene {
@@ -45,8 +46,16 @@ const asRecord = (v: JsonValue | undefined): Record<string, JsonValue> | null =>
     ? (v as Record<string, JsonValue>)
     : null;
 
-export function projectScenes(state: ProjectState): Result<readonly Scene[]> {
-  const raw = state.resolved["scenes"];
+/**
+ * 场景投影。variant 给定时读变体解析后的意见（variant.<name>.scenes
+ * 可覆盖结构，默认与基础规格同源——多规格派生不复制项目）。
+ */
+export function projectScenes(
+  state: ProjectState,
+  variant?: string | null,
+): Result<readonly Scene[]> {
+  const resolved = variant ? resolveOpinions(state.layers, variant) : state.resolved;
+  const raw = resolved["scenes"];
   if (!Array.isArray(raw)) {
     return err({ kind: "validation", message: "resolved.scenes 必须是数组（结构意见层）" });
   }
@@ -94,8 +103,11 @@ export function projectScenes(state: ProjectState): Result<readonly Scene[]> {
   return ok(scenes);
 }
 
-export function projectTimeline(state: ProjectState): Result<Timeline> {
-  const scenes = projectScenes(state);
+export function projectTimeline(
+  state: ProjectState,
+  variant?: string | null,
+): Result<Timeline> {
+  const scenes = projectScenes(state, variant);
   if (!scenes.ok) return scenes;
   let cursor = 0;
   const clips: TimelineClip[] = scenes.value.map((scene) => {
@@ -110,8 +122,11 @@ export function projectTimeline(state: ProjectState): Result<Timeline> {
 }
 
 /** 文稿投影：字幕轨与时间轴互为投影，同一真相。 */
-export function projectSubtitles(state: ProjectState): Result<readonly SubtitleCue[]> {
-  const timeline = projectTimeline(state);
+export function projectSubtitles(
+  state: ProjectState,
+  variant?: string | null,
+): Result<readonly SubtitleCue[]> {
+  const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
   return ok(
     timeline.value.clips.map((clip) => ({

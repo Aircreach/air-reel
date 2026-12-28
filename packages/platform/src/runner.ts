@@ -26,6 +26,14 @@ export interface RunOptions {
   readonly concurrency: number;
   readonly maxActions: number;
   readonly signal?: AbortSignal;
+  /** 进度回调：每批完成后报告（Studio 渲染进度与取消的依据）。 */
+  readonly onProgress?: (progress: {
+    readonly done: number;
+    readonly total: number;
+    readonly current: string;
+    readonly executed: readonly ActionId[];
+    readonly cached: readonly ActionId[];
+  }) => void;
 }
 
 export async function runPlan(
@@ -72,6 +80,13 @@ export async function runPlan(
       done.add(item.value.id);
       (item.value.fromCache ? cached : executed).push(item.value.id);
     }
+    options.onProgress?.({
+      done: done.size,
+      total: plan.actions.length,
+      current: ready.map((a) => a.id).join(","),
+      executed: [...executed],
+      cached: [...cached],
+    });
   }
   return ok({ executed, cached, results });
 }

@@ -10,7 +10,12 @@ import {
   type JsonValue,
   type Result,
 } from "@aircreach/air-reel-core";
-import { projectTimeline, type ProjectState } from "@aircreach/air-reel-domain";
+import {
+  projectTimeline,
+  projectVariant,
+  type ProjectState,
+} from "@aircreach/air-reel-domain";
+import { layoutFor } from "./layout.js";
 import type { LoudnessTarget } from "./qa.js";
 
 export type ActionKind = "render-scene" | "concat" | "qa";
@@ -32,17 +37,23 @@ export interface PlanOptions {
   readonly providerId: string;
   /** 响度目标进 concat/qa 载荷：改目标只失效 concat+qa，不重渲镜头。 */
   readonly loudnessTarget: LoudnessTarget;
+  /** 多规格派生：变体名（意见层声明），省略 = 基础规格。 */
+  readonly variant?: string | null;
 }
 
 export function planProject(state: ProjectState, options: PlanOptions): Result<ActionPlan> {
   const { providerId, loudnessTarget } = options;
-  const timeline = projectTimeline(state);
+  const variant = options.variant ?? null;
+  const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
+  const spec = projectVariant(state, variant);
+  if (!spec.ok) return spec;
   const canvas: JsonValue = {
-    width: state.meta.canvas.width,
-    height: state.meta.canvas.height,
-    frameRate: { ...state.meta.canvas.frameRate },
+    width: spec.value.canvas.width,
+    height: spec.value.canvas.height,
+    frameRate: { ...spec.value.canvas.frameRate },
   };
+  const layout = layoutFor(spec.value.canvas, spec.value.subtitle);
   const actions: Action[] = timeline.value.clips.map((clip) => {
     const payload: JsonValue = {
       scene: {
@@ -56,6 +67,10 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
         ...(clip.scene.visualKind ? { visualKind: clip.scene.visualKind } : {}),
       },
       canvas,
+      // 变体与布局进载荷：换规格只失效该规格子图，基础规格缓存不受影响。
+      variant,
+      layout: { ...layout },
+      subtitleSafeArea: { ...spec.value.subtitle },
       // 视觉镜头由 FFmpeg 解释、代码镜头由协商 Provider 解释，载荷如实标注。
       providerId: clip.scene.visualAsset ? "ffmpeg-visual" : providerId,
       seed: state.meta.seed,
@@ -78,6 +93,7 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
     scenes: timeline.value.clips.map((c) => c.scene.id),
     sceneKeys: actions.map((a) => a.cacheKey),
     canvas,
+    variant,
     loudness,
   };
   actions.push({

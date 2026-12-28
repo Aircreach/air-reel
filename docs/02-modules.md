@@ -21,41 +21,71 @@
 投影（只读，无状态）：
 - `timeline`：轨/片段/转场/标记的读投影，编辑生成命令。禁止：第二份时间轴真相。
 - `text`：文稿/字幕/词级时间戳投影，与时间轴互为投影。禁止：字幕样式进模型（样式是意见）。
+- `variant`：多规格派生投影。变体是意见（`variant.<name>.canvas` /
+  `variant.<name>.subtitle` 安全区），投影解析出该变体的画布与字幕安全区；
+  场景结构可被 `variant.<name>.scenes` 覆盖，默认与基础规格同源。
+  禁止：变体成为第二份项目真相、把规格写进 meta。
+- `ledger`：成本账本模型（预估/实际三维向量、偏差、区间估计、预算判定），
+  纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
 ## L2 engine（A/B 级）
 - `compose`：F(t, canvas, seed) 求值、场景图、确定性保证。禁止：墙钟/未播种随机。
 - `plan`：项目→动作图、缓存键；增量子图用 L0 graph 算法。禁止：执行动作、自写失效传播。
 - `negotiate`：Provider caps 协商与可行性过滤（机制），含权利状态过滤
-  （caps.rights × 请求 rightsRequirement：商用导出可硬过滤未明示通道）。
+  （caps.rights × 请求 rightsRequirement：商用导出可硬过滤未明示通道）与
+  许可类别过滤（caps.license.class × 请求 licenseRequirement：
+  `permissive-only` 硬过滤 source-available 受限通道，如 Remotion）。
   评分选择是可注入策略对象，不进引擎。禁止：硬编码某个 Provider、把策略写死。
+- `layout`：画布 + 字幕安全区意见 → 代码镜头布局数值（标题/字幕字号、
+  安全边距、进度条宽）。被全部代码镜头解释器与视觉镜头字幕共用，
+  保证双通道同题可比。禁止：某个解释器自带第二份布局常量。
 - `qa`：检查定义、判定逻辑、结论数据模型（含 LUFS 集成响度/真峰值判定，
   目标值进计划载荷）。执行（抽帧/测响度等 IO）在 L3 动作。
   禁止：QA 结论只进日志不进数据。
 
 ## L3 platform（B 级）
-- `store`：blob/日志/快照存储后端与素材引用解析。禁止：业务规则进存储层。
+- `store`：blob/日志/快照/成本账本（ledger.jsonl 追加写）存储后端与
+  素材引用解析。禁止：业务规则进存储层。
 - `runner`：动作调度、并发、取消、资源配额、远程 worker 协议。禁止：绕过动作图直跑。
 - `host`：插件加载、能力发放与回收、沙箱。禁止：环境权限（ambient authority）。
 - `bus`：命令总线（提案/审批/应用/部分接受）。部分接受以命令为粒度：
   接受子集重基后落日志，剩余自动重验，冲突标记 invalidated 不静默合并。
-- `service`：总线之上的工具面（status/preview/qa/cost 读；
-  create/propose/approve/apply/render/cancel 写）。写工具一律带幂等键 +
+- `service`：总线之上的工具面（status/preview/qa/cost_report/proposal_diff 读；
+  create/propose/approve/apply/reject/render/cancel 写）。写工具一律带幂等键 +
   前置 revision；渲染经注入的 RenderPort 执行（平台不认识具体 Provider），
-  任务登记可取消。禁止：某个客户端有独占功能。
+  任务登记可取消并带进度。render 可带 variant / providerId / proposalId
+  （提案预览渲染：模拟折叠后渲染，不落日志）；项目意见层锁定的 runtime
+  （`runtime.providerId`）与显式 providerId 冲突时拒绝，不静默切换（ADR-005/012）。
+  cost_report 读成本账本：实际消耗、预估偏差、预算判定。禁止：某个客户端有独占功能。
 - `tools`：工具定义单一事实源（名称/JSON Schema/运行时解析/执行），
   HTTP 面与 MCP 面共用同一份定义，禁止两面各写一份。
 - `http` / `mcp`：总线工具面的两个传输面。MCP 为手写 stdio JSON-RPC
   （initialize/tools/list/tools/call），不引 SDK；跨边界输入运行时校验。
 
 ## L4 studio（B 级）
-三视图 + Inspector + 提案 diff + 审批。写经总线，读可直达 domain 读模型。
-禁止：界面状态成为真相。
+Storyboard 视图 + 提案 diff + 审批（二期先行；Timeline/Transcript 后续各自验收）。
+写经总线（service 工具面），读可直达 domain 读模型——唯一跨层边，
+只读白名单由边界检查执法：studio 对 domain 只许 `import type` 或白名单
+读投影函数（projectTimeline/projectSubtitles/projectScenes/projectVariant/
+listVariants/resolveOpinions），其余值 import 即违规。
+状态清单齐全（空项目/生成中/渲染进度与取消/Provider 失败/QA 不通过/
+提案冲突/超预算），每种有呈现与出路；成本带区间与来源（docs/07）。
+技术选型见 ADR-011。禁止：界面状态成为真相、studio 独占功能。
+
+## recipes（B 级）
+讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令。
+被 cli 与 studio 消费；TTS/渲染以端口注入（组合根组装），配方只组合
+公开能力（bus/engine 协商/账本），不加新原语、不认识具体 Provider 包。
+禁止：配方内藏第二份项目模型、绕过命令日志直接改状态。
 
 ## providers-*（B 级，插件环，各自独立包）
 hyperframes / remotion / ffmpeg / tts-* / gen-* / stock-*。
 已落地：providers-hyperframes（代码镜头）、providers-edge-tts（配音，
-caps.rights=commercial-unconfirmed 显式声明，商用协商可过滤）。
-统一契约（唯一接入面）：caps（含权利状态 rights）、能力需求、成本向量
+caps.rights=commercial-unconfirmed 显式声明，商用协商可过滤）、
+providers-remotion（代码镜头第二解释器，caps.license.class=
+source-available-restricted 显式声明，permissive-only 协商可过滤；
+产出物权利与工具许可分开声明，见 ADR-012）。
+统一契约（唯一接入面）：caps（含权利状态 rights 与许可类别 license）、能力需求、成本向量
 （货币/配额/墙钟）、确定性等级、履约方式（自动API/聊天中介/人工上传）、
 健康检查、错误分类映射、重试语义（Provider 内，分类错误标 retryable）。
 禁止：Provider 之间互相调用；禁止为新 Provider 改 core/domain/engine/platform。
@@ -69,7 +99,10 @@ caps.rights=commercial-unconfirmed 显式声明，商用协商可过滤）。
 5. 组合根（cli）注册一行；协商策略（省钱/质量/速度）自动纳入，失败自动降级并留痕。
 
 ## 预留模块（登记触发条件，触发前不许提前实现）
-- `ledger` 成本账本：触发=第一个付费 Provider 接入。
+- `ledger` 成本账本：原触发=第一个付费 Provider 接入。二期评估（ADR-013）：
+  付费 Provider 尚未接入，但 Studio 成本区间/预算需要实测偏差、墙钟与配额
+  实际消耗需要留痕，触发条件更新为「Studio 成本呈现或第一个付费 Provider
+  任一成立」，二期已落地（domain/ledger + store 落盘 + cost_report 读）。
 - `color` 色彩管理：触发=第一个 HDR/广色域交付需求；先定色域是 canvas 参数还是意见。
 - `mix` 音频混音模型：触发=闪避/响度目标进入配方。
 - `publish` 发布：触发=第一次真实发布；含平台规格与 AI 标识校验。

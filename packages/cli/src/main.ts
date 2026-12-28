@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // cli：命令总线客户端 + 组合根（唯一组装具体实现的地方，docs/01）。
-// 命令：init / demo / apply / status / replay / render / qa / serve / mcp / tts
+// 命令：init / recipe / apply / status / replay / render / qa / serve /
+// studio / mcp / tts / cost
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   frameRate,
+  ok,
   parseProjectId,
   parseSeed,
   type Result,
@@ -23,8 +25,19 @@ import {
   startHttpServer,
   type RenderPort,
 } from "@aircreach/air-reel-platform";
-import { createEdgeTtsProvider } from "@aircreach/air-reel-providers-edge-tts";
-import { runDemo } from "./demo.js";
+import {
+  createEdgeTtsProvider,
+  edgeTtsProvenance,
+} from "@aircreach/air-reel-providers-edge-tts";
+import {
+  parseExplainerScript,
+  runExplainerFromFile,
+  runExplainerRecipe,
+  type ExplainerPorts,
+  type ExplainerScript,
+} from "@aircreach/air-reel-recipes";
+import { startStudioServer } from "@aircreach/air-reel-studio";
+import { probeDurationSeconds } from "./ffmpeg.js";
 import { measureProject, renderProject } from "./render.js";
 
 const fail = (message: string): never => {
@@ -36,28 +49,120 @@ const req = (value: string | undefined, usage: string): string =>
   value === undefined ? fail(usage) : value;
 
 const USAGE =
-  "用法: air-reel <init|demo|apply|status|replay|render|qa|serve|mcp|tts> ...\n" +
+  "用法: air-reel <init|recipe|apply|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
   "  init   <root> <projectId> <title> [width height]\n" +
-  "  demo   <root> <manifest.json>            协商真 TTS 配音 + 分镜建项目\n" +
+  "  recipe <root> <script.json> [outputName]  讲解配方一条命令（脚本→分镜→配音→渲染→QA）\n" +
   "  apply  <root> <projectId> <command.json>\n" +
   "  status <root> <projectId>\n" +
-  "  replay <root> <projectId>                日志回放哈希校验\n" +
-  "  render <root> <projectId> <output.mp4>\n" +
-  "  qa     <root> <projectId> <file.mp4>\n" +
-  "  serve  <root> [port]                     HTTP 工具面（默认 127.0.0.1:8730）\n" +
-  "  mcp    <root>                            MCP stdio 工具面\n" +
-  "  tts    <text> <output.mp3> [voice]       单句配音验证";
+  "  cost   <root> <projectId>                 成本报告（账本实际/偏差/预算/区间）\n" +
+  "  replay <root> <projectId>                 日志回放哈希校验\n" +
+  "  render <root> <projectId> <output.mp4> [--variant <name>] [--provider <id>]\n" +
+  "         [--license any|permissive-only] [--rights any|commercial-confirmed]\n" +
+  "  qa     <root> <projectId> <file.mp4> [--variant <name>]\n" +
+  "  serve  <root> [port]                      HTTP 工具面（默认 127.0.0.1:8730）\n" +
+  "  studio <root> [port]                      Studio UI（默认 127.0.0.1:8731）\n" +
+  "  mcp    <root>                             MCP stdio 工具面\n" +
+  "  tts    <text> <output.mp3> [voice]        单句配音验证";
 
-/** 组合根：把渲染管线注入 service 的 RenderPort（HTTP/MCP 共用）。 */
-function makeService(root: string): { store: FileStore; bus: CommandBus; service: AirReelService } {
+interface Composition {
+  readonly store: FileStore;
+  readonly bus: CommandBus;
+  readonly service: AirReelService;
+}
+
+/** 组合根：渲染管线注入 RenderPort（HTTP/MCP/Studio 共用）。 */
+function makeComposition(root: string): Composition {
   const store = new FileStore(root);
   const bus = new CommandBus(store);
-  const renderPort: RenderPort = async (projectId, outputName, signal) => {
+  const renderPort: RenderPort = async (projectId, outputName, signal, options) => {
     const output = join(store.root, "projects", projectId, "renders", outputName);
     await mkdir(join(store.root, "projects", projectId, "renders"), { recursive: true });
-    return renderProject(store, bus, projectId, output, { signal });
+    return renderProject(store, bus, projectId, output, {
+      signal,
+      variant: options.variant ?? null,
+      ...(options.providerId ? { providerId: options.providerId } : {}),
+      ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+      ...(options.licenseRequirement
+        ? { licenseRequirement: options.licenseRequirement }
+        : {}),
+      ...(options.rightsRequirement ? { rightsRequirement: options.rightsRequirement } : {}),
+      ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+    });
   };
   return { store, bus, service: new AirReelService(store, bus, { render: renderPort }) };
+}
+
+/** 配方端口组装：edge-tts 配音 + 本管线渲染（cli 与 studio 共用）。 */
+function makeRecipePorts(
+  composition: Composition,
+  script: ExplainerScript,
+): ExplainerPorts {
+  const { store, bus } = composition;
+  const edgeTts = createEdgeTtsProvider({
+    ...(script.voice ? { voice: script.voice } : {}),
+    ...(script.rate ? { rate: script.rate } : {}),
+  });
+  return {
+    narration: {
+      contract: edgeTts.contract,
+      synthesize: async (text) => {
+        const result = await edgeTts.synthesize({ text });
+        if (!result.ok) return result;
+        return ok({
+          audio: result.value.audio,
+          mediaType: result.value.mediaType,
+          wordBoundaries: result.value.boundaries.length,
+          attempts: result.value.attempts,
+          cost: result.value.cost,
+          provenance: edgeTtsProvenance(result.value, text),
+        });
+      },
+    },
+    render: async (projectId, outputName, options) => {
+      const output = join(store.root, "projects", projectId, "renders", outputName);
+      await mkdir(join(store.root, "projects", projectId, "renders"), { recursive: true });
+      const outcome = await renderProject(store, bus, projectId, output, {
+        variant: options.variant,
+        ...(options.providerId ? { providerId: options.providerId } : {}),
+        licenseRequirement: options.licenseRequirement,
+        rightsRequirement: options.rightsRequirement,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      });
+      // 配方渲染也登记任务：Studio 联系表/QA 与工具面渲染同一呈现。
+      const jobs = await store.readJobs(projectId);
+      if (jobs.ok) {
+        const jobId = `recipe-render-${options.variant ?? "base"}-${outputName}`;
+        await store.writeJobs(projectId, [
+          ...jobs.value.filter((j) => j.id !== jobId),
+          outcome.ok
+            ? {
+                id: jobId,
+                kind: "render" as const,
+                status: "succeeded" as const,
+                outputPath: outcome.value.outputPath,
+                qaPass: outcome.value.qaPass,
+                qaVerdicts: outcome.value.qaVerdicts,
+                finalHash: outcome.value.finalHash,
+                durationTicks: outcome.value.durationTicks,
+                executed: outcome.value.executed,
+                cached: outcome.value.cached,
+                providerId: outcome.value.providerId,
+                ...(options.variant ? { variant: options.variant } : {}),
+              }
+            : {
+                id: jobId,
+                kind: "render" as const,
+                status: "failed" as const,
+                detail: outcome.error.message,
+                ...(options.variant ? { variant: options.variant } : {}),
+              },
+        ]);
+      }
+      return outcome;
+    },
+    probeDurationSeconds,
+  };
 }
 
 function makeMeta(
@@ -75,6 +180,26 @@ function makeMeta(
   };
 }
 
+function parseFlags(args: readonly string[]): {
+  readonly positional: readonly string[];
+  readonly flags: Readonly<Record<string, string>>;
+} {
+  const positional: string[] = [];
+  const flags: Record<string, string> = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg.startsWith("--")) {
+      const value = args[i + 1];
+      if (value === undefined) fail(`参数 ${arg} 缺值\n${USAGE}`);
+      flags[arg.slice(2)] = value as string;
+      i++;
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
 async function main(argv: readonly string[]): Promise<void> {
   const [command, ...args] = argv;
   switch (command) {
@@ -84,26 +209,43 @@ async function main(argv: readonly string[]): Promise<void> {
       const title = req(args[2], USAGE);
       const width = args[3] ? Number(args[3]) : 1280;
       const height = args[4] ? Number(args[4]) : 720;
-      const { bus } = makeService(root);
+      const { bus } = makeComposition(root);
       const state = unwrap(
         await bus.createProject(makeMeta(projectId, title, "air-reel-seed", width, height)),
       );
       console.log(JSON.stringify({ project: state.meta.id, revision: state.revision }));
       return;
     }
-    case "demo": {
+    case "recipe": {
       const root = req(args[0], USAGE);
-      const manifestPath = req(args[1], USAGE);
-      const { store, bus } = makeService(root);
-      const report = unwrap(await runDemo(store, bus, manifestPath));
+      const scriptPath = req(args[1], USAGE);
+      const outputName = args[2];
+      const composition = makeComposition(root);
+      const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
+      const script = unwrap(parseExplainerScript(raw));
+      const report = unwrap(
+        await runExplainerFromFile(
+          composition.store,
+          composition.bus,
+          scriptPath,
+          makeRecipePorts(composition, script),
+          {
+            author: "air",
+            ...(outputName ? { outputName } : {}),
+            onStage: (stageName, detail) =>
+              console.error(`[recipe] ${stageName}: ${detail}`),
+          },
+        ),
+      );
       console.log(JSON.stringify(report, null, 2));
+      if (!report.renders.every((r) => r.qaPass)) process.exit(1);
       return;
     }
     case "apply": {
       const root = req(args[0], USAGE);
       const projectId = req(args[1], USAGE);
       const commandPath = req(args[2], USAGE);
-      const { bus } = makeService(root);
+      const { bus } = makeComposition(root);
       const id = unwrap(parseProjectId(projectId));
       const parsed = commandSchema.parse(
         JSON.parse(await readFile(commandPath, "utf8")) as unknown,
@@ -115,15 +257,23 @@ async function main(argv: readonly string[]): Promise<void> {
     case "status": {
       const root = req(args[0], USAGE);
       const projectId = req(args[1], USAGE);
-      const { service } = makeService(root);
+      const { service } = makeComposition(root);
       const status = unwrap(await service.status(unwrap(parseProjectId(projectId))));
       console.log(JSON.stringify(status, null, 2));
+      return;
+    }
+    case "cost": {
+      const root = req(args[0], USAGE);
+      const projectId = req(args[1], USAGE);
+      const { service } = makeComposition(root);
+      const report = unwrap(await service.costReport(unwrap(parseProjectId(projectId))));
+      console.log(JSON.stringify(report, null, 2));
       return;
     }
     case "replay": {
       const root = req(args[0], USAGE);
       const projectId = req(args[1], USAGE);
-      const { bus } = makeService(root);
+      const { bus } = makeComposition(root);
       const id = unwrap(parseProjectId(projectId));
       const first = unwrap(await bus.state(id));
       const second = unwrap(await bus.state(id));
@@ -139,13 +289,24 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "render": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
-      const output = req(args[2], USAGE);
-      const { store, bus } = makeService(root);
+      const { positional, flags } = parseFlags(args);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const output = req(positional[2], USAGE);
+      const license = flags["license"] ?? "any";
+      const rights = flags["rights"] ?? "any";
+      if (license !== "any" && license !== "permissive-only") fail(`--license 不合法: ${license}`);
+      if (rights !== "any" && rights !== "commercial-confirmed") fail(`--rights 不合法: ${rights}`);
+      const { store, bus } = makeComposition(root);
       const started = Date.now();
       const result = unwrap(
-        await renderProject(store, bus, unwrap(parseProjectId(projectId)), output),
+        await renderProject(store, bus, unwrap(parseProjectId(projectId)), output, {
+          variant: flags["variant"] ?? null,
+          ...(flags["provider"] ? { providerId: flags["provider"] } : {}),
+          licenseRequirement: license as "any" | "permissive-only",
+          rightsRequirement: rights as "any" | "commercial-confirmed",
+          onProgress: (p) => console.error(`[render] ${p.done}/${p.total} ${p.current}`),
+        }),
       );
       console.log(
         JSON.stringify(
@@ -158,6 +319,8 @@ async function main(argv: readonly string[]): Promise<void> {
             executed: result.executed,
             cached: result.cached,
             durationTicks: result.durationTicks,
+            providerId: result.providerId,
+            variant: result.variant,
             wallClockMs: Date.now() - started,
             finalHash: result.finalHash,
           },
@@ -169,16 +332,18 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "qa": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
-      const file = req(args[2], USAGE);
-      const { bus } = makeService(root);
+      const { positional, flags } = parseFlags(args);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const file = req(positional[2], USAGE);
+      const { bus } = makeComposition(root);
       const measurements = unwrap(
         await measureProject(
           bus,
           unwrap(parseProjectId(projectId)),
           file,
           defaultLoudnessTarget,
+          flags["variant"] ?? null,
         ),
       );
       const verdicts = judgeAll(measurements);
@@ -189,7 +354,7 @@ async function main(argv: readonly string[]): Promise<void> {
     case "serve": {
       const root = req(args[0], USAGE);
       const port = args[1] ? Number(args[1]) : 8730;
-      const { store, service } = makeService(root);
+      const { store, service } = makeComposition(root);
       await store.init();
       const started = await startHttpServer(service, port);
       console.log(
@@ -198,9 +363,39 @@ async function main(argv: readonly string[]): Promise<void> {
       await new Promise<never>(() => undefined);
       return;
     }
+    case "studio": {
+      const root = req(args[0], USAGE);
+      const port = args[1] ? Number(args[1]) : 8731;
+      const composition = makeComposition(root);
+      await composition.store.init();
+      const started = await startStudioServer(
+        {
+          store: composition.store,
+          bus: composition.bus,
+          service: composition.service,
+          runRecipe: (script, onStage) =>
+            runExplainerRecipe(
+              composition.store,
+              composition.bus,
+              script,
+              makeRecipePorts(composition, script),
+              { author: "air", baseDir: resolve(dirname(root)), onStage },
+            ),
+        },
+        port,
+      );
+      console.log(
+        JSON.stringify({
+          service: "air-reel-studio",
+          http: `http://127.0.0.1:${started.port}`,
+        }),
+      );
+      await new Promise<never>(() => undefined);
+      return;
+    }
     case "mcp": {
       const root = req(args[0], USAGE);
-      const { store, service } = makeService(root);
+      const { store, service } = makeComposition(root);
       await store.init();
       await serveMcpStdio(service);
       return;
@@ -222,6 +417,7 @@ async function main(argv: readonly string[]): Promise<void> {
             wallClockMs: result.wallClockMs,
             wordBoundaries: result.boundaries,
             rights: provider.contract.caps.rights,
+            license: provider.contract.caps.license,
           },
           null,
           2,
@@ -238,3 +434,4 @@ main(process.argv.slice(2)).catch((e: unknown) => {
   console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);
 });
+

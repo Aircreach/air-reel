@@ -19,8 +19,11 @@
     "@aircreach/air-reel-domain": "workspace:*",
     "@aircreach/air-reel-engine": "workspace:*",
     "@aircreach/air-reel-platform": "workspace:*",
+    "@aircreach/air-reel-providers-edge-tts": "workspace:*",
     "@aircreach/air-reel-providers-hyperframes": "workspace:*",
-    "@aircreach/air-reel-providers-edge-tts": "workspace:*"
+    "@aircreach/air-reel-providers-remotion": "workspace:*",
+    "@aircreach/air-reel-recipes": "workspace:*",
+    "@aircreach/air-reel-studio": "workspace:*"
   },
   "license": "Apache-2.0"
 }

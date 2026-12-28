@@ -67,7 +67,7 @@ test("plan：改一镜头只失效受影响子图", () => {
 
 test("negotiate：可行性过滤 + 策略选择", () => {
   const cheap = defineProvider({
-    id: "cheap", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" },
+    id: "cheap", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 60000 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -77,8 +77,8 @@ test("negotiate：可行性过滤 + 策略选择", () => {
     ...cheap, id: "pricey",
     estimateCost: () => ({ currencyMinor: 500, quotaUnits: 0, wallClockMs: 1000 }),
   });
-  const wrong = defineProvider({ ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" } });
-  const result = negotiate({ mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any" }, [pricey, cheap, wrong], cheapestPolicy);
+  const wrong = defineProvider({ ...cheap, id: "wrong", caps: { mediaKinds: ["music"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } } });
+  const result = negotiate({ mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" }, [pricey, cheap, wrong], cheapestPolicy);
   assert.equal(result.chosen?.id, "cheap");
   assert.equal(result.rejected.length, 1);
 });
@@ -100,7 +100,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   // 模拟未来 providers-tts-* 包：只实现契约并注册，不改任何核心代码。
   const edgeTts = defineProvider({
     id: "tts-edge",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed" },
+    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -110,7 +110,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   });
   const azureTts = defineProvider({
     id: "tts-azure",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-confirmed" },
+    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net", "model-api"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -126,7 +126,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   assert.equal(validateProviderContract({ id: "broken" }).ok, false);
 
   const outcome = await executeWithFallback(
-    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any" },
+    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any", licenseRequirement: "any" },
     registry.list(),
     cheapestPolicy,
     async (provider) => ({ ok: true as const, value: `audio-by-${provider.id}` }),
@@ -143,7 +143,7 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
 test("negotiate：商用要求硬过滤权利未明示通道", () => {
   const unconfirmed = defineProvider({
     id: "tts-free",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed" },
+    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net"], determinism: "generative", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -155,12 +155,12 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
     estimateCost: () => ({ currencyMinor: 100, quotaUnits: 0, wallClockMs: 100 }),
   });
   const personal = negotiate(
-    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any" },
+    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "any", licenseRequirement: "any" },
     [confirmed, unconfirmed], cheapestPolicy,
   );
   assert.equal(personal.chosen?.id, "tts-free");
   const commercial = negotiate(
-    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "commercial-confirmed" },
+    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "commercial-confirmed", licenseRequirement: "any" },
     [confirmed, unconfirmed], cheapestPolicy,
   );
   assert.equal(commercial.chosen?.id, "tts-paid");
@@ -168,7 +168,7 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
   assert.match(commercial.rejected[0]?.reason ?? "", /commercial-unconfirmed/);
   // 只有未明示通道时商用请求无可行者（不静默放行）
   const none = negotiate(
-    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "commercial-confirmed" },
+    { mediaKind: "narration", width: 0, height: 0, rightsRequirement: "commercial-confirmed", licenseRequirement: "any" },
     [unconfirmed], cheapestPolicy,
   );
   assert.equal(none.chosen, null);
@@ -205,4 +205,132 @@ test("plan：改响度目标只失效 concat+qa，不重渲镜头", () => {
   });
   assert.ok(before.ok && after.ok);
   assert.deepEqual([...changedActions(before.value, after.value)].sort(), ["concat", "qa"]);
+});
+
+test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤", () => {
+  const restricted = defineProvider({
+    id: "remotion-like",
+    caps: {
+      mediaKinds: ["code-scene"], maxWidth: 3840, maxHeight: 2160,
+      rights: "commercial-confirmed",
+      license: { class: "source-available-restricted", note: "个人/≤3人免费" },
+    },
+    capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
+    estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
+    healthCheck: async () => ({ kind: "healthy" as const }),
+    mapError: defaultMapError,
+  });
+  const permissive = defineProvider({
+    ...restricted, id: "hyperframes-like",
+    caps: { ...restricted.caps, license: { class: "permissive" as const, note: "Apache-2.0" } },
+    estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 200 }),
+  });
+  const anyLicense = negotiate(
+    { mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" },
+    [permissive, restricted], cheapestPolicy,
+  );
+  assert.equal(anyLicense.chosen?.id, "remotion-like");
+  const permissiveOnly = negotiate(
+    { mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "permissive-only" },
+    [permissive, restricted], cheapestPolicy,
+  );
+  assert.equal(permissiveOnly.chosen?.id, "hyperframes-like");
+  assert.match(permissiveOnly.rejected[0]?.reason ?? "", /source-available-restricted/);
+  // 只有受限通道时 permissive-only 无可行者，不静默放行
+  const none = negotiate(
+    { mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "permissive-only" },
+    [restricted], cheapestPolicy,
+  );
+  assert.equal(none.chosen, null);
+  // 策略层过滤：偏好宽松许可的策略把受限通道排后
+  const preferPermissive = {
+    name: "prefer-permissive",
+    score: (cost: { wallClockMs: number }, provider: { caps: { license: { class: string } } }) =>
+      cost.wallClockMs + (provider.caps.license.class === "permissive" ? 0 : 100000),
+  };
+  const byPolicy = negotiate(
+    { mediaKind: "code-scene", width: 1280, height: 720, rightsRequirement: "any", licenseRequirement: "any" },
+    [restricted, permissive], preferPermissive,
+  );
+  assert.equal(byPolicy.chosen?.id, "hyperframes-like");
+  // 动态契约校验拒绝缺 license 的 Provider
+  assert.equal(
+    validateProviderContract({
+      ...restricted,
+      caps: { mediaKinds: ["code-scene"], maxWidth: 1, maxHeight: 1, rights: "commercial-confirmed" },
+    }).ok,
+    false,
+  );
+});
+
+test("layout：基础规格复现一期排版，竖屏安全区生效", async () => {
+  const { layoutFor } = await import("./index.js");
+  const base = layoutFor(
+    { width: 1280, height: 720, frameRate: { num: 30, den: 1 } },
+    { bottomPermille: 72, sidePermille: 62, fontPermille: 47 },
+  );
+  assert.equal(base.titleFontPx, 76);
+  assert.equal(base.subtitleFontPx, 34);
+  assert.equal(base.subtitleBottomPx, 52);
+  const vertical = layoutFor(
+    { width: 720, height: 1280, frameRate: { num: 30, den: 1 } },
+    { bottomPermille: 140, sidePermille: 80, fontPermille: 28 },
+  );
+  assert.equal(vertical.subtitleBottomPx, 179);
+  assert.equal(vertical.subtitleFontPx, 36);
+  assert.ok(vertical.titleFontPx <= 76);
+});
+
+test("plan：variant 派生只失效该规格子图，基础缓存键不变", () => {
+  const state = stateWith("字幕二");
+  const withVariants = (() => {
+    const layerId = parseLayerId("variants");
+    assert.ok(layerId.ok);
+    const layer: Layer = {
+      id: layerId.value, strength: 15, scope: "variants", author: "air", locksScope: false,
+      opinions: {
+        "variant.vertical.canvas": { width: 720, height: 1280 },
+        "variant.vertical.subtitle": { bottomPermille: 140, sidePermille: 80, fontPermille: 28 },
+      },
+    };
+    const log: Command[] = [
+      ...state.layers.map((l, i) => ({
+        id: `cmd-${i}` as Command["id"], expectedRevision: i, author: "air", reason: "t",
+        scope: l.scope, reversibility: "reversible" as const,
+        body: { kind: "add-layer" as const, layer: l },
+      })),
+      {
+        id: "cmd-v" as Command["id"], expectedRevision: state.layers.length, author: "air",
+        reason: "t", scope: "variants", reversibility: "reversible" as const,
+        body: { kind: "add-layer" as const, layer },
+      },
+    ];
+    const folded = foldLog(state.meta, log);
+    assert.ok(folded.ok);
+    return folded.value;
+  })();
+  const loudnessTarget = { integratedLufsX100: -1400, truePeakMaxDbX100: -100 };
+  const baseBefore = planProject(state, { providerId: "hyperframes", loudnessTarget });
+  const baseAfter = planProject(withVariants, { providerId: "hyperframes", loudnessTarget });
+  const vertical = planProject(withVariants, {
+    providerId: "hyperframes", loudnessTarget, variant: "vertical",
+  });
+  assert.ok(baseBefore.ok && baseAfter.ok && vertical.ok);
+  // 加变体意见不改变基础规格计划（缓存不失效）
+  assert.deepEqual(
+    baseAfter.value.actions.map((a) => a.cacheKey),
+    baseBefore.value.actions.map((a) => a.cacheKey),
+  );
+  // 竖屏计划画布与布局进载荷，缓存键与基础不同
+  const verticalScene = vertical.value.actions[0];
+  assert.ok(verticalScene);
+  const payload = verticalScene.payload as { canvas: { width: number }; variant: string };
+  assert.equal(payload.canvas.width, 720);
+  assert.equal(payload.variant, "vertical");
+  assert.notEqual(verticalScene.cacheKey, baseAfter.value.actions[0]?.cacheKey);
+  // 未声明变体计划直接失败
+  assert.equal(
+    planProject(withVariants, { providerId: "hyperframes", loudnessTarget, variant: "nope" }).ok,
+    false,
+  );
 });

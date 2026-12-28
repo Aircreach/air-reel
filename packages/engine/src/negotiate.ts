@@ -52,6 +52,15 @@ export function negotiate(
         provider,
         reason: `权利状态 ${provider.caps.rights} 不满足 commercial-confirmed 要求`,
       });
+    } else if (
+      request.licenseRequirement === "permissive-only" &&
+      provider.caps.license.class !== "permissive"
+    ) {
+      // 许可硬过滤（ADR-012）：受限许可通道（如 Remotion）可被一键排除。
+      rejected.push({
+        provider,
+        reason: `许可类别 ${provider.caps.license.class} 不满足 permissive-only 要求（${provider.caps.license.note}）`,
+      });
     } else {
       feasible.push(provider);
     }
@@ -96,7 +105,13 @@ export async function executeWithFallback<T>(
       attempts.push({ providerId: provider.id, outcome: "unhealthy", detail: health.detail });
       continue;
     }
-    const outcome = await run(provider);
+    let outcome: Awaited<ReturnType<typeof run>>;
+    try {
+      outcome = await run(provider);
+    } catch (e) {
+      // Provider 抛错不许击穿降级机制：归为失败尝试并留痕。
+      outcome = { ok: false, error: e };
+    }
     if (outcome.ok) {
       attempts.push({ providerId: provider.id, outcome: "success", detail: health.kind });
       return { ok: true, result: { value: outcome.value, providerId: provider.id, attempts } };

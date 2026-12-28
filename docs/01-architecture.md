@@ -5,10 +5,10 @@
 
 ```
 studio ──→ platform(命令总线/查询) ──→ engine ──→ domain ──→ core
-  │              │                        ↑           ↑
-  └─只读─→ domain(读模型)            providers-*   schema-impl
-recipes ──→ platform 公开 API        (只依赖契约)   (Zod 等实现)
-cli / mcp / Muse 适配层 ──→ platform 命令总线（与 studio 同级，都是客户端）
+  │  └────→ recipes ──→ platform/engine/domain/core（只组合公开能力）
+  └─只读─→ domain(读模型，白名单执法，见 docs/02)
+providers-* ──→ engine 契约 + core（插件环，互不调用）
+cli ──→ 全部（唯一组合根）；mcp / Muse 适配层 ──→ platform 命令总线
 ```
 
 - **L0 内核** `core`：Time、Signal 代数、图、Schema 抽象接口、品牌类型、Result/错误分类。
@@ -21,7 +21,8 @@ cli / mcp / Muse 适配层 ──→ platform 命令总线（与 studio 同级�
   命令总线 + HTTP 面。CLI/MCP 不是平台的一部分，是总线的客户端。
 - **L4 界面** `studio`：三视图、Inspector、提案 diff。写操作只经命令总线；
   读操作可直达 domain 读模型（唯一允许的跨层边，只读、类型强制）。
-- **配方** `recipes`：pipeline 模板，被 studio 与适配层消费；只组合公开能力，不加新原语。
+- **配方** `recipes`：pipeline 模板，被 cli 与 studio 消费；只组合公开能力，不加新原语。
+  外部世界（TTS 合成、渲染执行）以端口注入，配方不认识具体 Provider 包。
 - **适配层**：Muse、其他 Agent、批处理。只消费公开 API，平台不为它开后门。
 
 ## 沉淀规则

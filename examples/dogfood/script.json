@@ -1,0 +1,68 @@
+{
+  "canvas": {
+    "fpsDen": 1,
+    "fpsNum": 30,
+    "height": 720,
+    "width": 1280
+  },
+  "projectId": "dogfood",
+  "rate": "+0%",
+  "rightsRequirement": "any",
+  "scenes": [
+    {
+      "id": "scene-1",
+      "narration": "AirReel 是通用视频平台，它把视频看作时间的函数，而非剪辑片段的堆叠。",
+      "subtitle": "AirReel 是通用视频平台，它把视频看作时间的函数，而非剪辑片段的堆叠。",
+      "title": "视频是时间的函数"
+    },
+    {
+      "id": "scene-2",
+      "narration": "这里配音先行：先生成每句讲解，再用真实时长决定镜头停留多久。",
+      "subtitle": "这里配音先行：先生成每句讲解，再用真实时长决定镜头停留多久。",
+      "title": "配音先行，主时钟"
+    },
+    {
+      "id": "scene-3",
+      "narration": "内核时间是整数 tick，每秒十二万格，标准帧率都能整除，对齐不漂移。",
+      "subtitle": "内核时间是整数 tick，每秒十二万格，标准帧率都能整除，对齐不漂移。",
+      "title": "整数 tick 对齐",
+      "visual": {
+        "file": "assets/placeholder.mp4",
+        "generator": "ffmpeg-gradients",
+        "kind": "video",
+        "license": "自有生成，无第三方权利",
+        "prompt": "gradients 1280x720 8s placeholder",
+        "source": "程序生成占位视频（ffmpeg gradients，make-placeholders.sh）"
+      }
+    },
+    {
+      "id": "scene-4",
+      "narration": "每次修改都是一层意见，Agent 改动只是提案，可审查、可回滚。",
+      "subtitle": "每次修改都是一层意见，Agent 改动只是提案，可审查、可回滚。",
+      "title": "意见层与命令日志"
+    },
+    {
+      "id": "scene-5",
+      "narration": "所有素材都带出处与许可，没有来源的内容不许进成片。",
+      "subtitle": "所有素材都带出处与许可，没有来源的内容不许进成片。",
+      "title": "动作图增量生产",
+      "visual": {
+        "file": "assets/placeholder.png",
+        "generator": "ffmpeg-gradients",
+        "kind": "image",
+        "license": "自有生成，无第三方权利",
+        "prompt": "gradients 1280x720 placeholder",
+        "source": "程序生成占位图（ffmpeg gradients，make-placeholders.sh）"
+      }
+    },
+    {
+      "id": "scene-6",
+      "narration": "预览与导出是同一函数的两次采样，看到的，就是得到的。",
+      "subtitle": "预览与导出是同一函数的两次采样，看到的，就是得到的。",
+      "title": "预览即导出"
+    }
+  ],
+  "seed": "air-reel-dogfood",
+  "title": "AirReel 狗粮讲解",
+  "voice": "zh-CN-XiaoxiaoNeural"
+}

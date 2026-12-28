@@ -1,7 +1,7 @@
 // http：工具面的 HTTP 传输面。与 MCP 面共用 tools.ts 定义，无独占功能。
 // 路由：GET /health、GET /tools、POST /tools/:name、
-// GET /projects/:id/{status,preview,qa,cost}、
-// POST /projects（create_project）、POST /projects/:id/{propose,approve,apply,render,cancel}
+// GET /projects/:id/{status,preview,qa,cost_report}（preview 可带 ?variant=）、
+// POST /projects（create_project）、POST /projects/:id/{propose,approve,apply,reject,render,cancel}
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { CoreError, JsonValue, Result } from "@aircreach/air-reel-core";
 import type { AirReelService } from "./service.js";
@@ -60,12 +60,14 @@ const READ_ROUTES: Readonly<Record<string, string>> = {
   status: "status",
   preview: "preview",
   qa: "qa",
-  cost: "cost",
+  cost_report: "cost_report",
+  proposal_diff: "proposal_diff",
 };
 const WRITE_ROUTES: Readonly<Record<string, string>> = {
   propose: "propose",
   approve: "approve",
   apply: "apply",
+  reject: "reject",
   render: "render",
   cancel: "cancel",
 };
@@ -115,7 +117,16 @@ export function createHttpServer(service: AirReelService): Server {
             const tool = findTool(READ_ROUTES[action] as string) as NonNullable<
               ReturnType<typeof findTool>
             >;
-            return sendResult(res, await tool.execute(service, { projectId }));
+            const variant = url.searchParams.get("variant");
+            const proposalId = url.searchParams.get("proposalId");
+            return sendResult(
+              res,
+              await tool.execute(service, {
+                projectId,
+                ...(variant ? { variant } : {}),
+                ...(proposalId ? { proposalId } : {}),
+              }),
+            );
           }
           if (req.method === "POST" && action in WRITE_ROUTES) {
             const body = await readJsonBody(req);

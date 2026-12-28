@@ -8,7 +8,8 @@
 
 ## 按期拆分（不许布局图绑架排期）
 - 一期：无 Studio。CLI + 联系表图片 + 聊天审批。
-- 二期：Storyboard + 提案 diff + 审批。Timeline / Transcript 后续各自验收。
+- 二期：Storyboard + 提案 diff + 审批（已落地，选型 ADR-011）。
+  Timeline / Transcript 后续各自验收，不许拿 Storyboard 冒充三视图完成。
 - 终局布局（参考，非承诺）：左素材/角色库（出处/许可徽标）、中预览、
   右 Inspector + 提案 diff、下时间轴、顶阶段状态条。
 

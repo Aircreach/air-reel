@@ -25,9 +25,16 @@ L0 全部 + L1 模型与投影最小集 + L2 compose/plan/qa + L3 bus/store/runn
 - 预算：渲染墙钟与单条生成成本在零期实测定的上限内，超预算算不过。
 
 ## 二期：平台成形
-Studio 三视图（Storyboard 先行，Timeline/Transcript 跟进）、提案 diff 与审批 UI、
-第二渲染 Provider、多规格同源派生、Provider 协商策略。
-验收：人在 UI 改、Agent 提提案、两者同一日志共存且可互相回滚（哈希验证）。
+Studio Storyboard 视图（Timeline/Transcript 后续各自验收）+ 提案 diff 与审批 UI、
+第二渲染 Provider（Remotion，许可类别进 caps 可协商过滤）、
+多规格同源派生（16:9/9:16/1:1 variant 意见层，字幕安全区随 variant）、
+recipes 讲解配方（一条命令）、成本账本（ADR-013 触发评估后落地）。
+验收（全部可测）：
+- 人在 UI 改、Agent 提提案、两者同一日志共存且可互相回滚（哈希验证）；
+- 同一项目双通道（HyperFrames/Remotion）渲染可比：抽帧 PSNR/时长/QA 对照；
+- 同一项目三规格派生样片，字幕安全区随 variant 生效；
+- Studio 本地可启动，状态清单每种有呈现与出路（截图/快照证据）；
+- 增量渲染与日志回放哈希复验；成本账本记录实际消耗与预估偏差。
 
 ## 三期：生成与配方
 生成类 Provider（图/视频/音乐/配音多通道）、角色一致性资产、短剧与切片配方、

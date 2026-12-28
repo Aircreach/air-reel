@@ -11,6 +11,7 @@ import {
 } from "@aircreach/air-reel-core";
 import {
   projectTimeline,
+  projectVariant,
   type Canvas,
   type ProjectState,
   type Scene,
@@ -28,9 +29,15 @@ export interface ComposedFrame {
   readonly seed: Seed;
 }
 
-export function composeAt(state: ProjectState, tick: Tick): Result<ComposedFrame> {
-  const timeline = projectTimeline(state);
+export function composeAt(
+  state: ProjectState,
+  tick: Tick,
+  variant?: string | null,
+): Result<ComposedFrame> {
+  const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
+  const spec = projectVariant(state, variant);
+  if (!spec.ok) return spec;
   const index = timeline.value.clips.findIndex((clip) => intervalContains(clip.interval, tick));
   if (index < 0) {
     return err({ kind: "validation", message: `tick ${tick} 超出时间轴` });
@@ -38,7 +45,7 @@ export function composeAt(state: ProjectState, tick: Tick): Result<ComposedFrame
   const clip = timeline.value.clips[index] as (typeof timeline.value.clips)[number];
   return ok({
     tick,
-    canvas: state.meta.canvas,
+    canvas: spec.value.canvas,
     scene: clip.scene,
     sceneIndex: index,
     progressNumerator: tick - clip.interval.start,

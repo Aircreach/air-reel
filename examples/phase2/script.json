@@ -1,0 +1,44 @@
+{
+  "projectId": "phase2-demo",
+  "title": "AirReel 二期演示",
+  "seed": "air-reel-phase2",
+  "canvas": { "width": 1280, "height": 720, "fpsNum": 30, "fpsDen": 1 },
+  "voice": "zh-CN-XiaoxiaoNeural",
+  "rightsRequirement": "any",
+  "licenseRequirement": "any",
+  "budget": { "wallClockMs": 900000, "quotaUnits": 10000 },
+  "variants": [
+    {
+      "name": "vertical",
+      "width": 720,
+      "height": 1280,
+      "subtitle": { "bottomPermille": 140, "sidePermille": 80, "fontPermille": 28 }
+    },
+    {
+      "name": "square",
+      "width": 1080,
+      "height": 1080,
+      "subtitle": { "bottomPermille": 90, "sidePermille": 60, "fontPermille": 34 }
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1",
+      "title": "二期：双渲染通道",
+      "subtitle": "同一项目，HyperFrames 与 Remotion 双通道可比。",
+      "narration": "二期新增第二渲染通道，同一项目双通道渲染可比。"
+    },
+    {
+      "id": "scene-2",
+      "title": "多规格同源派生",
+      "subtitle": "横屏、竖屏、方形，字幕安全区随规格走。",
+      "narration": "多规格从同一项目派生，字幕安全区随规格调整。"
+    },
+    {
+      "id": "scene-3",
+      "title": "Studio 与成本账本",
+      "subtitle": "提案逐条审查，成本区间带来源。",
+      "narration": "Studio 逐条审查提案，成本账本记录实际消耗。"
+    }
+  ]
+}

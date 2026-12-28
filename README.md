@@ -18,10 +18,16 @@ pnpm install
 pnpm check            # 边界执法 + 类型构建 + 全部测试
 
 bash examples/dogfood/make-placeholders.sh   # 程序生成占位图/视频素材（不进仓）
-# 狗粮讲解视频：协商真 TTS 配音（主时钟定镜头时长）+ 代码/图片/视频镜头混排
-node packages/cli/dist/main.js demo .air-reel-demo examples/dogfood/manifest.json
-node packages/cli/dist/main.js render .air-reel-demo dogfood examples/dogfood/out/dogfood.mp4
+# 讲解配方一条命令：脚本→配音（主时钟）→分镜→渲染→QA
+node packages/cli/dist/main.js recipe .air-reel-demo examples/dogfood/script.json dogfood.mp4
 node packages/cli/dist/main.js replay .air-reel-demo dogfood
+node packages/cli/dist/main.js cost .air-reel-demo dogfood   # 成本账本：预估/实际/偏差
+
+# 二期演示：三规格派生（16:9/9:16/1:1）+ 双渲染通道 + Studio
+node packages/cli/dist/main.js recipe .air-reel-phase2 examples/phase2/script.json phase2.mp4
+node packages/cli/dist/main.js render .air-reel-phase2 phase2-demo out-remotion.mp4 --provider remotion
+node packages/cli/dist/main.js render .air-reel-phase2 phase2-demo out-vertical.mp4 --variant vertical
+node packages/cli/dist/main.js studio .air-reel-phase2 8731  # http://127.0.0.1:8731
 ```
 
 渲染产出 MP4 + `.qa.json`（时长/分辨率/LUFS 响度/字幕覆盖/出处逐项判定）
@@ -37,23 +43,29 @@ curl -X POST localhost:8730/projects/dogfood/render \
   -d '{"outputName":"out.mp4","idempotencyKey":"r1","expectedRevision":1}'
 ```
 
-读工具 `status/preview/qa/cost`；写工具
-`create_project/propose/approve/apply/render/cancel` 一律带幂等键 +
+读工具 `status/preview/qa/cost_report/proposal_diff`；写工具
+`create_project/propose/approve/apply/reject/render/cancel` 一律带幂等键 +
 前置 revision，重复调用不重复花钱。`apply` 带 `acceptedCommandIds`
-即部分接受：剩余命令自动重验，冲突标记失效。
+即部分接受：剩余命令自动重验，冲突标记失效。`render` 可带
+`variant/providerId/proposalId/licenseRequirement/rightsRequirement`
+（提案预览渲染不落日志；runtime 锁定冲突拒绝，不静默切换）。
 
 ## 架构
 
 ```
-        cli / HTTP / MCP / 未来 Studio / Agent 适配层（都是客户端）
+        cli（唯一组合根）/ Studio / HTTP / MCP / Agent 适配层（都是客户端）
                               │ 工具面（幂等键 + 前置 revision）
+        recipes    讲解配方：脚本→配音→分镜→渲染→QA（组合，端口注入）
         platform   命令总线 · 提案审批/部分接受 · store · runner · host
                               │
-        engine     compose F(t) · 动作图 plan · caps 协商（含权利过滤）· QA 判定
+        engine     compose F(t) · 动作图 plan · caps 协商（权利+许可过滤）· QA
            ┌──────────────────┼───────────────────┐
-   providers-hyperframes   providers-edge-tts   （插件环，只依赖契约）
-        domain     项目 · 意见层栈 · 命令/提案 · 素材出处 · 时间轴/字幕投影
+   providers-hyperframes  providers-remotion  providers-edge-tts（插件环）
+        domain     项目 · 意见层 · variant 派生 · 成本账本 · 时间轴/字幕投影
         core       tick 时间 · Signal · DAG · Schema 抽象 · 能力 · 规范编码哈希
+
+Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读白名单由
+边界检查执法，ADR-011）。
 ```
 
 依赖是 DAG，工具强制（`tools/check-boundaries.mjs` 进 CI）：下层不知道
@@ -71,25 +83,47 @@ curl -X POST localhost:8730/projects/dogfood/render \
   commercial-unconfirmed / noncommercial-only`；商用导出在协商层硬过滤
   未明示通道（edge-tts 配音即 `commercial-unconfirmed`，个人可用、
   商用须换清白通道，不靠人记得）。
+- **许可类别与产出权利分维**（ADR-012）：caps 另声明工具许可类别，
+  Remotion 为 `source-available-restricted`（个人/≤3 人/非营利免费、
+  更大营利组织付费）；`licenseRequirement=permissive-only` 硬过滤，
+  默认协商偏好宽松许可通道，项目可经意见层锁定 runtime。
+- **多规格同源派生**：`variant.<name>.canvas/subtitle` 意见层派生
+  16:9/9:16/1:1，字幕安全区随规格，缓存子图互不失效。
+- **成本账本**：每次动作记预估/实际/偏差（货币/配额/墙钟三维），
+  `cost_report` 与 Studio 成本区间读账本，区间带来源。
 
 ## 状态与边界（诚实版）
 
-已落地并验收（证据见 `docs/productization-2026-12-28.md`）：
+已落地并验收（证据见 `docs/phase2-acceptance.md`、
+`examples/phase2/evidence.json`）：
 
-- 七包 monorepo（core/domain/engine/platform/providers-hyperframes/
-  providers-edge-tts/cli），边界执法 + 全测试进 CI。
+- 十包 monorepo（core/domain/engine/platform/providers-hyperframes/
+  providers-remotion/providers-edge-tts/recipes/studio/cli），
+  边界执法 + 全测试进 CI。
+- Studio：Storyboard + 提案 diff（命令逐条、改前/改后联系表、
+  部分接受）+ 状态清单 + 成本区间；零前端框架 SSR（ADR-011）。
+- 双渲染通道：同一项目 HyperFrames vs Remotion 同题渲染可比
+  （全片 PSNR 27.28dB、时长/QA 一致）；许可过滤与 runtime 锁定实证。
+- 多规格派生样片（1280×720 / 720×1280 / 1080×1080，QA 全过）、
+  讲解配方一条命令、成本账本（预估/实际/偏差/预算/区间来源）。
 - 真 TTS 配音（词级边界、重试、错误分类、代理/CA）、代码/图片/视频
   镜头混排、LUFS 测量与 loudnorm 归一化进 QA、增量渲染、日志回放。
 - HTTP + MCP 工具面、提案部分接受、渲染任务取消。
 
 尚未做 / 已知边界：
 
-- 无 Studio UI（二期）；无第二渲染 Provider（Remotion 二期评估）。
-- 成本只有素材出处向量汇总，完整成本账本待第一个付费 Provider。
+- Studio 只有 Storyboard 视图，Timeline/Transcript 未做（不冒充三视图）。
+- Studio/HTTP 无鉴权，默认绑 127.0.0.1，不可直接暴露公网；
+  Studio 配方任务状态为进程内，重启不保留（渲染任务持久化）。
+- Remotion 首次渲染需下载 Chrome Headless Shell（或设
+  `AIR_REEL_CHROME_EXECUTABLE` 复用已有）；其 composition TSX 未进
+  tsc 类型检查，靠 bundler 编译 + props 键集契约测试。
+- 成本账本货币维尚无付费 Provider 实测（恒 0 如实呈现）。
 - 插件同进程运行，host 能力发放是品牌类型而非真沙箱。
 - edge-tts 为非官方端点，可能限流/变更；协商降级机制已就绪，
   但目前只有一个配音通道，商用清白通道（Azure S0 等）未接入。
-- 开发期零兼容：格式变更直接作废旧数据（ADR-006），尚无稳定格式承诺。
+- 开发期零兼容：格式变更直接作废旧数据（ADR-006），尚无稳定格式承诺；
+  旧 `demo` 命令与 `cost` 工具名已删除（零兼容）。
 
 ## 文档地图
 
@@ -102,7 +136,8 @@ curl -X POST localhost:8730/projects/dogfood/render \
 - `docs/07-ui-product.md` UI 产品设计。`docs/08-muse-adapter.md` Agent 薄适配层。
 - `docs/09-risks-open-questions.md` 风险信号与触发动作。
 - `docs/spike-2026-12-28.md` 探针实测；`docs/phase1-acceptance.md` 一期骨架验收；
-  `docs/productization-2026-12-28.md` 产品化补齐验收与自审。
+  `docs/productization-2026-12-28.md` 产品化补齐验收与自审；
+  `docs/phase2-acceptance.md` 二期验收与自审。
 - `AGENTS.md` 开发铁律，任何在此仓库工作的 Agent 先读它。
 
 ## 许可证

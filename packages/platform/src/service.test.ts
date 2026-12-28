@@ -55,6 +55,8 @@ async function setup() {
         cached: [],
         finalHash: "c".repeat(64),
         durationTicks: 600000,
+        providerId: "hyperframes",
+        variant: null,
       });
     },
   });
@@ -169,7 +171,7 @@ test("工具面：建项目→提案→审批→部分接受→渲染→QA/成�
     const preview = await call("preview", { projectId: "demo" });
     assert.ok(preview.ok);
     assert.equal((preview.value as { scenes: unknown[] }).scenes.length, 1);
-    const cost = await call("cost", { projectId: "demo" });
+    const cost = await call("cost_report", { projectId: "demo" });
     assert.ok(cost.ok);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -227,7 +229,7 @@ test("MCP 面：initialize/tools/list/tools/call 与错误码", async () => {
       tools.map((t) => t.name).sort(),
       toolDefs.map((t) => t.name).sort(),
     );
-    for (const required of ["status", "preview", "qa", "cost", "propose", "approve", "apply", "render", "cancel"]) {
+    for (const required of ["status", "preview", "qa", "cost_report", "proposal_diff", "reject", "propose", "approve", "apply", "render", "cancel"]) {
       assert.ok(tools.some((t) => t.name === required), `MCP 工具 ${required}`);
     }
     const called = await handleMcpRequest(service, {
@@ -284,7 +286,7 @@ test("HTTP 面：health/tools/项目路由与错误状态码", async () => {
       body: JSON.stringify({ outputName: "../evil.mp4", idempotencyKey: "r1", expectedRevision: 0 }),
     });
     assert.equal(invalid.status, 400);
-    const viaTools = await fetch(`${base}/tools/cost`, {
+    const viaTools = await fetch(`${base}/tools/cost_report`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ projectId: "demo" }),

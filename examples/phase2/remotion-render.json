@@ -1,0 +1,56 @@
+{
+  "output": "/home/hatch/workspace/programs/air-reel/packages/providers-remotion/.air-reel-phase2/projects/phase2-demo/renders/phase2-remotion.mp4",
+  "qa": "/home/hatch/workspace/programs/air-reel/packages/providers-remotion/.air-reel-phase2/projects/phase2-demo/renders/phase2-remotion.mp4.qa.json",
+  "contactSheet": "/home/hatch/workspace/programs/air-reel/packages/providers-remotion/.air-reel-phase2/projects/phase2-demo/renders/phase2-remotion.mp4.contact.jpg",
+  "qaPass": true,
+  "verdicts": [
+    {
+      "checkId": "duration",
+      "pass": true,
+      "detail": "成片时长与时间轴总时长差",
+      "measured": "0 ticks",
+      "threshold": "<= 4000 ticks"
+    },
+    {
+      "checkId": "resolution",
+      "pass": true,
+      "detail": "成片分辨率与画布一致",
+      "measured": "1280x720",
+      "threshold": "1280x720"
+    },
+    {
+      "checkId": "loudness-lufs",
+      "pass": true,
+      "detail": "集成响度 LUFS 与目标差、真峰值不超限",
+      "measured": "-14.15 LUFS, TP -1.48 dBTP",
+      "threshold": "-14.00 ±1.00 LUFS, TP <= -1.00 dBTP"
+    },
+    {
+      "checkId": "subtitle-coverage",
+      "pass": true,
+      "detail": "每场景至少一条字幕",
+      "measured": "3 cues / 3 scenes",
+      "threshold": "cues >= scenes"
+    },
+    {
+      "checkId": "provenance",
+      "pass": true,
+      "detail": "全部素材有出处/许可（铁律 9）",
+      "measured": "3/3",
+      "threshold": "全部"
+    }
+  ],
+  "executed": [
+    "render:scene-1",
+    "render:scene-2",
+    "render:scene-3",
+    "concat",
+    "qa"
+  ],
+  "cached": [],
+  "durationTicks": 1880000,
+  "providerId": "remotion",
+  "variant": null,
+  "wallClockMs": 103461,
+  "finalHash": "05b1243082e4732e415acb88d6018ea80b9d220120331edebef4161646110dd0"
+}

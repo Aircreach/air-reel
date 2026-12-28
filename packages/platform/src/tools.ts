@@ -163,20 +163,37 @@ export const toolDefs: readonly ToolDef[] = [
       const id = parseProjectId(str(input, "projectId"));
       return id.ok ? service.status(id.value) : id;
     }),
-  defineTool("preview", "预览数据：场景/字幕时间轴与最新联系表路径", true, { projectId: projectField },
+  defineTool("preview", "预览数据：场景/字幕时间轴与最新联系表路径（可带 variant）", true,
+    {
+      projectId: projectField,
+      variant: { type: "string", required: false, description: "变体名（意见层声明），省略=基础规格" },
+    },
     async (service, input) => {
       const id = parseProjectId(str(input, "projectId"));
-      return id.ok ? service.preview(id.value) : id;
+      if (!id.ok) return id;
+      const variant = input["variant"] as string | undefined;
+      return service.preview(id.value, variant ?? null);
     }),
   defineTool("qa", "最近一次渲染的 QA 结论（逐项判定与阈值）", true, { projectId: projectField },
     async (service, input) => {
       const id = parseProjectId(str(input, "projectId"));
       return id.ok ? service.qa(id.value) : id;
     }),
-  defineTool("cost", "素材出处成本向量汇总", true, { projectId: projectField },
+  defineTool("cost_report", "成本报告：素材出处向量 + 账本实际/偏差 + 预算 + 下次渲染区间（带来源）", true, { projectId: projectField },
     async (service, input) => {
       const id = parseProjectId(str(input, "projectId"));
-      return id.ok ? service.cost(id.value) : id;
+      return id.ok ? service.costReport(id.value) : id;
+    }),
+  defineTool("proposal_diff", "提案 diff：命令逐条 + 改前/改后场景与联系表对照", true,
+    {
+      projectId: projectField,
+      proposalId: { type: "string", required: true, description: "提案 id" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const proposalId = parseProposalId(str(input, "proposalId"));
+      return proposalId.ok ? service.proposalDiff(id.value, proposalId.value) : proposalId;
     }),
   defineTool(
     "create_project",
@@ -313,6 +330,28 @@ export const toolDefs: readonly ToolDef[] = [
     },
   ),
   defineTool(
+    "reject",
+    "拒绝提案（命令保留供审计）",
+    false,
+    {
+      projectId: projectField,
+      proposalId: { type: "string", required: true, description: "提案 id" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const proposalId = parseProposalId(str(input, "proposalId"));
+      if (!proposalId.ok) return proposalId;
+      return service.reject(
+        id.value,
+        proposalId.value,
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+      );
+    },
+  ),
+  defineTool(
     "render",
     "启动渲染任务（异步，status 轮询，cancel 可取消）",
     false,
@@ -323,6 +362,27 @@ export const toolDefs: readonly ToolDef[] = [
         required: false,
         description: "输出文件名（*.mp4，落在项目 renders 目录）",
       },
+      variant: { type: "string", required: false, description: "变体名（多规格派生），省略=基础规格" },
+      providerId: {
+        type: "string",
+        required: false,
+        description: "指定渲染 Provider（与项目 runtime 锁定冲突时拒绝）",
+      },
+      proposalId: {
+        type: "string",
+        required: false,
+        description: "提案预览渲染：模拟应用后渲染改后联系表，不落日志",
+      },
+      licenseRequirement: {
+        type: "string",
+        required: false,
+        description: "any | permissive-only（硬过滤受限许可通道）",
+      },
+      rightsRequirement: {
+        type: "string",
+        required: false,
+        description: "any | commercial-confirmed（硬过滤权利未明示通道）",
+      },
       ...writeFields,
     },
     async (service, input) => {
@@ -332,11 +392,44 @@ export const toolDefs: readonly ToolDef[] = [
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(outputName) || outputName.includes("..")) {
         return err({ kind: "validation", message: `outputName 不合法: ${outputName}` });
       }
+      const licenseRequirement = input["licenseRequirement"] as string | undefined;
+      if (
+        licenseRequirement !== undefined &&
+        licenseRequirement !== "any" &&
+        licenseRequirement !== "permissive-only"
+      ) {
+        return err({ kind: "validation", message: `licenseRequirement 不合法: ${licenseRequirement}` });
+      }
+      const rightsRequirement = input["rightsRequirement"] as string | undefined;
+      if (
+        rightsRequirement !== undefined &&
+        rightsRequirement !== "any" &&
+        rightsRequirement !== "commercial-confirmed"
+      ) {
+        return err({ kind: "validation", message: `rightsRequirement 不合法: ${rightsRequirement}` });
+      }
+      let proposalId;
+      const rawProposalId = input["proposalId"] as string | undefined;
+      if (rawProposalId !== undefined) {
+        const parsed = parseProposalId(rawProposalId);
+        if (!parsed.ok) return parsed;
+        proposalId = parsed.value;
+      }
       return service.render(
         id.value,
         outputName,
         str(input, "idempotencyKey"),
         int(input, "expectedRevision"),
+        {
+          variant: (input["variant"] as string | undefined) ?? null,
+          ...((input["providerId"] as string | undefined)
+            ? { providerId: input["providerId"] as string }
+            : {}),
+          ...(proposalId ? { proposalId } : {}),
+          licenseRequirement: (licenseRequirement as "any" | "permissive-only" | undefined) ?? "any",
+          rightsRequirement:
+            (rightsRequirement as "any" | "commercial-confirmed" | undefined) ?? "any",
+        },
       );
     },
   ),
