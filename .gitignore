@@ -1,0 +1,38 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 本地运行状态（store/blob/缓存/渲染中间物，内容寻址可重建）
+.air-reel/
+.air-reel-demo/
+.air-reel-*/
+store/
+work/
+out/
+examples/*/out/
+
+# 大媒体不进仓（验收视频与占位素材本地保留；占位由 make-placeholders.sh 程序生成）
+*.mp4
+*.mov
+*.webm
+*.mp3
+*.wav
+
+# 探针中间物（报告与脚本进仓，帧/快照/音频不进）
+spike/frames/
+spike/snapshots/
+spike/tts-probe/audio/
+spike/hyperframes/
+
+# 环境与编辑器
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.png
+*.jpg
+*.jpeg

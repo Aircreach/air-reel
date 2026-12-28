@@ -1,0 +1,117 @@
+// plan：项目→动作图、缓存键；增量子图用 L0 graph 算法。禁止执行动作。
+// 每个动作声明完整输入，缓存键=输入内容哈希（docs/00.5）。
+import {
+  hashJson,
+  invalidatedBy,
+  ok,
+  topologicalOrder,
+  type ActionId,
+  type AssetHash,
+  type JsonValue,
+  type Result,
+} from "@aircreach/air-reel-core";
+import { projectTimeline, type ProjectState } from "@aircreach/air-reel-domain";
+import type { LoudnessTarget } from "./qa.js";
+
+export type ActionKind = "render-scene" | "concat" | "qa";
+export interface Action {
+  readonly id: ActionId;
+  readonly kind: ActionKind;
+  readonly dependsOn: readonly ActionId[];
+  readonly cacheKey: AssetHash;
+  readonly payload: JsonValue;
+}
+export interface ActionPlan {
+  readonly actions: readonly Action[];
+  readonly order: readonly ActionId[];
+}
+
+const actionId = (raw: string): ActionId => raw as ActionId;
+
+export interface PlanOptions {
+  readonly providerId: string;
+  /** 响度目标进 concat/qa 载荷：改目标只失效 concat+qa，不重渲镜头。 */
+  readonly loudnessTarget: LoudnessTarget;
+}
+
+export function planProject(state: ProjectState, options: PlanOptions): Result<ActionPlan> {
+  const { providerId, loudnessTarget } = options;
+  const timeline = projectTimeline(state);
+  if (!timeline.ok) return timeline;
+  const canvas: JsonValue = {
+    width: state.meta.canvas.width,
+    height: state.meta.canvas.height,
+    frameRate: { ...state.meta.canvas.frameRate },
+  };
+  const actions: Action[] = timeline.value.clips.map((clip) => {
+    const payload: JsonValue = {
+      scene: {
+        id: clip.scene.id,
+        title: clip.scene.title,
+        subtitle: clip.scene.subtitle,
+        narration: clip.scene.narration,
+        durationTicks: clip.scene.durationTicks,
+        ...(clip.scene.narrationAsset ? { narrationAsset: clip.scene.narrationAsset } : {}),
+        ...(clip.scene.visualAsset ? { visualAsset: clip.scene.visualAsset } : {}),
+        ...(clip.scene.visualKind ? { visualKind: clip.scene.visualKind } : {}),
+      },
+      canvas,
+      // 视觉镜头由 FFmpeg 解释、代码镜头由协商 Provider 解释，载荷如实标注。
+      providerId: clip.scene.visualAsset ? "ffmpeg-visual" : providerId,
+      seed: state.meta.seed,
+    };
+    return {
+      id: actionId(`render:${clip.scene.id}`),
+      kind: "render-scene" as const,
+      dependsOn: [],
+      cacheKey: hashJson(payload),
+      payload,
+    };
+  });
+  const sceneIds = actions.map((a) => a.id);
+  const loudness: JsonValue = {
+    integratedLufsX100: loudnessTarget.integratedLufsX100,
+    truePeakMaxDbX100: loudnessTarget.truePeakMaxDbX100,
+  };
+  const concatPayload: JsonValue = {
+    totalDurationTicks: timeline.value.totalDuration,
+    scenes: timeline.value.clips.map((c) => c.scene.id),
+    sceneKeys: actions.map((a) => a.cacheKey),
+    canvas,
+    loudness,
+  };
+  actions.push({
+    id: actionId("concat"),
+    kind: "concat",
+    dependsOn: sceneIds,
+    cacheKey: hashJson(concatPayload),
+    payload: concatPayload,
+  });
+  const qaPayload: JsonValue = { concatKey: hashJson(concatPayload), canvas, loudness };
+  actions.push({
+    id: actionId("qa"),
+    kind: "qa",
+    dependsOn: [actionId("concat")],
+    cacheKey: hashJson(qaPayload),
+    payload: qaPayload,
+  });
+  const order = topologicalOrder(actions);
+  if (!order.ok) return order;
+  return ok({ actions, order: order.value });
+}
+
+/**
+ * 增量失效：对比新旧计划，缓存键变化的动作 + 其传递依赖者需要重跑。
+ * 这是"改一镜头只重跑受影响子图"的判据。
+ */
+export function changedActions(
+  previous: ActionPlan,
+  next: ActionPlan,
+): ReadonlySet<ActionId> {
+  const prevKeys = new Map(previous.actions.map((a) => [a.id, a.cacheKey]));
+  const changed = new Set<ActionId>();
+  for (const action of next.actions) {
+    if (prevKeys.get(action.id) !== action.cacheKey) changed.add(action.id);
+  }
+  return invalidatedBy(next.actions, changed);
+}

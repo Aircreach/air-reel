@@ -1,0 +1,111 @@
+// negotiate：caps 协商与可行性过滤（机制）；评分是可注入策略（docs/02）。
+// 禁止硬编码某个 Provider、把策略写死。
+import type { CostVector } from "@aircreach/air-reel-domain";
+import type { ProviderContract, RenderRequest } from "./contract.js";
+
+export interface NegotiationPolicy {
+  readonly name: string;
+  /** 把多维成本折算成可比分数，越小越好。平台不预设汇率。 */
+  readonly score: (cost: CostVector, provider: ProviderContract) => number;
+}
+export const cheapestPolicy: NegotiationPolicy = {
+  name: "cheapest",
+  score: (cost) => cost.currencyMinor * 1000 + cost.quotaUnits * 100 + cost.wallClockMs,
+};
+export const fastestPolicy: NegotiationPolicy = {
+  name: "fastest",
+  score: (cost) => cost.wallClockMs,
+};
+/** 质量优先：确定性等级与履约方式优先，成本次之。 */
+export const qualityPolicy: NegotiationPolicy = {
+  name: "quality",
+  score: (cost, provider) =>
+    (provider.determinism === "deterministic" ? 0 : provider.determinism === "seeded" ? 100000 : 200000) +
+    (provider.fulfillment === "automatic-api" ? 0 : 50000) +
+    cost.currencyMinor,
+};
+
+export interface NegotiationResult {
+  readonly chosen: ProviderContract | null;
+  readonly feasible: readonly ProviderContract[];
+  readonly rejected: readonly { readonly provider: ProviderContract; readonly reason: string }[];
+}
+
+export function negotiate(
+  request: RenderRequest,
+  providers: readonly ProviderContract[],
+  policy: NegotiationPolicy,
+): NegotiationResult {
+  const feasible: ProviderContract[] = [];
+  const rejected: { provider: ProviderContract; reason: string }[] = [];
+  for (const provider of providers) {
+    if (!provider.caps.mediaKinds.includes(request.mediaKind)) {
+      rejected.push({ provider, reason: `不支持 ${request.mediaKind}` });
+    } else if (request.width > provider.caps.maxWidth || request.height > provider.caps.maxHeight) {
+      rejected.push({ provider, reason: "超出最大画布" });
+    } else if (
+      request.rightsRequirement === "commercial-confirmed" &&
+      provider.caps.rights !== "commercial-confirmed"
+    ) {
+      // 权利硬过滤（机制层，不靠策略评分）：商用导出绝不落到未明示通道。
+      rejected.push({
+        provider,
+        reason: `权利状态 ${provider.caps.rights} 不满足 commercial-confirmed 要求`,
+      });
+    } else {
+      feasible.push(provider);
+    }
+  }
+  const sorted = [...feasible].sort(
+    (a, b) => policy.score(a.estimateCost({}), a) - policy.score(b.estimateCost({}), b),
+  );
+  return { chosen: sorted[0] ?? null, feasible: sorted, rejected };
+}
+
+export interface FallbackAttempt {
+  readonly providerId: string;
+  readonly outcome: "success" | "failed" | "unhealthy";
+  readonly detail: string;
+}
+export interface FallbackResult<T> {
+  readonly value: T;
+  readonly providerId: string;
+  readonly attempts: readonly FallbackAttempt[];
+}
+
+/**
+ * 降级执行：按协商排序依次尝试，健康检查不过或执行失败自动切备选并记录。
+ * 不静默换 Provider——attempts 完整留痕，调用方必须落日志/报告。
+ */
+export async function executeWithFallback<T>(
+  request: RenderRequest,
+  providers: readonly ProviderContract[],
+  policy: NegotiationPolicy,
+  run: (provider: ProviderContract) => Promise<
+    { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
+  >,
+): Promise<
+  | { readonly ok: true; readonly result: FallbackResult<T> }
+  | { readonly ok: false; readonly attempts: readonly FallbackAttempt[] }
+> {
+  const { feasible } = negotiate(request, providers, policy);
+  const attempts: FallbackAttempt[] = [];
+  for (const provider of feasible) {
+    const health = await provider.healthCheck();
+    if (health.kind === "down") {
+      attempts.push({ providerId: provider.id, outcome: "unhealthy", detail: health.detail });
+      continue;
+    }
+    const outcome = await run(provider);
+    if (outcome.ok) {
+      attempts.push({ providerId: provider.id, outcome: "success", detail: health.kind });
+      return { ok: true, result: { value: outcome.value, providerId: provider.id, attempts } };
+    }
+    attempts.push({
+      providerId: provider.id,
+      outcome: "failed",
+      detail: provider.mapError(outcome.error).message,
+    });
+  }
+  return { ok: false, attempts };
+}
