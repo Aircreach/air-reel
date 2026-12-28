@@ -24,6 +24,7 @@ import {
   type Command,
   type CostVector,
   type Layer,
+  type NarrationWord,
   type ProjectMeta,
   type Provenance,
 } from "@aircreach/air-reel-domain";
@@ -270,7 +271,8 @@ export function parseExplainerScript(raw: unknown): Result<ExplainerScript> {
 export interface NarrationSynthesis {
   readonly audio: Uint8Array;
   readonly mediaType: string;
-  readonly wordBoundaries: number;
+  /** 词级边界实数据（tick 偏移），随场景意见保存供 Transcript 对齐。 */
+  readonly wordBoundaries: readonly NarrationWord[];
   readonly attempts: number;
   readonly cost: CostVector;
   readonly provenance: Provenance;
@@ -487,6 +489,17 @@ export async function runExplainerRecipe(
       durationTicks,
       narrationAsset: narrationHash.value,
     };
+    // 词界全部落在场景时长内才保存；越界则整组省略，Transcript 降级句级并标注，
+    // 不截断伪造对齐。
+    if (
+      synthesis.wordBoundaries.length > 0 &&
+      synthesis.wordBoundaries.every(
+        (w) => w.offsetTicks >= 0 && w.durationTicks > 0 &&
+          w.offsetTicks + w.durationTicks <= durationTicks,
+      )
+    ) {
+      entry["narrationWords"] = synthesis.wordBoundaries.map((w) => ({ ...w }));
+    }
     if (scene.visual) {
       const bytes = await readFile(join(baseDir, scene.visual.file));
       const visualHash = await store.putBlob(bytes);
@@ -516,7 +529,7 @@ export async function runExplainerRecipe(
       id: scene.id,
       durationTicks,
       narrationAsset: narrationHash.value,
-      wordBoundaries: synthesis.wordBoundaries,
+      wordBoundaries: synthesis.wordBoundaries.length,
       attempts: synthesis.attempts,
       visualKind: scene.visual?.kind ?? "code-scene",
     });

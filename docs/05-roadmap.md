@@ -25,7 +25,9 @@ L0 全部 + L1 模型与投影最小集 + L2 compose/plan/qa + L3 bus/store/runn
 - 预算：渲染墙钟与单条生成成本在零期实测定的上限内，超预算算不过。
 
 ## 二期：平台成形
-Studio Storyboard 视图（Timeline/Transcript 后续各自验收）+ 提案 diff 与审批 UI、
+Studio Storyboard 视图 + 提案 diff 与审批 UI（Timeline/Transcript 后端
+投影/命令/工具面先行，前端后置，见 docs/07 与
+docs/backend-views-acceptance.md）、
 第二渲染 Provider（Remotion，许可类别进 caps 可协商过滤）、
 多规格同源派生（16:9/9:16/1:1 variant 意见层，字幕安全区随 variant）、
 recipes 讲解配方（一条命令）、成本账本（ADR-013 触发评估后落地）。

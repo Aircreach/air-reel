@@ -19,8 +19,15 @@
 - `command`：命令（加/撤意见）、提案、作用域、锁定、日志折叠。禁止：直接改状态、落盘。
 - `asset`：内容寻址模型、出处/许可/成本记录。禁止：路径作为身份、引用解析 IO。
 投影（只读，无状态）：
-- `timeline`：轨/片段/转场/标记的读投影，编辑生成命令。禁止：第二份时间轴真相。
-- `text`：文稿/字幕/词级时间戳投影，与时间轴互为投影。禁止：字幕样式进模型（样式是意见）。
+- `timeline`：画面/配音/字幕三轨、片段 tick 布局、意见来源与锁定状态的
+  只读投影；选中/播放头是投影参数（`resolveSelection` 纯函数解析，
+  不进状态）。移动/裁剪/分割/删除等编辑意图纯函数生成提案命令。
+  禁止：第二份时间轴真相、编辑直接改状态。
+- `text`：文稿/字幕/逐句逐词对齐投影，与时间轴互为投影。词级边界随场景
+  意见保存（`narrationWords`，tick 偏移）；无词界或配音失效降级句级并标注。
+  改字幕/改配音文本/删句/调序生成提案命令；改配音文本标记
+  `narrationStale` 待重配音，不静默沿用旧音频与词界。
+  禁止：字幕样式进模型（样式是意见）。
 - `variant`：多规格派生投影。变体是意见（`variant.<name>.canvas` /
   `variant.<name>.subtitle` 安全区），投影解析出该变体的画布与字幕安全区；
   场景结构可被 `variant.<name>.scenes` 覆盖，默认与基础规格同源。
@@ -50,7 +57,9 @@
 - `host`：插件加载、能力发放与回收、沙箱。禁止：环境权限（ambient authority）。
 - `bus`：命令总线（提案/审批/应用/部分接受）。部分接受以命令为粒度：
   接受子集重基后落日志，剩余自动重验，冲突标记 invalidated 不静默合并。
-- `service`：总线之上的工具面（status/preview/qa/cost_report/proposal_diff 读；
+- `service`：总线之上的工具面（status/preview/timeline/transcript/qa/
+  cost_report/proposal_diff 读；edit_propose 把编辑意图经 domain 生成提案后
+  走 propose，界面将来只是投影呈现；
   create/propose/approve/apply/reject/render/cancel 写）。写工具一律带幂等键 +
   前置 revision；渲染经注入的 RenderPort 执行（平台不认识具体 Provider），
   任务登记可取消并带进度。render 可带 variant / providerId / proposalId

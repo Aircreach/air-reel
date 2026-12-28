@@ -1,0 +1,25 @@
+{
+  "project": "views-demo",
+  "script": "examples/views/script.json",
+  "store": ".air-reel-views (gitignore, local)",
+  "narration": "edge-tts real synthesis, word boundaries persisted as narrationWords",
+  "totalDurationTicks": 2016000,
+  "timeline": { "tracks": ["visual", "narration", "subtitle"], "sourceLayer": "structure",
+    "selectionScene": "scene-2", "selectionPlayheadTick": 676000 },
+  "transcript": { "alignment": "word", "firstWord": { "text": "三个", "startTick": 12000, "endTick": 52500 } },
+  "editProposal": {
+    "id": "prop-edit-441168c707dd",
+    "intents": ["edit-subtitle scene-3", "trim-scene scene-3"],
+    "accepted": ["edit-441168c707dd-cmd-1"],
+    "remainingStatus": "partially-applied",
+    "revisionAfter": 3
+  },
+  "render": {
+    "output": ".air-reel-views/projects/views-demo/renders/views-edited.mp4",
+    "qaPass": true,
+    "executed": ["render:scene-3", "concat", "qa"],
+    "cached": ["render:scene-1", "render:scene-2"],
+    "finalHash": "d0e39c3fbf8aca558e25dadd1d7f26539050098c5a41d9bbe3a6f9de347c1619"
+  },
+  "tests": 64
+}

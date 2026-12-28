@@ -111,7 +111,9 @@ function makeRecipePorts(
         return ok({
           audio: result.value.audio,
           mediaType: result.value.mediaType,
-          wordBoundaries: result.value.boundaries.length,
+          wordBoundaries: result.value.boundaries.map((b) => ({
+            text: b.text, offsetTicks: b.offsetTicks, durationTicks: b.durationTicks,
+          })),
           attempts: result.value.attempts,
           cost: result.value.cost,
           provenance: edgeTtsProvenance(result.value, text),

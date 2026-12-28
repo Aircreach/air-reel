@@ -1,0 +1,19 @@
+{
+  "projectId": "views-demo",
+  "title": "AirReel 三视图演示",
+  "seed": "air-reel-views",
+  "canvas": { "width": 1280, "height": 720, "fpsNum": 30, "fpsDen": 1 },
+  "voice": "zh-CN-XiaoxiaoNeural",
+  "variants": [
+    { "name": "vertical", "width": 720, "height": 1280,
+      "subtitle": { "bottomPermille": 140, "sidePermille": 80, "fontPermille": 28 } }
+  ],
+  "scenes": [
+    { "id": "scene-1", "title": "三视图一个真相", "subtitle": "Storyboard、Timeline、Transcript 同一命令日志。",
+      "narration": "三个视图共享同一条命令日志，选中与版本始终一致。" },
+    { "id": "scene-2", "title": "时间轴三轨", "subtitle": "画面、配音、字幕三轨按 tick 精确定位。",
+      "narration": "时间轴有画面配音字幕三轨，缩放只是投影参数。" },
+    { "id": "scene-3", "title": "文稿即剪辑", "subtitle": "改字生成提案，改配音标记待重配音。",
+      "narration": "文稿里改字会生成提案，改配音文本会标记待重配音。" }
+  ]
+}

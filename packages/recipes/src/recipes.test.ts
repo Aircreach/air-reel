@@ -89,7 +89,10 @@ test("配方端到端（假端口）：配音主时钟、变体层、账本、�
           ok({
             audio: new Uint8Array([1, 2, 3]),
             mediaType: "audio/mpeg",
-            wordBoundaries: 3,
+            wordBoundaries: [
+              { text: "旁", offsetTicks: 0, durationTicks: 60000 },
+              { text: "白", offsetTicks: 60000, durationTicks: 60000 },
+            ],
             attempts: 1,
             cost: { currencyMinor: 0, quotaUnits: [...text].length, wallClockMs: 500 },
             provenance: {

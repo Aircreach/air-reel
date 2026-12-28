@@ -15,13 +15,15 @@ import {
 } from "@aircreach/air-reel-core";
 import {
   commandSchema,
+  parseEditIntent,
   type Command,
+  type EditIntent,
   type ProjectMeta,
   type Proposal,
 } from "@aircreach/air-reel-domain";
 import type { AirReelService } from "./service.js";
 
-type FieldType = "string" | "integer" | "string[]" | "commands";
+type FieldType = "string" | "integer" | "string[]" | "commands" | "intents";
 interface FieldSpec {
   readonly type: FieldType;
   readonly required: boolean;
@@ -53,6 +55,15 @@ const fieldJsonSchema = (spec: FieldSpec): JsonValue => {
         items: {
           type: "object",
           description: "命令（add-layer/remove-layer，见 domain commandSchema）",
+        },
+      };
+    case "intents":
+      return {
+        type: "array",
+        description: spec.description,
+        items: {
+          type: "object",
+          description: "编辑意图（move-scene/trim-scene/split-scene/delete-scene/edit-subtitle/edit-narration）",
         },
       };
   }
@@ -105,6 +116,19 @@ function parseInput(fields: FieldSpecs, raw: unknown): Result<ParsedInput> {
           commands.push(parsed.value);
         }
         out[name] = commands;
+        break;
+      }
+      case "intents": {
+        if (!Array.isArray(value) || value.length === 0) {
+          return err({ kind: "validation", message: `${name} 必须是非空编辑意图数组` });
+        }
+        const intents: EditIntent[] = [];
+        for (const item of value) {
+          const parsed = parseEditIntent(item);
+          if (!parsed.ok) return parsed;
+          intents.push(parsed.value);
+        }
+        out[name] = intents;
         break;
       }
     }
@@ -173,6 +197,40 @@ export const toolDefs: readonly ToolDef[] = [
       if (!id.ok) return id;
       const variant = input["variant"] as string | undefined;
       return service.preview(id.value, variant ?? null);
+    }),
+  defineTool("timeline", "Timeline 投影：画面/配音/字幕三轨 tick 布局、来源/锁定、共享选中与 revision",
+    true,
+    {
+      projectId: projectField,
+      variant: { type: "string", required: false, description: "变体名，省略=基础规格" },
+      sceneId: { type: "string", required: false, description: "选中场景 id" },
+      playheadTick: { type: "integer", required: false, description: "播放头 tick" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.timeline(id.value, {
+        variant: (input["variant"] as string | undefined) ?? null,
+        sceneId: (input["sceneId"] as string | undefined) ?? null,
+        playheadTick: (input["playheadTick"] as number | undefined) ?? null,
+      });
+    }),
+  defineTool("transcript", "Transcript 投影：逐句逐词对齐（无词界降级句级标注）、待重配音标记、共享选中",
+    true,
+    {
+      projectId: projectField,
+      variant: { type: "string", required: false, description: "变体名，省略=基础规格" },
+      sceneId: { type: "string", required: false, description: "选中场景 id" },
+      playheadTick: { type: "integer", required: false, description: "播放头 tick" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.transcript(id.value, {
+        variant: (input["variant"] as string | undefined) ?? null,
+        sceneId: (input["sceneId"] as string | undefined) ?? null,
+        playheadTick: (input["playheadTick"] as number | undefined) ?? null,
+      });
     }),
   defineTool("qa", "最近一次渲染的 QA 结论（逐项判定与阈值）", true, { projectId: projectField },
     async (service, input) => {
@@ -263,6 +321,30 @@ export const toolDefs: readonly ToolDef[] = [
         proposal,
         str(input, "idempotencyKey"),
         int(input, "expectedRevision"),
+      );
+    },
+  ),
+  defineTool(
+    "edit_propose",
+    "编辑意图生成提案（移动/裁剪/分割/删句/改字幕/改配音，每意图一命令，待审批可部分接受）",
+    false,
+    {
+      projectId: projectField,
+      author: { type: "string", required: true, description: "提案作者" },
+      intents: { type: "intents", required: true, description: "编辑意图数组" },
+      variant: { type: "string", required: false, description: "变体名，省略=基础规格" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.editPropose(
+        id.value,
+        input["intents"] as readonly EditIntent[],
+        str(input, "author"),
+        str(input, "idempotencyKey"),
+        int(input, "expectedRevision"),
+        (input["variant"] as string | undefined) ?? null,
       );
     },
   ),

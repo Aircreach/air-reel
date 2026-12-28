@@ -43,8 +43,8 @@ curl -X POST localhost:8730/projects/dogfood/render \
   -d '{"outputName":"out.mp4","idempotencyKey":"r1","expectedRevision":1}'
 ```
 
-读工具 `status/preview/qa/cost_report/proposal_diff`；写工具
-`create_project/propose/approve/apply/reject/render/cancel` 一律带幂等键 +
+读工具 `status/preview/timeline/transcript/qa/cost_report/proposal_diff`；写工具
+`create_project/propose/edit_propose/approve/apply/reject/render/cancel` 一律带幂等键 +
 前置 revision，重复调用不重复花钱。`apply` 带 `acceptedCommandIds`
 即部分接受：剩余命令自动重验，冲突标记失效。`render` 可带
 `variant/providerId/proposalId/licenseRequirement/rightsRequirement`
@@ -102,6 +102,10 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
   边界执法 + 全测试进 CI。
 - Studio：Storyboard + 提案 diff（命令逐条、改前/改后联系表、
   部分接受）+ 状态清单 + 成本区间；零前端框架 SSR（ADR-011）。
+- Timeline/Transcript 后端地基：三轨 tick 投影、逐句逐词对齐、
+  编辑命令集（移动/裁剪/分割/改字/删句/调序经提案）与总线工具面
+  （`timeline`/`transcript`/`edit_propose`），证据
+  `docs/backend-views-acceptance.md`。
 - 双渲染通道：同一项目 HyperFrames vs Remotion 同题渲染可比
   （全片 PSNR 27.28dB、时长/QA 一致）；许可过滤与 runtime 锁定实证。
 - 多规格派生样片（1280×720 / 720×1280 / 1080×1080，QA 全过）、
@@ -112,7 +116,8 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 
 尚未做 / 已知边界：
 
-- Studio 只有 Storyboard 视图，Timeline/Transcript 未做（不冒充三视图）。
+- UI 后置（Air 决定，ADR-014）：Studio 只有 Storyboard 视图且样子未改，
+  Timeline/Transcript 前端未做（后端投影/命令/工具面已备，不冒充三视图）。
 - Studio/HTTP 无鉴权，默认绑 127.0.0.1，不可直接暴露公网；
   Studio 配方任务状态为进程内，重启不保留（渲染任务持久化）。
 - Remotion 首次渲染需下载 Chrome Headless Shell（或设
@@ -137,7 +142,8 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 - `docs/09-risks-open-questions.md` 风险信号与触发动作。
 - `docs/spike-2026-12-28.md` 探针实测；`docs/phase1-acceptance.md` 一期骨架验收；
   `docs/productization-2026-12-28.md` 产品化补齐验收与自审；
-  `docs/phase2-acceptance.md` 二期验收与自审。
+  `docs/phase2-acceptance.md` 二期验收与自审；
+  `docs/backend-views-acceptance.md` Timeline/Transcript 后端地基验收。
 - `AGENTS.md` 开发铁律，任何在此仓库工作的 Agent 先读它。
 
 ## 许可证

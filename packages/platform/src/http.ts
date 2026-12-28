@@ -1,7 +1,8 @@
 // http：工具面的 HTTP 传输面。与 MCP 面共用 tools.ts 定义，无独占功能。
 // 路由：GET /health、GET /tools、POST /tools/:name、
-// GET /projects/:id/{status,preview,qa,cost_report}（preview 可带 ?variant=）、
-// POST /projects（create_project）、POST /projects/:id/{propose,approve,apply,reject,render,cancel}
+// GET /projects/:id/{status,preview,timeline,transcript,qa,cost_report}
+// （可带 ?variant=&sceneId=&playheadTick=）、POST /projects（create_project）、
+// POST /projects/:id/{propose,edit_propose,approve,apply,reject,render,cancel}
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { CoreError, JsonValue, Result } from "@aircreach/air-reel-core";
 import type { AirReelService } from "./service.js";
@@ -59,12 +60,15 @@ async function readJsonBody(req: IncomingMessage): Promise<Result<unknown>> {
 const READ_ROUTES: Readonly<Record<string, string>> = {
   status: "status",
   preview: "preview",
+  timeline: "timeline",
+  transcript: "transcript",
   qa: "qa",
   cost_report: "cost_report",
   proposal_diff: "proposal_diff",
 };
 const WRITE_ROUTES: Readonly<Record<string, string>> = {
   propose: "propose",
+  edit_propose: "edit_propose",
   approve: "approve",
   apply: "apply",
   reject: "reject",
@@ -119,12 +123,18 @@ export function createHttpServer(service: AirReelService): Server {
             >;
             const variant = url.searchParams.get("variant");
             const proposalId = url.searchParams.get("proposalId");
+            const sceneId = url.searchParams.get("sceneId");
+            const playheadRaw = url.searchParams.get("playheadTick");
+            const playheadTick = playheadRaw === null ? null : Number(playheadRaw);
             return sendResult(
               res,
               await tool.execute(service, {
                 projectId,
                 ...(variant ? { variant } : {}),
                 ...(proposalId ? { proposalId } : {}),
+                ...(sceneId ? { sceneId } : {}),
+                ...(playheadTick !== null && Number.isInteger(playheadTick) && playheadTick >= 0
+                  ? { playheadTick } : {}),
               }),
             );
           }

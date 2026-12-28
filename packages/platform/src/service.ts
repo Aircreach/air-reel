@@ -17,6 +17,7 @@ import {
   addCost,
   estimateRange,
   foldLog,
+  generateEditProposal,
   judgeBudget,
   listVariants,
   projectBudget,
@@ -24,12 +25,15 @@ import {
   projectScenes,
   projectSubtitles,
   projectTimeline,
+  projectTranscript,
+  resolveSelection,
   projectVariant,
   proposalHash,
   rebaseCommands,
   stateHash,
   summarizeLedger,
   zeroCost,
+  type EditIntent,
   type ProjectMeta,
   type Proposal,
   type Scene,
@@ -204,6 +208,102 @@ export class AirReelService {
       ...(latest?.outputPath ? { latestRenderPath: latest.outputPath } : {}),
       ...(contactSheetPath ? { contactSheetPath } : {}),
     });
+  }
+
+
+  /** Timeline 读投影：三轨 tick 布局 + 来源/锁定 + 共享选中/revision。 */
+  async timeline(
+    id: ProjectId,
+    options: { variant?: string | null; sceneId?: string | null; playheadTick?: number | null } = {},
+  ): Promise<Result<JsonValue>> {
+    const state = await this.bus.state(id);
+    if (!state.ok) return state;
+    const variant = options.variant ?? null;
+    const timeline = projectTimeline(state.value, variant);
+    if (!timeline.ok) return timeline;
+    const selection = resolveSelection(
+      state.value, options.sceneId ?? null, options.playheadTick ?? null, variant);
+    if (!selection.ok) return selection;
+    return ok({
+      project: id,
+      revision: state.value.revision,
+      variant,
+      totalDurationTicks: timeline.value.totalDuration,
+      source: timeline.value.source ? { ...timeline.value.source } : null,
+      selection: {
+        sceneId: selection.value.sceneId,
+        sceneIndex: selection.value.sceneIndex,
+        playheadTick: selection.value.playheadTick,
+        interval: selection.value.interval ? { ...selection.value.interval } : null,
+      },
+      tracks: timeline.value.tracks.map((track) => ({
+        kind: track.kind, label: track.label,
+        clips: track.clips.map((clip) => ({
+          sceneId: clip.sceneId, label: clip.label, detail: clip.detail,
+          startTick: clip.interval.start, endTick: clip.interval.end,
+        })),
+      })),
+    });
+  }
+
+  /** Transcript 读投影：逐句逐词对齐（无词界降级句级并标注）+ 共享选中。 */
+  async transcript(
+    id: ProjectId,
+    options: { variant?: string | null; sceneId?: string | null; playheadTick?: number | null } = {},
+  ): Promise<Result<JsonValue>> {
+    const state = await this.bus.state(id);
+    if (!state.ok) return state;
+    const variant = options.variant ?? null;
+    const transcript = projectTranscript(state.value, variant);
+    if (!transcript.ok) return transcript;
+    const selection = resolveSelection(
+      state.value, options.sceneId ?? null, options.playheadTick ?? null, variant);
+    if (!selection.ok) return selection;
+    return ok({
+      project: id,
+      revision: state.value.revision,
+      variant,
+      totalDurationTicks: transcript.value.totalDuration,
+      source: transcript.value.source ? { ...transcript.value.source } : null,
+      selection: {
+        sceneId: selection.value.sceneId,
+        sceneIndex: selection.value.sceneIndex,
+        playheadTick: selection.value.playheadTick,
+      },
+      sentences: transcript.value.sentences.map((s) => ({
+        sceneId: s.sceneId, title: s.title, subtitle: s.subtitle, narration: s.narration,
+        startTick: s.interval.start, endTick: s.interval.end,
+        alignment: s.alignment, narrationStale: s.narrationStale,
+        words: s.words.map((w) => ({
+          text: w.text, startTick: w.interval.start, endTick: w.interval.end,
+        })),
+      })),
+    });
+  }
+
+  /**
+   * 编辑意图 → 提案：domain 纯函数生成命令后走 propose 总线。
+   * 界面/Agent/程序同一入口；审批与部分接受与普通提案一致。
+   */
+  async editPropose(
+    id: ProjectId,
+    intents: readonly EditIntent[],
+    author: string,
+    idempotencyKey: string,
+    expectedRevision: number,
+    variant: string | null = null,
+  ): Promise<Result<JsonValue>> {
+    const state = await this.bus.state(id);
+    if (!state.ok) return state;
+    const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
+    const proposal = generateEditProposal(state.value, intents, {
+      proposalId: `prop-edit-${suffix}`,
+      author,
+      variant,
+      idPrefix: `edit-${suffix}`,
+    });
+    if (!proposal.ok) return proposal;
+    return this.propose(id, proposal.value, idempotencyKey, expectedRevision);
   }
 
   async qa(id: ProjectId): Promise<Result<JsonValue>> {
