@@ -1,0 +1,120 @@
+# 10 长视频业务模型：圣经 / 剧本 IR / 镜头规格 / 锚点图 / Takes / 连续性 QA
+
+Air 2026-12-28 拍板：稍长的视频需要脚本、关键帧，场景要拆成好几份，
+还有运镜、人物复用、已有视频接续生成、续集——写成设计并落地后端。
+本文是该业务层的设计真相；前端呈现后置（ADR-014），模型先行。
+
+## 10.1 现状与缺口（落地前）
+
+已有地基：意见层/命令日志/提案、角色意见（模板+参考+音色，指纹进
+缓存键）、单张关键帧先批门、生成组（一镜头多句共享履约）、履约状态机、
+成本账本、多规格 variant、漫剧/切片配方。
+缺口：四配方各写各的脚本 schema，无统一剧本 IR；运镜是提示词自由文本；
+关键帧只有一张、无首/尾/中间锚点与镜头间连续性边；人物复用只在单项目
+内，无跨集圣经（场景/道具/风格/换装）；已有视频接续与续集无模型；
+生成候选无 takes（抽卡废片无处安放）；连续性检查无记录模型。
+
+## 10.2 社区痛点与证据等级
+
+证据等级沿 docs/04：长期验证 / 社区实践 / 单项目宣称 / 自家偏好。
+
+- 分镜表是生产单位：镜头号/时长/景别/运镜/画面/台词先行，边想边
+  生图必漂移；两分钟漫剧约 20–30 镜（社区实践）。
+- 锁角色靠固定描述词 + 参考图（定妆图）+ 局部修正，脸靠图不靠词；
+  续集漂移主因是每集重写提示词、重抽定妆图；解法是定妆/风格串/
+  场景参考全固定、上集尾帧做下集首帧锚（社区实践）。
+- 首尾帧是各生成通道标配，但它是**同一镜头的运镜过渡不是转场**：
+  首尾不同场景会生成 morph 而非切镜（社区实践）——模型层必须拒绝
+  跨场景首尾帧误用，而不是靠提示词自觉。
+- 生成成品率低（有记录的生产约 164 条用 41 条、每条只取数秒，
+  单项目宣称）：多候选 + 挑一条进时间轴是常态，成本须全记账。
+- 一致性进阶是约束传播：参考带类型角色（角色/场景/风格/道具/机位），
+  同场镜头串行保连续、异场并行（单项目宣称，方向与本模型一致）。
+- 运镜各通道表达不同（预设名/分段参数/纯提示词语言，社区实践）：
+  结构化存储、按通道编译，写一次不重写。
+
+## 10.3 六件模型（落点 domain，纯函数零 IO）
+
+全部是七原语的组合（docs/00.8），不加第八原语：圣经是跨项目意见
+实体，IR 是结构意见的规范形，锚点是素材引用 + 连续性边，takes 是
+履约结果的候选集，连续性 QA 是检查记录。生产状态（takes/检查记录）
+不进意见层冒充项目真相，与履约单同级（ADR-015 口径）。
+
+### 1. 系列圣经 Series Bible（domain/bible）
+跨项目版本化意见实体库：`{id, version, characters[], locations[],
+props[], style}`。角色含音色/模板/负面约束/参考素材哈希/**换装版本**
+（outfits[]，每套独立模板与参考，默认套显式）；场景/道具含描述模板
+与参考；风格含风格串/负面约束/参考。内容哈希 = 规范编码哈希
+（版本身份），每条目独立指纹。注册表在 store 根（跨项目共享），
+同 id 新版本必须递增、旧版本保留可引用（续集钉旧版不被新版偷换）；
+项目以意见 `seriesBible{id,version,hash}` 引用。改圣经的失效范围 =
+引用了指纹变化条目的镜头（纯函数判定，不全片失效）。
+
+### 2. 剧本 IR（domain/script-ir）
+集 → 幕 → 场（locationId，连续性单位）→ 镜（生成/审批最小单位）→
+节拍（对白/旁白/动作判别联合）。镜头 id 全剧唯一。解析期拒绝：
+未定义角色说台词/出镜、未定义场景/道具/换装、重复 id、空集/幕/场/
+镜/节拍、非法运镜/景别枚举、锚点边非法（见 4）。四配方脚本降为
+IR 入口：漫剧脚本即 IR 形（圣经 + episodes…acts…scenes…shots…beats，
+旧 acts→shots→lines 形零兼容删除）；讲解/生成/切片脚本解析后经
+适配函数转 IR 校验再执行，内部只认 IR 一份结构真相。
+
+### 3. 镜头规格 ShotSpec 与提示词编译（domain/script-ir）
+每镜结构化：景别（extreme-wide…extreme-close-up）、机位角度、运镜
+`{move: static|push-in|pull-out|pan|tilt|track|crane|orbit|handheld,
+speed: slow|normal|fast, amplitudePermille}`、动作描述、目标时长
+tick、出镜角色与站位（blocking）、道具、画面来源判别联合
+（generation/file/code）。`compileShotPrompt(shot, bible, dialect)`
+纯函数编译为通道方言（camera-first / subject-first 两方言落地，
+新通道加方言不改镜头）：圣经模板/场景/风格串/负面约束自动合成，
+运镜写一次换通道不重写。编译产物进生成请求单提示词与哈希，
+审批绑定随之生效。
+
+### 4. 锚点图 AnchorGraph（domain/script-ir）
+每镜锚点：首/尾/中间关键帧，来源判别联合——已登记素材、上一镜
+尾帧（previous-tail）、已有视频尾帧（source-video：素材哈希+时刻，
+接续生成）、上集尾帧（prior-episode-tail：素材哈希，续集锚定）。
+镜头间连续性边显式：`tail-head`（尾帧接续）/ `same-scene`（同场
+延续）/ `cut`（切镜）/ `jump-cut`（跳切）。校验：tail-head 与
+首尾帧锚定要求同场景（locationId 相同），跨场景首尾帧 = morph
+误用，解析期拒绝并给出路（改 cut + 同圣经参考）；previous-tail
+锚点必须与 tail-head 边一致出现；首镜不得声明 previous-tail；
+prior-episode-tail 只许出现在全剧首镜（续集入口唯一）。
+接续/续集的实际抽帧在平台动作层（ffmpeg 抽尾帧冻结为素材后回填
+锚点哈希），模型只认哈希不认路径。
+
+### 5. Takes 候选（domain/takes）
+每镜（生成组）候选集：`{shotId, takes[{id, requestId, assetHash,
+mediaKind, cost, deliveredBy, deliveredAtMs}], selectedTakeId}`。
+一次请求多次履约 = 多条 take（履约单仍一单一交付，takes 聚合
+多单结果）；选中一条进时间轴（场景 visualAsset 由选中 take 决定），
+未选留档且成本全进账本（废片不免费）。换选失效范围 = 该镜 +
+经 tail-head 边依赖它的下游镜（连续性链），不全片失效。
+
+### 6. 连续性 QA（domain/takes）
+检查点记录：`{id, shotId, referenceRole: character|location|style|prop,
+referenceAsset, frameAsset, verdict: pending|pass|drift|fail,
+reviewer: {kind: human|vision-provider, id}, note, checkedAtMs}`。
+先人工批记录；视觉模型是 Provider 接口预留（reviewer.kind 判别，
+未接通道不假装自动判定）。drift/fail 触发重抽建议并记账本
+（actionKind=continuity-qa），重抽走既有生成请求管线。
+
+## 10.4 工具面与 CLI
+
+service 新增 longform 职责模块，工具定义单一事实源（HTTP/MCP 同面，
+便捷路由全覆盖）：`bible_put/bible_get`（注册表版本化）、
+`script_validate`（IR 解析+圣经引用校验）、`shot_compile`（方言编译）、
+`take_list/take_record/take_select`（候选与换选，返回失效范围）、
+`continuity_list/continuity_record`（检查记录，drift 记账）。
+写工具带幂等键 + 前置 revision（项目域），与既有口径一致。
+CLI：`bible-put/script-validate/shot-compile` 三命令（文件入口）。
+
+## 10.5 边界（如实）
+
+- 视觉连续性自动判定未接（接口预留，人工记录先行）。
+- 锚点抽帧动作未自动化：接续/续集锚点由调用方抽尾帧登记素材后
+  填哈希，模型校验关系不执行抽帧。
+- 讲解/生成/切片脚本的外部语法仍是配方入口形，内部转 IR 校验；
+  漫剧外部语法已是 IR 形。统一外部语法触发 = 下一配方立项时评估。
+- 圣经参考素材文件导入走既有素材登记（哈希引用），圣经不内嵌字节。
+- 前端零改动：分镜表/圣经库/连续性链呈现待 UI 期（ADR-014）。

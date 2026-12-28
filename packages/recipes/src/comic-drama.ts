@@ -1,21 +1,25 @@
-// comic-drama 漫剧配方：角色表（音色/提示词模板/参考）+ 集/幕/镜头/
-// 对白剧本 → 每句对白按角色音色配音主时钟 → 镜头生成组（关键帧先批、
-// 角色一致性指纹，一镜头多句只履约一次）→ 生成画面+说话人字幕混排 →
-// 竖屏多规格 → QA（ADR-017）。
-// 配方是组合不是新原语：剧本解析后摊平为生成配方场景（每句一场景、
-// 镜头为 generation.groupId），配音协商/履约状态机/关键帧门/账本/
-// 渲染全部复用生成配方同一管线；Provider 以端口注入，不认识具体服务。
-// 聊天中介无驱动时返回 awaiting-fulfillment/awaiting-approval，
-// 外部交付+审批后 generation_resume / comic-resume 继续，不假装自动。
+// comic-drama 漫剧配方（IR 形，docs/10，ADR-018）：系列圣经 + 剧本 IR
+// （集/幕/场/镜/节拍）→ 每句对白按圣经角色音色配音主时钟 → 镜头规格
+// 编译提示词 → 生成组（关键帧先批、角色一致性指纹）→ 混排多规格 → QA。
+// 旧 characters/episodes.acts.shots.lines 形零兼容删除：角色表进圣经，
+// 镜头结构进 IR，配方只做摊平组合，不藏第二份模型。
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   err,
-  isIdString,
   ok,
+  type JsonValue,
   type Result,
 } from "@aircreach/air-reel-core";
-import { isAssetRights, type AssetRights } from "@aircreach/air-reel-domain";
+import {
+  bibleHash,
+  compileShotPrompt,
+  flattenScript,
+  parseScriptIr,
+  parseSeriesBible,
+  type ScriptIr,
+  type SeriesBible,
+} from "@aircreach/air-reel-domain";
 import { MAX_SCENES_PER_RENDER } from "@aircreach/air-reel-engine";
 import type { CommandBus, FileStore } from "@aircreach/air-reel-platform";
 import { parseExplainerScript, type ExplainerVariant } from "./explainer.js";
@@ -29,58 +33,6 @@ import {
   type RunGeneratedOptions,
 } from "./generated.js";
 
-export interface ComicCharacter {
-  readonly id: string;
-  readonly name: string;
-  /** 对白音色（必填：漫剧多音色是角色表的一部分，不靠缺省猜）。 */
-  readonly voice: string;
-  readonly rate?: string;
-  readonly promptTemplate: string;
-  readonly negativePrompt: string;
-  readonly referenceFiles?: GeneratedCharacter["referenceFiles"];
-}
-export interface ComicLine {
-  /** 说话角色 id，必须在角色表声明（未定义角色说台词解析期拒绝）。 */
-  readonly speaker: string;
-  readonly text: string;
-  /** 字幕文本（省略=台词原文）；说话人前缀由配方统一加。 */
-  readonly subtitle?: string;
-}
-export type ComicShotVisual =
-  | {
-      readonly kind: "generation";
-      readonly prompt: string;
-      readonly mediaKind: "image" | "video";
-      readonly characterIds: readonly string[];
-      readonly keyframe: boolean;
-    }
-  | {
-      readonly kind: "file";
-      readonly file: string;
-      readonly mediaKind: "image" | "video";
-      readonly source: string;
-      readonly license: string;
-      readonly rights?: AssetRights;
-      readonly generator?: string;
-      readonly prompt?: string;
-    }
-  | { readonly kind: "code" };
-export interface ComicShot {
-  readonly id: string;
-  readonly title?: string;
-  readonly visual: ComicShotVisual;
-  readonly lines: readonly ComicLine[];
-}
-export interface ComicAct {
-  readonly id: string;
-  readonly title: string;
-  readonly shots: readonly ComicShot[];
-}
-export interface ComicEpisode {
-  readonly id: string;
-  readonly title: string;
-  readonly acts: readonly ComicAct[];
-}
 export interface ComicDramaScript {
   readonly projectId: string;
   readonly title: string;
@@ -92,8 +44,14 @@ export interface ComicDramaScript {
   readonly generationProviderId?: string;
   readonly variants?: readonly ExplainerVariant[];
   readonly budget?: GeneratedScript["budget"];
-  readonly characters: readonly ComicCharacter[];
-  readonly episodes: readonly ComicEpisode[];
+  /** 系列圣经（角色含音色/换装、场景、道具、风格；跨集复用钉版）。 */
+  readonly bible: SeriesBible;
+  /** 角色定妆参考文件（导入登记为素材；圣经内只存哈希引用）。 */
+  readonly characterReferenceFiles?: Readonly<
+    Record<string, NonNullable<GeneratedCharacter["referenceFiles"]>>
+  >;
+  /** 剧本 IR：集→幕→场→镜→节拍。 */
+  readonly script: ScriptIr;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -103,11 +61,7 @@ const reqStr = (r: Record<string, unknown>, key: string, where: string): Result<
   typeof r[key] === "string" && r[key] !== ""
     ? ok(r[key] as string)
     : bad(`${where}.${key} 必须是非空字符串`);
-const optStr = (
-  r: Record<string, unknown>,
-  key: string,
-  where: string,
-): Result<string | undefined> =>
+const optStr = (r: Record<string, unknown>, key: string, where: string): Result<string | undefined> =>
   r[key] === undefined
     ? ok(undefined)
     : typeof r[key] === "string" && r[key] !== ""
@@ -115,12 +69,16 @@ const optStr = (
       : bad(`${where}.${key} 必须是非空字符串`);
 
 /**
- * 漫剧剧本跨边界运行时解析：非法状态当场拒绝并指出位置——未定义角色
- * 说台词/出镜、重复 id（角色/集/幕/镜头）、空集/空幕/空镜头/空对白、
- * 镜头画面规格形状坏、场景总数超单次渲染上限（配音花费前预检）。
+ * 漫剧剧本跨边界解析：圣经 + IR 双解析（未定义角色/场景/道具/换装、
+ * 锚点边/morph 误用在 domain 解析期拒绝）；漫剧特有口径在此增量校验：
+ * 说台词角色必须在圣经声明音色、每镜至少一句对白/旁白（纯动作镜无
+ * 配音主时钟，静默镜未支持不假装）、对白总数超渲染上限花费前拒绝。
  */
 export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
   if (!isRecord(raw)) return bad("script 必须是对象");
+  if (raw["characters"] !== undefined) {
+    return bad("旧漫剧形已删除（零兼容）：角色表进 script.bible.characters，镜头进 script.episodes IR（docs/10）");
+  }
   const projectId = reqStr(raw, "projectId", "script");
   if (!projectId.ok) return projectId;
   const title = reqStr(raw, "title", "script");
@@ -138,21 +96,14 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
   let canvas: ComicDramaScript["canvas"];
   if (raw["canvas"] !== undefined) {
     const c = raw["canvas"];
-    if (
-      !isRecord(c) ||
-      typeof c["width"] !== "number" || typeof c["height"] !== "number" ||
-      typeof c["fpsNum"] !== "number" || typeof c["fpsDen"] !== "number"
-    ) {
+    if (!isRecord(c) || typeof c["width"] !== "number" || typeof c["height"] !== "number" ||
+        typeof c["fpsNum"] !== "number" || typeof c["fpsDen"] !== "number") {
       return bad("script.canvas 形状不合法");
     }
     canvas = { width: c["width"], height: c["height"], fpsNum: c["fpsNum"], fpsDen: c["fpsDen"] };
   }
-  // canvas/variants/budget 与讲解配方同一校验口径：借其解析器验数值
-  // 形状（不复制第二份校验），只取这三字段。
   const shared = parseExplainerScript({
-    projectId: projectId.value,
-    title: title.value,
-    seed: seed.value,
+    projectId: projectId.value, title: title.value, seed: seed.value,
     ...(canvas ? { canvas } : {}),
     ...(raw["variants"] !== undefined ? { variants: raw["variants"] } : {}),
     ...(raw["budget"] !== undefined ? { budget: raw["budget"] } : {}),
@@ -160,148 +111,56 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
   });
   if (!shared.ok) return shared;
 
-  if (!Array.isArray(raw["characters"]) || raw["characters"].length === 0) {
-    return bad("script.characters 必须是非空数组（角色表含音色/模板/参考）");
-  }
-  const characters: ComicCharacter[] = [];
-  for (const [i, item] of raw["characters"].entries()) {
-    const where = `characters[${i}]`;
-    if (!isRecord(item)) return bad(`${where} 必须是对象`);
-    const id = reqStr(item, "id", where);
-    if (!id.ok) return id;
-    if (!isIdString(id.value)) return bad(`${where}.id 不合法（ID 规则）: ${id.value}`);
-    const name = reqStr(item, "name", where);
-    if (!name.ok) return name;
-    const voice = reqStr(item, "voice", where);
-    if (!voice.ok) return bad(`${where}.voice 必填（漫剧每角色声明音色，不靠缺省）`);
-    const rate = optStr(item, "rate", where);
-    if (!rate.ok) return rate;
-    if (typeof item["promptTemplate"] !== "string" || typeof item["negativePrompt"] !== "string") {
-      return bad(`${where} 须含 promptTemplate/negativePrompt 字符串`);
+  if (!isRecord(raw["bible"])) return bad("script.bible 必须是系列圣经对象（docs/10）");
+  const bible = parseSeriesBible(raw["bible"]);
+  if (!bible.ok) return bible;
+  const characterReferenceFiles: Record<string, NonNullable<GeneratedCharacter["referenceFiles"]>[number][]> = {};
+  const rawCharacters = (raw["bible"]["characters"] as Record<string, unknown>[]) ?? [];
+  for (const item of rawCharacters) {
+    if (item["referenceFiles"] === undefined) continue;
+    if (!Array.isArray(item["referenceFiles"])) {
+      return bad(`bible.characters.${String(item["id"])}.referenceFiles 必须是数组`);
     }
-    const referenceFiles: NonNullable<GeneratedCharacter["referenceFiles"]>[number][] = [];
-    if (item["referenceFiles"] !== undefined) {
-      if (!Array.isArray(item["referenceFiles"])) return bad(`${where}.referenceFiles 必须是数组`);
-      for (const ref of item["referenceFiles"]) {
-        if (
-          !isRecord(ref) || typeof ref["file"] !== "string" ||
-          typeof ref["source"] !== "string" || typeof ref["license"] !== "string" ||
-          (ref["rights"] !== undefined && !isAssetRights(ref["rights"]))
-        ) {
-          return bad(`${where}.referenceFiles 须含 file/source/license（出处即数据），rights 须为 commercial-confirmed|unconfirmed|unknown`);
-        }
-        referenceFiles.push({
-          file: ref["file"] as string,
-          source: ref["source"] as string,
-          license: ref["license"] as string,
-          ...(ref["rights"] !== undefined ? { rights: ref["rights"] as AssetRights } : {}),
-        });
+    const files: NonNullable<GeneratedCharacter["referenceFiles"]>[number][] = [];
+    for (const ref of item["referenceFiles"]) {
+      if (!isRecord(ref) || typeof ref["file"] !== "string" ||
+          typeof ref["source"] !== "string" || typeof ref["license"] !== "string") {
+        return bad("referenceFiles 须含 file/source/license（出处即数据）");
       }
+      files.push({
+        file: ref["file"], source: ref["source"], license: ref["license"],
+        ...(ref["rights"] === "commercial-confirmed" || ref["rights"] === "unconfirmed" || ref["rights"] === "unknown"
+          ? { rights: ref["rights"] }
+          : {}),
+      });
     }
-    characters.push({
-      id: id.value,
-      name: name.value,
-      voice: voice.value,
-      ...(rate.value !== undefined ? { rate: rate.value } : {}),
-      promptTemplate: item["promptTemplate"] as string,
-      negativePrompt: item["negativePrompt"] as string,
-      ...(referenceFiles.length > 0 ? { referenceFiles } : {}),
-    });
+    characterReferenceFiles[item["id"] as string] = files;
   }
-  const characterIds = new Set(characters.map((c) => c.id));
-  if (characterIds.size !== characters.length) return bad("角色 id 重复");
 
-  if (!Array.isArray(raw["episodes"]) || raw["episodes"].length === 0) {
-    return bad("script.episodes 必须是非空数组（集/幕/镜头结构）");
-  }
-  const episodes: ComicEpisode[] = [];
-  const seenEpisode = new Set<string>();
+  const script = parseScriptIr({ episodes: raw["episodes"] }, bible.value);
+  if (!script.ok) return script;
+
+  const byId = new Map(bible.value.characters.map((c) => [c.id, c]));
   let lineCount = 0;
-  for (const [ei, epRaw] of raw["episodes"].entries()) {
-    const epWhere = `episodes[${ei}]`;
-    if (!isRecord(epRaw)) return bad(`${epWhere} 必须是对象`);
-    const epId = reqStr(epRaw, "id", epWhere);
-    if (!epId.ok) return epId;
-    if (!isIdString(epId.value)) return bad(`${epWhere}.id 不合法（ID 规则）`);
-    if (seenEpisode.has(epId.value)) return bad(`集 id 重复: ${epId.value}`);
-    seenEpisode.add(epId.value);
-    const epTitle = reqStr(epRaw, "title", epWhere);
-    if (!epTitle.ok) return epTitle;
-    if (!Array.isArray(epRaw["acts"]) || epRaw["acts"].length === 0) {
-      return bad(`${epWhere}.acts 必须是非空数组`);
+  for (const flat of flattenScript(script.value)) {
+    const spoken = flat.shot.beats.filter((b) => b.kind !== "action");
+    if (spoken.length === 0) {
+      return bad(`镜头 ${flat.shot.id} 无对白/旁白节拍：纯动作静默镜无配音主时钟，未支持不假装（加旁白或合并到相邻镜）`);
     }
-    const acts: ComicAct[] = [];
-    const seenAct = new Set<string>();
-    for (const [ai, actRaw] of epRaw["acts"].entries()) {
-      const actWhere = `${epWhere}.acts[${ai}]`;
-      if (!isRecord(actRaw)) return bad(`${actWhere} 必须是对象`);
-      const actId = reqStr(actRaw, "id", actWhere);
-      if (!actId.ok) return actId;
-      if (!isIdString(actId.value)) return bad(`${actWhere}.id 不合法（ID 规则）`);
-      if (seenAct.has(actId.value)) return bad(`幕 id 重复（集 ${epId.value}）: ${actId.value}`);
-      seenAct.add(actId.value);
-      const actTitle = reqStr(actRaw, "title", actWhere);
-      if (!actTitle.ok) return actTitle;
-      if (!Array.isArray(actRaw["shots"]) || actRaw["shots"].length === 0) {
-        return bad(`${actWhere}.shots 必须是非空数组`);
+    for (const beat of flat.shot.beats) {
+      if (beat.kind === "dialogue") {
+        lineCount++;
+        if (!byId.get(beat.speaker)?.voice) {
+          return bad(`角色 ${beat.speaker} 说台词但圣经未声明 voice（漫剧每角色声明音色，不靠缺省）`);
+        }
+      } else if (beat.kind === "narration") {
+        lineCount++;
       }
-      const shots: ComicShot[] = [];
-      const seenShot = new Set<string>();
-      for (const [si, shotRaw] of actRaw["shots"].entries()) {
-        const shotWhere = `${actWhere}.shots[${si}]`;
-        if (!isRecord(shotRaw)) return bad(`${shotWhere} 必须是对象`);
-        const shotId = reqStr(shotRaw, "id", shotWhere);
-        if (!shotId.ok) return shotId;
-        if (!isIdString(shotId.value)) return bad(`${shotWhere}.id 不合法（ID 规则）`);
-        if (seenShot.has(shotId.value)) {
-          return bad(`镜头 id 重复（${epId.value}/${actId.value}）: ${shotId.value}`);
-        }
-        seenShot.add(shotId.value);
-        const shotTitle = optStr(shotRaw, "title", shotWhere);
-        if (!shotTitle.ok) return shotTitle;
-        const visual = parseShotVisual(shotRaw["visual"], shotWhere, characterIds);
-        if (!visual.ok) return visual;
-        if (!Array.isArray(shotRaw["lines"]) || shotRaw["lines"].length === 0) {
-          return bad(`${shotWhere}.lines 必须是非空数组（每镜头至少一句对白）`);
-        }
-        const lines: ComicLine[] = [];
-        for (const [li, lineRaw] of shotRaw["lines"].entries()) {
-          const lineWhere = `${shotWhere}.lines[${li}]`;
-          if (!isRecord(lineRaw)) return bad(`${lineWhere} 必须是对象`);
-          const speaker = reqStr(lineRaw, "speaker", lineWhere);
-          if (!speaker.ok) return speaker;
-          if (!characterIds.has(speaker.value)) {
-            return bad(
-              `${lineWhere} 未定义角色说台词: ${speaker.value}` +
-                `（角色表: ${[...characterIds].join(", ")}；先在 characters 声明音色/模板）`,
-            );
-          }
-          const text = reqStr(lineRaw, "text", lineWhere);
-          if (!text.ok) return text;
-          const subtitle = optStr(lineRaw, "subtitle", lineWhere);
-          if (!subtitle.ok) return subtitle;
-          lines.push({
-            speaker: speaker.value,
-            text: text.value,
-            ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
-          });
-          lineCount++;
-        }
-        shots.push({
-          id: shotId.value,
-          ...(shotTitle.value !== undefined ? { title: shotTitle.value } : {}),
-          visual: visual.value,
-          lines,
-        });
-      }
-      acts.push({ id: actId.value, title: actTitle.value, shots });
     }
-    episodes.push({ id: epId.value, title: epTitle.value, acts });
   }
   if (lineCount > MAX_SCENES_PER_RENDER) {
     return bad(
-      `对白 ${lineCount} 句超单次渲染上限 ${MAX_SCENES_PER_RENDER} 场景` +
-        `（每句一场景）；出路：按集拆脚本分段渲染（尚未产生配音花费）`,
+      `对白/旁白 ${lineCount} 句超单次渲染上限 ${MAX_SCENES_PER_RENDER} 场景（每句一场景）；出路：按集拆脚本分段渲染（尚未产生配音花费）`,
     );
   }
   const providerId = optStr(raw, "providerId", "script");
@@ -309,100 +168,29 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
   const generationProviderId = optStr(raw, "generationProviderId", "script");
   if (!generationProviderId.ok) return generationProviderId;
   return ok({
-    projectId: projectId.value,
-    title: title.value,
-    seed: seed.value,
+    projectId: projectId.value, title: title.value, seed: seed.value,
     ...(canvas ? { canvas } : {}),
     ...(rights !== undefined ? { rightsRequirement: rights } : {}),
     ...(licenseReq !== undefined ? { licenseRequirement: licenseReq } : {}),
     ...(providerId.value !== undefined ? { providerId: providerId.value } : {}),
     ...(generationProviderId.value !== undefined
-      ? { generationProviderId: generationProviderId.value }
-      : {}),
+      ? { generationProviderId: generationProviderId.value } : {}),
     ...(shared.value.variants ? { variants: shared.value.variants } : {}),
     ...(shared.value.budget ? { budget: shared.value.budget } : {}),
-    characters,
-    episodes,
+    bible: bible.value,
+    ...(Object.keys(characterReferenceFiles).length > 0 ? { characterReferenceFiles } : {}),
+    script: script.value,
   });
-}
-
-function parseShotVisual(
-  raw: unknown,
-  where: string,
-  characterIds: ReadonlySet<string>,
-): Result<ComicShotVisual> {
-  if (raw === undefined) return ok({ kind: "code" });
-  if (!isRecord(raw)) return bad(`${where}.visual 必须是对象`);
-  switch (raw["kind"]) {
-    case "code":
-      return ok({ kind: "code" });
-    case "generation": {
-      const prompt = reqStr(raw, "prompt", `${where}.visual`);
-      if (!prompt.ok) return prompt;
-      if (raw["mediaKind"] !== "image" && raw["mediaKind"] !== "video") {
-        return bad(`${where}.visual.mediaKind 必须是 image|video`);
-      }
-      if (
-        !Array.isArray(raw["characterIds"]) ||
-        !raw["characterIds"].every((c) => typeof c === "string" && c !== "")
-      ) {
-        return bad(`${where}.visual.characterIds 必须是字符串数组`);
-      }
-      for (const id of raw["characterIds"] as string[]) {
-        if (!characterIds.has(id)) {
-          return bad(`${where}.visual 引用未定义角色: ${id}（先在 characters 声明）`);
-        }
-      }
-      if (typeof raw["keyframe"] !== "boolean") {
-        return bad(`${where}.visual.keyframe 必须是布尔（关键帧先批开关）`);
-      }
-      return ok({
-        kind: "generation",
-        prompt: prompt.value,
-        mediaKind: raw["mediaKind"],
-        characterIds: [...(raw["characterIds"] as string[])],
-        keyframe: raw["keyframe"],
-      });
-    }
-    case "file": {
-      const file = reqStr(raw, "file", `${where}.visual`);
-      const source = reqStr(raw, "source", `${where}.visual`);
-      const license = reqStr(raw, "license", `${where}.visual`);
-      if (!file.ok || !source.ok || !license.ok) {
-        return bad(`${where}.visual 必须含 file/source/license（出处即数据，铁律 9）`);
-      }
-      if (raw["mediaKind"] !== "image" && raw["mediaKind"] !== "video") {
-        return bad(`${where}.visual.mediaKind 必须是 image|video`);
-      }
-      if (raw["rights"] !== undefined && !isAssetRights(raw["rights"])) {
-        return bad(`${where}.visual.rights 不合法（须为 commercial-confirmed|unconfirmed|unknown）`);
-      }
-      const generator = optStr(raw, "generator", `${where}.visual`);
-      if (!generator.ok) return generator;
-      const prompt = optStr(raw, "prompt", `${where}.visual`);
-      if (!prompt.ok) return prompt;
-      return ok({
-        kind: "file",
-        file: file.value,
-        mediaKind: raw["mediaKind"],
-        source: source.value,
-        license: license.value,
-        ...(raw["rights"] !== undefined ? { rights: raw["rights"] as AssetRights } : {}),
-        ...(generator.value !== undefined ? { generator: generator.value } : {}),
-        ...(prompt.value !== undefined ? { prompt: prompt.value } : {}),
-      });
-    }
-    default:
-      return bad(`${where}.visual.kind 必须是 generation|file|code`);
-  }
 }
 
 export interface ComicDialogueStats {
   readonly episodes: number;
   readonly acts: number;
+  readonly scenes: number;
   readonly shots: number;
   readonly lines: number;
   readonly generationShots: number;
+  readonly bible: { readonly bibleId: string; readonly version: number; readonly hash: string };
   readonly speakers: readonly {
     readonly id: string;
     readonly name: string;
@@ -412,108 +200,127 @@ export interface ComicDialogueStats {
 }
 
 /**
- * 剧本摊平为生成配方脚本（纯函数）：每句对白一场景（配音主时钟、
- * 说话人字幕），镜头为生成组（同组共享一次履约）；竖屏为缺省画布。
+ * IR 摊平为生成配方场景（纯函数）：每句对白/旁白一场景（配音主时钟、
+ * 说话人字幕），镜头为生成组（shot.id 全剧唯一即组 id）；生成提示词
+ * 由 ShotSpec 编译（运镜/景别/圣经模板合成，subject-first 方言）。
  */
-export function flattenComicDramaScript(script: ComicDramaScript): {
+export function flattenComicDramaScript(script: ComicDramaScript): Result<{
   readonly generated: GeneratedScript;
   readonly dialogue: ComicDialogueStats;
-} {
-  const byId = new Map(script.characters.map((c) => [c.id, c]));
+}> {
+  const byId = new Map(script.bible.characters.map((c) => [c.id, c]));
   const scenes: GeneratedScene[] = [];
   const lineCounts = new Map<string, number>();
   let acts = 0;
-  let shots = 0;
+  let sceneCount = 0;
   let generationShots = 0;
-  for (const episode of script.episodes) {
+  for (const episode of script.script.episodes) {
     for (const act of episode.acts) {
       acts++;
-      for (const shot of act.shots) {
-        shots++;
-        if (shot.visual.kind === "generation") generationShots++;
-        const groupId = `${episode.id}.${act.id}.${shot.id}`;
-        for (const [index, line] of shot.lines.entries()) {
-          const character = byId.get(line.speaker) as ComicCharacter;
-          lineCounts.set(line.speaker, (lineCounts.get(line.speaker) ?? 0) + 1);
-          scenes.push({
-            id: `${groupId}.${index + 1}`,
-            title: shot.title ?? `${episode.title} · ${act.title}`,
-            subtitle: `${character.name}：${line.subtitle ?? line.text}`,
-            narration: line.text,
-            speaker: {
-              id: character.id,
-              name: character.name,
-              voice: character.voice,
-              ...(character.rate ? { rate: character.rate } : {}),
-            },
-            ...(shot.visual.kind === "generation"
-              ? {
-                  generation: {
-                    prompt: shot.visual.prompt,
-                    kind: shot.visual.mediaKind,
-                    characterIds: [...shot.visual.characterIds],
-                    keyframe: shot.visual.keyframe,
-                    groupId,
-                  },
-                }
-              : shot.visual.kind === "file"
-                ? {
-                    visual: {
-                      file: shot.visual.file,
-                      kind: shot.visual.mediaKind,
-                      source: shot.visual.source,
-                      license: shot.visual.license,
-                      ...(shot.visual.rights ? { rights: shot.visual.rights } : {}),
-                      ...(shot.visual.generator ? { generator: shot.visual.generator } : {}),
-                      ...(shot.visual.prompt ? { prompt: shot.visual.prompt } : {}),
-                    },
-                  }
-                : {}),
-          });
-        }
-      }
+      sceneCount += act.scenes.length;
     }
   }
-  return {
+  for (const flat of flattenScript(script.script)) {
+    const { shot } = flat;
+    if (shot.visual.kind === "generation") generationShots++;
+    let compiledPrompt: string | undefined;
+    if (shot.visual.kind === "generation") {
+      const compiled = compileShotPrompt(flat, script.bible, "subject-first");
+      if (!compiled.ok) return compiled;
+      compiledPrompt = compiled.value.prompt;
+    }
+    let index = 0;
+    for (const beat of shot.beats) {
+      if (beat.kind === "action") continue;
+      index++;
+      const speaker = beat.kind === "dialogue" ? byId.get(beat.speaker) : undefined;
+      if (beat.kind === "dialogue" && speaker) {
+        lineCounts.set(speaker.id, (lineCounts.get(speaker.id) ?? 0) + 1);
+      }
+      scenes.push({
+        id: `${shot.id}.${index}`,
+        title: shot.title ?? `${flat.episodeId} · ${flat.sceneId}`,
+        subtitle: speaker
+          ? `${speaker.name}：${beat.subtitle ?? beat.text}`
+          : (beat.subtitle ?? beat.text),
+        narration: beat.text,
+        ...(speaker
+          ? {
+              speaker: {
+                id: speaker.id, name: speaker.name,
+                ...(speaker.voice ? { voice: speaker.voice } : {}),
+                ...(speaker.rate ? { rate: speaker.rate } : {}),
+              },
+            }
+          : {}),
+        ...(shot.visual.kind === "generation"
+          ? {
+              generation: {
+                prompt: compiledPrompt as string,
+                kind: shot.visual.mediaKind,
+                characterIds: shot.cast.map((c) => c.characterId),
+                keyframe: shot.visual.keyframe,
+                groupId: shot.id,
+              },
+            }
+          : shot.visual.kind === "file"
+            ? {
+                visual: {
+                  file: shot.visual.file, kind: shot.visual.mediaKind,
+                  source: shot.visual.source, license: shot.visual.license,
+                  ...(shot.visual.rights ? { rights: shot.visual.rights } : {}),
+                  ...(shot.visual.generator ? { generator: shot.visual.generator } : {}),
+                  ...(shot.visual.prompt ? { prompt: shot.visual.prompt } : {}),
+                },
+              }
+            : {}),
+      });
+    }
+  }
+  const hash = bibleHash(script.bible);
+  return ok({
     generated: {
-      projectId: script.projectId,
-      title: script.title,
-      seed: script.seed,
-      // 漫剧竖屏为缺省规格（多规格经 variants 派生）。
+      projectId: script.projectId, title: script.title, seed: script.seed,
       canvas: script.canvas ?? { width: 720, height: 1280, fpsNum: 30, fpsDen: 1 },
       ...(script.rightsRequirement ? { rightsRequirement: script.rightsRequirement } : {}),
       ...(script.licenseRequirement ? { licenseRequirement: script.licenseRequirement } : {}),
       ...(script.providerId ? { providerId: script.providerId } : {}),
-      ...(script.generationProviderId
-        ? { generationProviderId: script.generationProviderId }
-        : {}),
+      ...(script.generationProviderId ? { generationProviderId: script.generationProviderId } : {}),
       ...(script.variants ? { variants: script.variants } : {}),
       ...(script.budget ? { budget: script.budget } : {}),
-      characters: script.characters.map((c) => ({
-        id: c.id,
-        name: c.name,
-        voice: c.voice,
+      characters: script.bible.characters.map((c) => ({
+        id: c.id, name: c.name,
+        ...(c.voice ? { voice: c.voice } : {}),
         ...(c.rate ? { rate: c.rate } : {}),
-        promptTemplate: c.promptTemplate,
+        // 提示词已由 ShotSpec 编译合成圣经模板；角色意见模板置空防二次
+        // 拼接，负面约束与参考仍经角色意见携带（指纹/权利门同管线）。
+        promptTemplate: "",
         negativePrompt: c.negativePrompt,
-        ...(c.referenceFiles ? { referenceFiles: c.referenceFiles } : {}),
+        ...(script.characterReferenceFiles?.[c.id]
+          ? { referenceFiles: script.characterReferenceFiles[c.id] }
+          : {}),
       })),
       scenes,
+      extraOpinions: {
+        scriptIr: JSON.parse(JSON.stringify(script.script)) as JsonValue,
+        seriesBible: { bibleId: script.bible.id, version: script.bible.version, hash },
+      },
     },
     dialogue: {
-      episodes: script.episodes.length,
-      acts,
-      shots,
+      episodes: script.script.episodes.length,
+      acts, scenes: sceneCount,
+      shots: flattenScript(script.script).length,
       lines: scenes.length,
       generationShots,
-      speakers: script.characters.map((c) => ({
-        id: c.id,
-        name: c.name,
-        voice: c.voice,
-        lines: lineCounts.get(c.id) ?? 0,
-      })),
+      bible: { bibleId: script.bible.id, version: script.bible.version, hash },
+      speakers: script.bible.characters
+        .filter((c) => c.voice)
+        .map((c) => ({
+          id: c.id, name: c.name, voice: c.voice as string,
+          lines: lineCounts.get(c.id) ?? 0,
+        })),
     },
-  };
+  });
 }
 
 export interface ComicDramaReport {
@@ -528,12 +335,15 @@ export async function runComicDramaRecipe(
   ports: GeneratedPorts,
   options: RunGeneratedOptions = {},
 ): Promise<Result<ComicDramaReport>> {
-  const { generated, dialogue } = flattenComicDramaScript(script);
-  const result = await runGeneratedRecipe(store, bus, generated, ports, {
+  const put = await store.putBible(script.bible);
+  if (!put.ok) return put;
+  const flattened = flattenComicDramaScript(script);
+  if (!flattened.ok) return flattened;
+  const result = await runGeneratedRecipe(store, bus, flattened.value.generated, ports, {
     outputName: "comic-drama.mp4",
     ...options,
   });
-  return result.ok ? ok({ dialogue, result: result.value }) : result;
+  return result.ok ? ok({ dialogue: flattened.value.dialogue, result: result.value }) : result;
 }
 
 export async function runComicDramaFromFile(

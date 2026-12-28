@@ -27,6 +27,13 @@ import {
   parseProposal,
   parseFulfillmentRecord,
   type FulfillmentRecord,
+  bibleHash,
+  parseContinuityCheck,
+  parseSeriesBible,
+  parseTakeSet,
+  type ContinuityCheck,
+  type SeriesBible,
+  type TakeSet,
 } from "@aircreach/air-reel-domain";
 import { DEFAULT_LOCK_TIMEOUT_MS, withProjectWriteLock } from "./lock.js";
 
@@ -184,6 +191,8 @@ export class FileStore {
       await writeAtomic(join(dir, "idempotency.json"), "[]");
       await writeAtomic(join(dir, "jobs.json"), "[]");
       await writeAtomic(join(dir, "fulfillments.json"), "[]");
+      await writeAtomic(join(dir, "takes.json"), "[]");
+      await writeAtomic(join(dir, "continuity.json"), "[]");
       await writeAtomic(join(dir, "ledger.jsonl"), "");
       // meta 最后落盘作提交标记：中途崩溃的半成品目录可重新初始化。
       await writeAtomic(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
@@ -406,6 +415,98 @@ export class FileStore {
       await writeAtomic(
         join(this.projectDir(id), "fulfillments.json"),
         JSON.stringify(records, null, 2),
+      );
+      return ok(undefined);
+    } catch (e) {
+      return ioErr(e);
+    }
+  }
+
+  /** 系列圣经注册表（跨项目，docs/10）：root/bibles.json 全版本保留。 */
+  async readBibles(): Promise<Result<readonly SeriesBible[]>> {
+    try {
+      const raw: unknown = JSON.parse(await readFile(join(this.root, "bibles.json"), "utf8"));
+      if (!Array.isArray(raw)) return err({ kind: "validation", message: "bibles.json 必须是数组" });
+      const out: SeriesBible[] = [];
+      for (const item of raw) {
+        const parsed = parseSeriesBible(item);
+        if (!parsed.ok) return parsed;
+        out.push(parsed.value);
+      }
+      return ok(out);
+    } catch (e) {
+      // 注册表不存在 = 尚无圣经（空注册表是合法初始态，非旧数据兼容）。
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return ok([]);
+      return ioErr(e);
+    }
+  }
+  /**
+   * 登记圣经版本：同 id 同 version 同内容幂等返回；同 version 异内容
+   * 冲突（版本身份不可偷换）；新 version 必须大于既有最大版。
+   */
+  async putBible(bible: SeriesBible): Promise<Result<{ bible: SeriesBible; created: boolean }>> {
+    const existing = await this.readBibles();
+    if (!existing.ok) return existing;
+    const sameId = existing.value.filter((b) => b.id === bible.id);
+    const sameVersion = sameId.find((b) => b.version === bible.version);
+    if (sameVersion) {
+      return bibleHash(sameVersion) === bibleHash(bible)
+        ? ok({ bible: sameVersion, created: false })
+        : err({ kind: "conflict", message: `圣经 ${bible.id} v${bible.version} 已登记不同内容（版本不可偷换，递增 version）` });
+    }
+    const maxVersion = Math.max(0, ...sameId.map((b) => b.version));
+    if (bible.version < maxVersion) {
+      return err({ kind: "conflict", message: `圣经 ${bible.id} 已有 v${maxVersion}，新版 version 必须递增（得到 v${bible.version}）` });
+    }
+    try {
+      await mkdir(this.root, { recursive: true });
+      await writeAtomic(
+        join(this.root, "bibles.json"),
+        JSON.stringify([...existing.value, bible], null, 2),
+      );
+      return ok({ bible, created: true });
+    } catch (e) {
+      return ioErr(e);
+    }
+  }
+  async readTakeSets(id: ProjectId): Promise<Result<readonly TakeSet[]>> {
+    const raw = await this.readJsonArray(id, "takes.json");
+    if (!raw.ok) return raw;
+    const out: TakeSet[] = [];
+    for (const item of raw.value) {
+      const parsed = parseTakeSet(item);
+      if (!parsed.ok) return parsed;
+      out.push(parsed.value);
+    }
+    return ok(out);
+  }
+  async writeTakeSets(id: ProjectId, sets: readonly TakeSet[]): Promise<Result<void>> {
+    try {
+      await writeAtomic(join(this.projectDir(id), "takes.json"), JSON.stringify(sets, null, 2));
+      return ok(undefined);
+    } catch (e) {
+      return ioErr(e);
+    }
+  }
+  async readContinuityChecks(id: ProjectId): Promise<Result<readonly ContinuityCheck[]>> {
+    const raw = await this.readJsonArray(id, "continuity.json");
+    if (!raw.ok) return raw;
+    const out: ContinuityCheck[] = [];
+    for (const item of raw.value) {
+      const parsed = parseContinuityCheck(item);
+      if (!parsed.ok) return parsed;
+      out.push(parsed.value);
+    }
+    return ok(out);
+  }
+  async writeContinuityChecks(
+    id: ProjectId,
+    checks: readonly ContinuityCheck[],
+  ): Promise<Result<void>> {
+    try {
+      await writeAtomic(
+        join(this.projectDir(id), "continuity.json"),
+        JSON.stringify(checks, null, 2),
       );
       return ok(undefined);
     } catch (e) {

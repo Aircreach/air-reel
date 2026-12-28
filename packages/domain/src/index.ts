@@ -6,3 +6,6 @@ export * from "./projection.js";
 export * from "./variant.js";
 export * from "./ledger.js";
 export * from "./generation.js";
+export * from "./bible.js";
+export * from "./script-ir.js";
+export * from "./takes.js";

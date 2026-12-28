@@ -1,0 +1,711 @@
+// script-ir：剧本 IR + 镜头规格 + 锚点图 + 提示词编译（docs/10.3-2/3/4，
+// ADR-018）。集→幕→场（连续性单位）→镜（生成/审批最小单位）→节拍。
+// 领域零 IO 纯函数；跨边界解析拒绝非法结构并指出位置。
+// 【炫技标注】判别联合（节拍/画面来源/锚点来源/连续性边）消灭布尔
+// 旗标拼凑的非法组合；锚点边校验把社区 morph 误用（跨场景首尾帧）
+// 从"提示词自觉"降为解析期拒绝；运镜结构化 + 方言编译消灭换通道
+// 重写提示词的漂移类别。
+import {
+  err,
+  isIdString,
+  ok,
+  parseAssetHash,
+  type AssetHash,
+  type Result,
+} from "@aircreach/air-reel-core";
+import type { AssetRights } from "./asset.js";
+import { isAssetRights } from "./asset.js";
+import {
+  bibleChangedEntries,
+  type BibleEntryKey,
+  type SeriesBible,
+} from "./bible.js";
+
+export type Framing =
+  | "extreme-wide" | "wide" | "medium-wide" | "medium" | "medium-close-up"
+  | "close-up" | "extreme-close-up";
+export type CameraAngle = "eye-level" | "low" | "high" | "overhead" | "dutch";
+export type CameraMove =
+  | "static" | "push-in" | "pull-out" | "pan" | "tilt" | "track" | "crane"
+  | "orbit" | "handheld";
+export interface CameraSpec {
+  readonly move: CameraMove;
+  readonly speed: "slow" | "normal" | "fast";
+  /** 幅度千分比 0..1000（static 必须 0，非法组合解析期拒绝）。 */
+  readonly amplitudePermille: number;
+  readonly direction?: "left" | "right" | "up" | "down";
+}
+export interface CastEntry {
+  readonly characterId: string;
+  readonly outfitId?: string;
+  /** 站位/姿态描述（blocking）：画面内位置与朝向。 */
+  readonly blocking?: string;
+}
+export type AnchorRole = "first" | "middle" | "last";
+export type AnchorSource =
+  | { readonly kind: "asset"; readonly assetHash: AssetHash }
+  /** 上一镜尾帧接续：必须与 continuity=tail-head 边一致出现。 */
+  | { readonly kind: "previous-tail" }
+  /** 已有视频接续生成：源视频素材 + 锚定时刻（抽帧在平台动作层）。 */
+  | { readonly kind: "source-video"; readonly assetHash: AssetHash; readonly atTicks: number }
+  /** 续集锚定：上集尾帧素材，只许全剧首镜。 */
+  | { readonly kind: "prior-episode-tail"; readonly assetHash: AssetHash };
+export interface ShotAnchor {
+  readonly role: AnchorRole;
+  readonly source: AnchorSource;
+}
+/** 镜头间连续性边（与上一镜的关系；首镜无边）。 */
+export type ContinuityEdge = "tail-head" | "same-scene" | "cut" | "jump-cut";
+export type ShotVisual =
+  | {
+      readonly kind: "generation";
+      readonly prompt: string;
+      readonly mediaKind: "image" | "video";
+      readonly keyframe: boolean;
+    }
+  | {
+      readonly kind: "file";
+      readonly file: string;
+      readonly mediaKind: "image" | "video";
+      readonly source: string;
+      readonly license: string;
+      readonly rights?: AssetRights;
+      readonly generator?: string;
+      readonly prompt?: string;
+    }
+  | { readonly kind: "code" };
+export type Beat =
+  | { readonly kind: "dialogue"; readonly speaker: string; readonly text: string; readonly subtitle?: string }
+  | { readonly kind: "narration"; readonly text: string; readonly subtitle?: string }
+  | { readonly kind: "action"; readonly text: string };
+export interface ShotSpec {
+  readonly id: string;
+  readonly title?: string;
+  readonly framing: Framing;
+  readonly angle: CameraAngle;
+  readonly camera: CameraSpec;
+  /** 动作描述（画面里发生什么；与对白节拍分开）。 */
+  readonly action: string;
+  readonly targetDurationTicks?: number;
+  readonly cast: readonly CastEntry[];
+  readonly propIds: readonly string[];
+  readonly visual: ShotVisual;
+  readonly anchors: readonly ShotAnchor[];
+  /** 与上一镜的连续性边；全剧首镜必须缺省，其余必填。 */
+  readonly continuity?: ContinuityEdge;
+  readonly beats: readonly Beat[];
+}
+export interface ScriptScene {
+  readonly id: string;
+  readonly title: string;
+  /** 圣经场景 id（连续性单位）；无圣经场景时可缺省。 */
+  readonly locationId?: string;
+  readonly shots: readonly ShotSpec[];
+}
+export interface ScriptAct {
+  readonly id: string;
+  readonly title: string;
+  readonly scenes: readonly ScriptScene[];
+}
+export interface ScriptEpisode {
+  readonly id: string;
+  readonly title: string;
+  readonly acts: readonly ScriptAct[];
+}
+export interface ScriptIr {
+  readonly episodes: readonly ScriptEpisode[];
+}
+/** 摊平镜头（带所属场/幕/集与全局序）：失效/锚点/编译的统一遍历口径。 */
+export interface FlatShot {
+  readonly episodeId: string;
+  readonly actId: string;
+  readonly sceneId: string;
+  readonly locationId?: string;
+  readonly index: number;
+  readonly shot: ShotSpec;
+}
+export function flattenScript(script: ScriptIr): readonly FlatShot[] {
+  const out: FlatShot[] = [];
+  for (const ep of script.episodes)
+    for (const act of ep.acts)
+      for (const scene of act.scenes)
+        for (const shot of scene.shots)
+          out.push({
+            episodeId: ep.id, actId: act.id, sceneId: scene.id,
+            ...(scene.locationId !== undefined ? { locationId: scene.locationId } : {}),
+            index: out.length, shot,
+          });
+  return out;
+}
+/** 镜头引用的圣经条目键（失效范围判定输入）。 */
+export function shotBibleEntries(flat: FlatShot): readonly BibleEntryKey[] {
+  const keys = new Set<BibleEntryKey>(["style"]);
+  if (flat.locationId) keys.add(`location:${flat.locationId}`);
+  for (const cast of flat.shot.cast) {
+    keys.add(`character:${cast.characterId}`);
+    if (cast.outfitId) keys.add(`outfit:${cast.characterId}/${cast.outfitId}`);
+  }
+  for (const beat of flat.shot.beats) {
+    if (beat.kind === "dialogue") keys.add(`voice:${beat.speaker}`);
+  }
+  for (const propId of flat.shot.propIds) keys.add(`prop:${propId}`);
+  return [...keys];
+}
+/**
+ * 圣经改版失效范围：引用了指纹变化条目的镜头 id（画面面与音色面分开
+ * 报告——改音色只失效配音不失效画面）。
+ */
+export function bibleInvalidation(
+  script: ScriptIr,
+  before: SeriesBible,
+  after: SeriesBible,
+): { readonly changedEntries: readonly BibleEntryKey[]; readonly visualShots: readonly string[]; readonly narrationShots: readonly string[] } {
+  const changed = bibleChangedEntries(before, after);
+  const changedSet = new Set(changed);
+  const visualShots: string[] = [];
+  const narrationShots: string[] = [];
+  for (const flat of flattenScript(script)) {
+    const entries = shotBibleEntries(flat);
+    if (entries.some((e) => changedSet.has(e) && !e.startsWith("voice:"))) {
+      visualShots.push(flat.shot.id);
+    }
+    if (entries.some((e) => changedSet.has(e) && e.startsWith("voice:"))) {
+      narrationShots.push(flat.shot.id);
+    }
+  }
+  return { changedEntries: changed, visualShots, narrationShots };
+}
+/**
+ * 换选/重抽失效范围：该镜 + 经 tail-head 边（传递）依赖它的下游镜。
+ * cut/same-scene 不传播——切镜后画面独立，失效不越过剪辑点。
+ */
+export function continuityDependents(
+  script: ScriptIr,
+  shotId: string,
+): Result<readonly string[]> {
+  const flat = flattenScript(script);
+  const start = flat.findIndex((f) => f.shot.id === shotId);
+  if (start < 0) return err({ kind: "not-found", message: `镜头不存在: ${shotId}` });
+  const out = [shotId];
+  for (let i = start + 1; i < flat.length; i++) {
+    if ((flat[i] as FlatShot).shot.continuity === "tail-head") {
+      out.push((flat[i] as FlatShot).shot.id);
+    } else break;
+  }
+  return ok(out);
+}
+
+// ---- 提示词编译（纯函数，方言可扩展）----
+export type PromptDialect = "camera-first" | "subject-first";
+export interface CompiledShotPrompt {
+  readonly prompt: string;
+  readonly negativePrompt: string;
+  readonly referenceAssets: readonly AssetHash[];
+  readonly dialect: PromptDialect;
+}
+const FRAMING_ZH: Readonly<Record<Framing, string>> = {
+  "extreme-wide": "大远景", wide: "远景", "medium-wide": "中远景",
+  medium: "中景", "medium-close-up": "中近景", "close-up": "特写",
+  "extreme-close-up": "大特写",
+};
+const ANGLE_ZH: Readonly<Record<CameraAngle, string>> = {
+  "eye-level": "平视机位", low: "低角度机位", high: "高角度机位",
+  overhead: "俯拍机位", dutch: "倾斜机位",
+};
+const MOVE_ZH: Readonly<Record<CameraMove, string>> = {
+  static: "固定镜头", "push-in": "缓慢推近", "pull-out": "缓慢拉远",
+  pan: "横摇", tilt: "纵摇", track: "跟随移动", crane: "升降镜头",
+  orbit: "环绕镜头", handheld: "手持镜头",
+};
+const SPEED_ZH = { slow: "慢速", normal: "匀速", fast: "快速" } as const;
+const DIRECTION_ZH = { left: "向左", right: "向右", up: "向上", down: "向下" } as const;
+
+const applyTemplate = (template: string, prompt: string): string =>
+  template === ""
+    ? prompt
+    : template.includes("{prompt}")
+      ? template.replaceAll("{prompt}", prompt)
+      : `${template} ${prompt}`.trim();
+
+/**
+ * 镜头规格 → 通道提示词。圣经角色/换装/场景/道具/风格模板合成；
+ * camera-first 方言机位运镜前置（Veo 类口径），subject-first 主体
+ * 动作前置（Kling 类口径）——同一 ShotSpec 两方言，运镜不重写。
+ * 非 generation 画面镜头拒绝编译（代码/文件镜头无提示词）。
+ */
+export function compileShotPrompt(
+  flat: FlatShot,
+  bible: SeriesBible,
+  dialect: PromptDialect,
+): Result<CompiledShotPrompt> {
+  const { shot } = flat;
+  if (shot.visual.kind !== "generation") {
+    return err({ kind: "validation", message: `镜头 ${shot.id} 画面 kind=${shot.visual.kind}，无生成提示词可编译` });
+  }
+  const byCharacter = new Map(bible.characters.map((c) => [c.id, c]));
+  let subject = shot.visual.prompt;
+  const negatives: string[] = [];
+  const refs: AssetHash[] = [];
+  for (const cast of shot.cast) {
+    const character = byCharacter.get(cast.characterId);
+    if (!character) {
+      return err({ kind: "not-found", message: `角色不存在: ${cast.characterId}（镜头 ${shot.id} 出镜）` });
+    }
+    subject = applyTemplate(character.promptTemplate, subject);
+    if (cast.outfitId) {
+      const outfit = character.outfits.find((o) => o.id === cast.outfitId);
+      if (!outfit) {
+        return err({ kind: "not-found", message: `换装不存在: ${cast.characterId}/${cast.outfitId}（镜头 ${shot.id}）` });
+      }
+      subject = applyTemplate(outfit.promptTemplate, subject);
+      refs.push(...outfit.referenceAssets);
+    }
+    if (cast.blocking) subject = `${subject}，${character.name}${cast.blocking}`;
+    if (character.negativePrompt) negatives.push(character.negativePrompt);
+    refs.push(...character.referenceAssets);
+  }
+  if (flat.locationId) {
+    const location = bible.locations.find((l) => l.id === flat.locationId);
+    if (!location) {
+      return err({ kind: "not-found", message: `场景不存在: ${flat.locationId}（镜头 ${shot.id}）` });
+    }
+    subject = applyTemplate(location.promptTemplate, subject);
+    if (location.negativePrompt) negatives.push(location.negativePrompt);
+    refs.push(...location.referenceAssets);
+  }
+  for (const propId of shot.propIds) {
+    const prop = bible.props.find((p) => p.id === propId);
+    if (!prop) return err({ kind: "not-found", message: `道具不存在: ${propId}（镜头 ${shot.id}）` });
+    subject = applyTemplate(prop.promptTemplate, subject);
+    refs.push(...prop.referenceAssets);
+  }
+  if (shot.action) subject = `${subject}。${shot.action}`;
+  subject = applyTemplate(bible.style.prompt, subject);
+  if (bible.style.negativePrompt) negatives.push(bible.style.negativePrompt);
+  refs.push(...bible.style.referenceAssets);
+
+  const cameraText = [
+    FRAMING_ZH[shot.framing],
+    ANGLE_ZH[shot.angle],
+    shot.camera.move === "static"
+      ? MOVE_ZH.static
+      : `${SPEED_ZH[shot.camera.speed]}${MOVE_ZH[shot.camera.move]}` +
+        (shot.camera.direction ? DIRECTION_ZH[shot.camera.direction] : "") +
+        `（幅度 ${shot.camera.amplitudePermille}‰）`,
+  ].join("，");
+  const prompt = dialect === "camera-first"
+    ? `${cameraText}。${subject}`
+    : `${subject}。${cameraText}`;
+  return ok({
+    prompt,
+    negativePrompt: [...new Set(negatives)].join("，"),
+    referenceAssets: [...new Set(refs)],
+    dialect,
+  });
+}
+
+// ---- 跨边界解析 ----
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const bad = (message: string): Result<never> => err({ kind: "validation", message });
+const reqStr = (r: Record<string, unknown>, key: string, where: string): Result<string> =>
+  typeof r[key] === "string" && r[key] !== ""
+    ? ok(r[key] as string)
+    : bad(`${where}.${key} 必须是非空字符串`);
+const optStr = (r: Record<string, unknown>, key: string, where: string): Result<string | undefined> =>
+  r[key] === undefined
+    ? ok(undefined)
+    : typeof r[key] === "string" && r[key] !== ""
+      ? ok(r[key] as string)
+      : bad(`${where}.${key} 必须是非空字符串`);
+const oneOf = <T extends string>(
+  value: unknown, allowed: readonly T[], where: string,
+): Result<T> =>
+  typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? ok(value as T)
+    : bad(`${where} 必须是 ${allowed.join("|")}，得到 ${String(value)}`);
+
+const FRAMINGS: readonly Framing[] = [
+  "extreme-wide", "wide", "medium-wide", "medium", "medium-close-up",
+  "close-up", "extreme-close-up",
+];
+const ANGLES: readonly CameraAngle[] = ["eye-level", "low", "high", "overhead", "dutch"];
+const MOVES: readonly CameraMove[] = [
+  "static", "push-in", "pull-out", "pan", "tilt", "track", "crane", "orbit", "handheld",
+];
+
+function parseCamera(raw: unknown, where: string): Result<CameraSpec> {
+  if (raw === undefined) return ok({ move: "static", speed: "normal", amplitudePermille: 0 });
+  if (!isRecord(raw)) return bad(`${where}.camera 必须是对象`);
+  const move = oneOf(raw["move"], MOVES, `${where}.camera.move`);
+  if (!move.ok) return move;
+  const speed = raw["speed"] === undefined
+    ? ok("normal" as const)
+    : oneOf(raw["speed"], ["slow", "normal", "fast"] as const, `${where}.camera.speed`);
+  if (!speed.ok) return speed;
+  const amplitude = raw["amplitudePermille"] === undefined ? 500 : raw["amplitudePermille"];
+  if (typeof amplitude !== "number" || !Number.isInteger(amplitude) || amplitude < 0 || amplitude > 1000) {
+    return bad(`${where}.camera.amplitudePermille 必须是 0..1000 整数`);
+  }
+  if (move.value === "static" && amplitude !== 0) {
+    return bad(`${where}.camera 固定镜头幅度必须为 0（非法组合）`);
+  }
+  if (move.value !== "static" && amplitude === 0) {
+    return bad(`${where}.camera 运镜 ${move.value} 幅度不得为 0（静止请用 static）`);
+  }
+  const direction = raw["direction"] === undefined
+    ? ok(undefined)
+    : oneOf(raw["direction"], ["left", "right", "up", "down"] as const, `${where}.camera.direction`);
+  if (!direction.ok) return direction;
+  return ok({
+    move: move.value, speed: speed.value, amplitudePermille: amplitude,
+    ...(direction.value !== undefined ? { direction: direction.value } : {}),
+  });
+}
+
+function parseAnchor(raw: unknown, where: string): Result<ShotAnchor> {
+  if (!isRecord(raw)) return bad(`${where} 必须是对象`);
+  const role = oneOf(raw["role"], ["first", "middle", "last"] as const, `${where}.role`);
+  if (!role.ok) return role;
+  if (!isRecord(raw["source"])) return bad(`${where}.source 必须是对象`);
+  const s = raw["source"];
+  switch (s["kind"]) {
+    case "asset": {
+      const hash = parseAssetHash(s["assetHash"]);
+      return hash.ok
+        ? ok({ role: role.value, source: { kind: "asset", assetHash: hash.value } })
+        : bad(`${where}.source.assetHash 非法`);
+    }
+    case "previous-tail":
+      if (role.value !== "first") return bad(`${where} previous-tail 锚点只能是首帧（role=first）`);
+      return ok({ role: role.value, source: { kind: "previous-tail" } });
+    case "source-video": {
+      const hash = parseAssetHash(s["assetHash"]);
+      if (!hash.ok) return bad(`${where}.source.assetHash 非法`);
+      if (typeof s["atTicks"] !== "number" || !Number.isInteger(s["atTicks"]) || s["atTicks"] < 0) {
+        return bad(`${where}.source.atTicks 必须是非负整数 tick`);
+      }
+      return ok({ role: role.value, source: { kind: "source-video", assetHash: hash.value, atTicks: s["atTicks"] } });
+    }
+    case "prior-episode-tail": {
+      const hash = parseAssetHash(s["assetHash"]);
+      if (!hash.ok) return bad(`${where}.source.assetHash 非法`);
+      if (role.value !== "first") return bad(`${where} prior-episode-tail 锚点只能是首帧`);
+      return ok({ role: role.value, source: { kind: "prior-episode-tail", assetHash: hash.value } });
+    }
+    default:
+      return bad(`${where}.source.kind 必须是 asset|previous-tail|source-video|prior-episode-tail`);
+  }
+}
+
+function parseShotVisual(raw: unknown, where: string): Result<ShotVisual> {
+  if (raw === undefined) return ok({ kind: "code" });
+  if (!isRecord(raw)) return bad(`${where}.visual 必须是对象`);
+  switch (raw["kind"]) {
+    case "code":
+      return ok({ kind: "code" });
+    case "generation": {
+      const prompt = reqStr(raw, "prompt", `${where}.visual`);
+      if (!prompt.ok) return prompt;
+      const mediaKind = oneOf(raw["mediaKind"], ["image", "video"] as const, `${where}.visual.mediaKind`);
+      if (!mediaKind.ok) return mediaKind;
+      if (typeof raw["keyframe"] !== "boolean") {
+        return bad(`${where}.visual.keyframe 必须是布尔（关键帧先批开关）`);
+      }
+      return ok({ kind: "generation", prompt: prompt.value, mediaKind: mediaKind.value, keyframe: raw["keyframe"] });
+    }
+    case "file": {
+      const file = reqStr(raw, "file", `${where}.visual`);
+      const source = reqStr(raw, "source", `${where}.visual`);
+      const license = reqStr(raw, "license", `${where}.visual`);
+      if (!file.ok || !source.ok || !license.ok) {
+        return bad(`${where}.visual 必须含 file/source/license（出处即数据，铁律 9）`);
+      }
+      const mediaKind = oneOf(raw["mediaKind"], ["image", "video"] as const, `${where}.visual.mediaKind`);
+      if (!mediaKind.ok) return mediaKind;
+      if (raw["rights"] !== undefined && !isAssetRights(raw["rights"])) {
+        return bad(`${where}.visual.rights 不合法`);
+      }
+      const generator = optStr(raw, "generator", `${where}.visual`);
+      if (!generator.ok) return generator;
+      const prompt = optStr(raw, "prompt", `${where}.visual`);
+      if (!prompt.ok) return prompt;
+      return ok({
+        kind: "file", file: file.value, mediaKind: mediaKind.value,
+        source: source.value, license: license.value,
+        ...(raw["rights"] !== undefined ? { rights: raw["rights"] as AssetRights } : {}),
+        ...(generator.value !== undefined ? { generator: generator.value } : {}),
+        ...(prompt.value !== undefined ? { prompt: prompt.value } : {}),
+      });
+    }
+    default:
+      return bad(`${where}.visual.kind 必须是 generation|file|code`);
+  }
+}
+
+/**
+ * IR 跨边界解析 + 圣经引用校验（bible 给定时）：未定义角色/场景/道具/
+ * 换装、重复 id、空结构、锚点边非法、跨场景首尾帧 morph 误用，
+ * 全部解析期拒绝并指出位置。bible 缺省时只验结构与锚点边。
+ */
+export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptIr> {
+  if (!isRecord(raw)) return bad("script 必须是对象");
+  if (!Array.isArray(raw["episodes"]) || raw["episodes"].length === 0) {
+    return bad("script.episodes 必须是非空数组（集/幕/场/镜/节拍）");
+  }
+  const characterIds = new Set(bible?.characters.map((c) => c.id) ?? []);
+  const locationIds = new Set(bible?.locations.map((l) => l.id) ?? []);
+  const propIds = new Set(bible?.props.map((p) => p.id) ?? []);
+  const outfitsOf = new Map(
+    (bible?.characters ?? []).map((c) => [c.id, new Set(c.outfits.map((o) => o.id))]),
+  );
+  const episodes: ScriptEpisode[] = [];
+  const seenEpisode = new Set<string>();
+  const seenShot = new Set<string>();
+  // 锚点边跨镜校验需要全局序：先收集后统一验。
+  const flat: { shot: ShotSpec; locationId?: string; where: string }[] = [];
+
+  for (const [ei, epRaw] of raw["episodes"].entries()) {
+    const epWhere = `episodes[${ei}]`;
+    if (!isRecord(epRaw)) return bad(`${epWhere} 必须是对象`);
+    const epId = reqStr(epRaw, "id", epWhere);
+    if (!epId.ok) return epId;
+    if (!isIdString(epId.value)) return bad(`${epWhere}.id 不合法（ID 规则）`);
+    if (seenEpisode.has(epId.value)) return bad(`集 id 重复: ${epId.value}`);
+    seenEpisode.add(epId.value);
+    const epTitle = reqStr(epRaw, "title", epWhere);
+    if (!epTitle.ok) return epTitle;
+    if (!Array.isArray(epRaw["acts"]) || epRaw["acts"].length === 0) {
+      return bad(`${epWhere}.acts 必须是非空数组`);
+    }
+    const acts: ScriptAct[] = [];
+    const seenAct = new Set<string>();
+    for (const [ai, actRaw] of epRaw["acts"].entries()) {
+      const actWhere = `${epWhere}.acts[${ai}]`;
+      if (!isRecord(actRaw)) return bad(`${actWhere} 必须是对象`);
+      const actId = reqStr(actRaw, "id", actWhere);
+      if (!actId.ok) return actId;
+      if (!isIdString(actId.value)) return bad(`${actWhere}.id 不合法（ID 规则）`);
+      if (seenAct.has(actId.value)) return bad(`幕 id 重复（集 ${epId.value}）: ${actId.value}`);
+      seenAct.add(actId.value);
+      const actTitle = reqStr(actRaw, "title", actWhere);
+      if (!actTitle.ok) return actTitle;
+      if (!Array.isArray(actRaw["scenes"]) || actRaw["scenes"].length === 0) {
+        return bad(`${actWhere}.scenes 必须是非空数组（场是连续性单位）`);
+      }
+      const scenes: ScriptScene[] = [];
+      const seenScene = new Set<string>();
+      for (const [ci, sceneRaw] of actRaw["scenes"].entries()) {
+        const sceneWhere = `${actWhere}.scenes[${ci}]`;
+        if (!isRecord(sceneRaw)) return bad(`${sceneWhere} 必须是对象`);
+        const sceneId = reqStr(sceneRaw, "id", sceneWhere);
+        if (!sceneId.ok) return sceneId;
+        if (!isIdString(sceneId.value)) return bad(`${sceneWhere}.id 不合法（ID 规则）`);
+        if (seenScene.has(sceneId.value)) return bad(`场 id 重复（${epId.value}/${actId.value}）: ${sceneId.value}`);
+        seenScene.add(sceneId.value);
+        const sceneTitle = reqStr(sceneRaw, "title", sceneWhere);
+        if (!sceneTitle.ok) return sceneTitle;
+        const locationId = optStr(sceneRaw, "locationId", sceneWhere);
+        if (!locationId.ok) return locationId;
+        if (bible && locationId.value !== undefined && !locationIds.has(locationId.value)) {
+          return bad(`${sceneWhere} 引用未定义圣经场景: ${locationId.value}`);
+        }
+        if (!Array.isArray(sceneRaw["shots"]) || sceneRaw["shots"].length === 0) {
+          return bad(`${sceneWhere}.shots 必须是非空数组`);
+        }
+        const shots: ShotSpec[] = [];
+        for (const [si, shotRaw] of sceneRaw["shots"].entries()) {
+          const where = `${sceneWhere}.shots[${si}]`;
+          if (!isRecord(shotRaw)) return bad(`${where} 必须是对象`);
+          const shotId = reqStr(shotRaw, "id", where);
+          if (!shotId.ok) return shotId;
+          if (!isIdString(shotId.value)) return bad(`${where}.id 不合法（ID 规则）`);
+          if (seenShot.has(shotId.value)) return bad(`镜头 id 全剧重复: ${shotId.value}`);
+          seenShot.add(shotId.value);
+          const title = optStr(shotRaw, "title", where);
+          if (!title.ok) return title;
+          const framing = shotRaw["framing"] === undefined
+            ? ok("medium" as Framing)
+            : oneOf(shotRaw["framing"], FRAMINGS, `${where}.framing`);
+          if (!framing.ok) return framing;
+          const angle = shotRaw["angle"] === undefined
+            ? ok("eye-level" as CameraAngle)
+            : oneOf(shotRaw["angle"], ANGLES, `${where}.angle`);
+          if (!angle.ok) return angle;
+          const camera = parseCamera(shotRaw["camera"], where);
+          if (!camera.ok) return camera;
+          const action = shotRaw["action"] === undefined || shotRaw["action"] === ""
+            ? ok("")
+            : typeof shotRaw["action"] === "string"
+              ? ok(shotRaw["action"])
+              : bad(`${where}.action 必须是字符串`);
+          if (!action.ok) return action;
+          let targetDurationTicks: number | undefined;
+          if (shotRaw["targetDurationTicks"] !== undefined) {
+            const v = shotRaw["targetDurationTicks"];
+            if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+              return bad(`${where}.targetDurationTicks 必须是正整数 tick`);
+            }
+            targetDurationTicks = v;
+          }
+          const cast: CastEntry[] = [];
+          if (shotRaw["cast"] !== undefined) {
+            if (!Array.isArray(shotRaw["cast"])) return bad(`${where}.cast 必须是数组`);
+            for (const [ki, castRaw] of shotRaw["cast"].entries()) {
+              const kWhere = `${where}.cast[${ki}]`;
+              if (!isRecord(castRaw)) return bad(`${kWhere} 必须是对象`);
+              const characterId = reqStr(castRaw, "characterId", kWhere);
+              if (!characterId.ok) return characterId;
+              if (bible && !characterIds.has(characterId.value)) {
+                return bad(`${kWhere} 引用未定义角色: ${characterId.value}`);
+              }
+              const outfitId = optStr(castRaw, "outfitId", kWhere);
+              if (!outfitId.ok) return outfitId;
+              if (bible && outfitId.value !== undefined &&
+                  !(outfitsOf.get(characterId.value)?.has(outfitId.value) ?? false)) {
+                return bad(`${kWhere} 引用未定义换装: ${characterId.value}/${outfitId.value}`);
+              }
+              const blocking = optStr(castRaw, "blocking", kWhere);
+              if (!blocking.ok) return blocking;
+              cast.push({
+                characterId: characterId.value,
+                ...(outfitId.value !== undefined ? { outfitId: outfitId.value } : {}),
+                ...(blocking.value !== undefined ? { blocking: blocking.value } : {}),
+              });
+            }
+          }
+          const shotPropIds: string[] = [];
+          if (shotRaw["propIds"] !== undefined) {
+            if (!Array.isArray(shotRaw["propIds"]) ||
+                !shotRaw["propIds"].every((p) => typeof p === "string" && p !== "")) {
+              return bad(`${where}.propIds 必须是字符串数组`);
+            }
+            for (const propId of shotRaw["propIds"] as string[]) {
+              if (bible && !propIds.has(propId)) {
+                return bad(`${where} 引用未定义道具: ${propId}`);
+              }
+              shotPropIds.push(propId);
+            }
+          }
+          const visual = parseShotVisual(shotRaw["visual"], where);
+          if (!visual.ok) return visual;
+          const anchors: ShotAnchor[] = [];
+          if (shotRaw["anchors"] !== undefined) {
+            if (!Array.isArray(shotRaw["anchors"])) return bad(`${where}.anchors 必须是数组`);
+            for (const [ni, anchorRaw] of shotRaw["anchors"].entries()) {
+              const anchor = parseAnchor(anchorRaw, `${where}.anchors[${ni}]`);
+              if (!anchor.ok) return anchor;
+              anchors.push(anchor.value);
+            }
+            const roles = anchors.map((a) => a.role);
+            if (new Set(roles).size !== roles.length) {
+              return bad(`${where}.anchors 同 role 重复（首/中间/尾各至多一锚）`);
+            }
+          }
+          const continuity = shotRaw["continuity"] === undefined
+            ? ok(undefined)
+            : oneOf(shotRaw["continuity"], ["tail-head", "same-scene", "cut", "jump-cut"] as const, `${where}.continuity`);
+          if (!continuity.ok) return continuity;
+          if (!Array.isArray(shotRaw["beats"]) || shotRaw["beats"].length === 0) {
+            return bad(`${where}.beats 必须是非空数组（对白/旁白/动作节拍）`);
+          }
+          const beats: Beat[] = [];
+          for (const [bi, beatRaw] of shotRaw["beats"].entries()) {
+            const bWhere = `${where}.beats[${bi}]`;
+            if (!isRecord(beatRaw)) return bad(`${bWhere} 必须是对象`);
+            const text = reqStr(beatRaw, "text", bWhere);
+            if (!text.ok) return text;
+            const subtitle = optStr(beatRaw, "subtitle", bWhere);
+            if (!subtitle.ok) return subtitle;
+            switch (beatRaw["kind"]) {
+              case "dialogue": {
+                const speaker = reqStr(beatRaw, "speaker", bWhere);
+                if (!speaker.ok) return speaker;
+                if (bible && !characterIds.has(speaker.value)) {
+                  return bad(`${bWhere} 未定义角色说台词: ${speaker.value}（先在圣经声明）`);
+                }
+                beats.push({
+                  kind: "dialogue", speaker: speaker.value, text: text.value,
+                  ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
+                });
+                break;
+              }
+              case "narration":
+                beats.push({
+                  kind: "narration", text: text.value,
+                  ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
+                });
+                break;
+              case "action":
+                beats.push({ kind: "action", text: text.value });
+                break;
+              default:
+                return bad(`${bWhere}.kind 必须是 dialogue|narration|action`);
+            }
+          }
+          const shot: ShotSpec = {
+            id: shotId.value,
+            ...(title.value !== undefined ? { title: title.value } : {}),
+            framing: framing.value, angle: angle.value, camera: camera.value,
+            action: action.value,
+            ...(targetDurationTicks !== undefined ? { targetDurationTicks } : {}),
+            cast, propIds: shotPropIds, visual: visual.value, anchors,
+            ...(continuity.value !== undefined ? { continuity: continuity.value } : {}),
+            beats,
+          };
+          shots.push(shot);
+          flat.push({
+            shot, where,
+            ...(locationId.value !== undefined ? { locationId: locationId.value } : {}),
+          });
+        }
+        scenes.push({
+          id: sceneId.value, title: sceneTitle.value,
+          ...(locationId.value !== undefined ? { locationId: locationId.value } : {}),
+          shots,
+        });
+      }
+      acts.push({ id: actId.value, title: actTitle.value, scenes });
+    }
+    episodes.push({ id: epId.value, title: epTitle.value, acts });
+  }
+
+  // 锚点图跨镜校验：连续性边与锚点来源必须自洽，morph 误用拒绝。
+  for (const [index, entry] of flat.entries()) {
+    const { shot, where } = entry;
+    const prev = flat[index - 1];
+    if (index === 0 && shot.continuity !== undefined) {
+      return bad(`${where} 全剧首镜不得声明 continuity（无上一镜；续集用 prior-episode-tail 锚点）`);
+    }
+    if (index > 0 && shot.continuity === undefined) {
+      return bad(`${where} 必须声明 continuity（tail-head|same-scene|cut|jump-cut，与上一镜关系显式）`);
+    }
+    const hasPreviousTail = shot.anchors.some((a) => a.source.kind === "previous-tail");
+    if (hasPreviousTail && shot.continuity !== "tail-head") {
+      return bad(`${where} previous-tail 锚点必须配 continuity=tail-head`);
+    }
+    if (shot.continuity === "tail-head" && !hasPreviousTail) {
+      return bad(`${where} continuity=tail-head 必须有 previous-tail 首帧锚点`);
+    }
+    if (shot.anchors.some((a) => a.source.kind === "prior-episode-tail") && index !== 0) {
+      return bad(`${where} prior-episode-tail 只许全剧首镜（续集入口唯一）`);
+    }
+    // morph 误用：尾帧接续/同场延续跨场景 = 首尾不同场景硬接，
+    // 生成通道只会 morph 不会切镜（docs/10.2）——拒绝并给出路。
+    if ((shot.continuity === "tail-head" || shot.continuity === "same-scene") &&
+        prev && entry.locationId !== prev.locationId) {
+      return bad(
+        `${where} continuity=${shot.continuity} 跨场景（${prev.locationId ?? "无"} → ${entry.locationId ?? "无"}）：` +
+        `首尾帧是同镜头运镜过渡不是转场，跨场景硬接只会 morph；出路：改 continuity=cut 并靠圣经参考保一致`,
+      );
+    }
+    // 首+尾双锚（首尾帧生成）同理：两锚来源场景不可判定即要求本镜
+    // 有明确 locationId 锚定同一场景，防无场景双锚 morph。
+    const hasFirst = shot.anchors.some((a) => a.role === "first");
+    const hasLast = shot.anchors.some((a) => a.role === "last");
+    if (hasFirst && hasLast && entry.locationId === undefined) {
+      return bad(`${where} 首尾双锚必须声明场 locationId（同场景锚定，防 morph）`);
+    }
+  }
+  return ok({ episodes });
+}

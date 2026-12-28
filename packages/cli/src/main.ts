@@ -14,7 +14,12 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import {
+  bibleHash,
   commandSchema,
+  compileShotPrompt,
+  flattenScript,
+  parseScriptIr,
+  parseSeriesBible,
   stateHash,
   validateCanvasDimensions,
   type ProjectMeta,
@@ -62,7 +67,7 @@ const req = (value: string | undefined, usage: string): string =>
   value === undefined ? fail(usage) : value;
 
 const USAGE =
-  "用法: air-reel <init|recipe|gen-recipe|gen-resume|comic-recipe|comic-resume|clip-recipe|dispatch|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
+  "用法: air-reel <init|recipe|gen-recipe|gen-resume|comic-recipe|comic-resume|clip-recipe|bible-put|script-validate|shot-compile|dispatch|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
   "  init   <root> <projectId> <title> [width height]  画布正偶数整数、≤8K\n" +
   "  recipe <root> <script.json> [outputName]  讲解配方一条命令（脚本→分镜→配音→渲染→QA）\n" +
   "  gen-recipe <root> <script.json> [outputName] [--approver <name>] [--auto-approve]\n" +
@@ -70,11 +75,15 @@ const USAGE =
   "  gen-resume <root> <projectId> [outputName] [--approver <name>] [--auto-approve]\n" +
   "             外部交付/审批后继续生成闭环\n" +
   "  comic-recipe <root> <script.json> [outputName] [--approver <name>] [--auto-approve]\n" +
-  "             漫剧配方（角色表+集/幕/镜头/对白→多音色配音→生成组关键帧先批→竖屏混排→QA）\n" +
+  "             漫剧配方（系列圣经+剧本 IR→多音色配音→运镜编译→生成组关键帧先批→竖屏混排→QA）\n" +
   "  comic-resume <root> <projectId> [outputName] [--approver <name>] [--auto-approve]\n" +
   "             漫剧外部交付/审批后继续生成闭环\n" +
   "  clip-recipe <root> <script.json>\n" +
   "             切片配方（长视频导入→tick 选段→每条 variant 裁切/重构图→字幕→QA）\n" +
+  "  bible-put <root> <bible.json>             登记系列圣经版本（跨项目注册表）\n" +
+  "  script-validate <root> <script.json>       剧本 IR 校验（script 含 bible+episodes 或纯 episodes）\n" +
+  "  shot-compile <root> <script.json> <shotId> [camera-first|subject-first]\n" +
+  "             镜头规格编译为通道提示词方言\n" +
   "  dispatch <root> <projectId> <command.json>  直落命令（绕提案审批，本地运维用）\n" +
   "  status <root> <projectId>\n" +
   "  cost   <root> <projectId>                 成本报告（账本实际/偏差/预算/区间）\n" +
@@ -483,6 +492,62 @@ async function main(argv: readonly string[]): Promise<void> {
       );
       console.log(JSON.stringify(report, null, 2));
       if (!report.clips.every((c) => c.qaPass)) process.exit(1);
+      return;
+    }
+
+    case "bible-put": {
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const biblePath = req(positional[1], USAGE);
+      const { store } = makeComposition(root);
+      await store.init();
+      const raw: unknown = JSON.parse(await readFile(biblePath, "utf8")) as unknown;
+      const bible = unwrap(parseSeriesBible(raw));
+      const put = unwrap(await store.putBible(bible));
+      console.log(JSON.stringify({
+        bibleId: put.bible.id, version: put.bible.version,
+        hash: bibleHash(put.bible), created: put.created,
+      }, null, 2));
+      return;
+    }
+    case "script-validate":
+    case "shot-compile": {
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const scriptPath = req(positional[1], USAGE);
+      const { store } = makeComposition(root);
+      await store.init();
+      const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
+      const record = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+      const bible = record["bible"] !== undefined
+        ? unwrap(parseSeriesBible(record["bible"]))
+        : undefined;
+      const script = unwrap(parseScriptIr(
+        { episodes: record["episodes"] }, bible,
+      ));
+      if (command === "script-validate") {
+        const flat = flattenScript(script);
+        console.log(JSON.stringify({
+          episodes: script.episodes.length, shots: flat.length,
+          beats: flat.reduce((n, f) => n + f.shot.beats.length, 0),
+          bible: bible ? { bibleId: bible.id, version: bible.version, hash: bibleHash(bible) } : null,
+          shotIds: flat.map((f) => f.shot.id),
+        }, null, 2));
+        return;
+      }
+      if (!bible) fail("shot-compile 需要 script.bible（圣经模板合成）");
+      const shotId = req(positional[2], USAGE);
+      const dialectRaw = positional[3] ?? "subject-first";
+      if (dialectRaw !== "camera-first" && dialectRaw !== "subject-first") {
+        fail(`方言必须是 camera-first|subject-first: ${dialectRaw}`);
+      }
+      const flat = flattenScript(script).find((f) => f.shot.id === shotId);
+      if (!flat) fail(`镜头不存在: ${shotId}`);
+      const compiled = unwrap(compileShotPrompt(
+        flat as NonNullable<typeof flat>, bible as NonNullable<typeof bible>,
+        dialectRaw as "camera-first" | "subject-first",
+      ));
+      console.log(JSON.stringify(compiled, null, 2));
       return;
     }
     case "dispatch": {

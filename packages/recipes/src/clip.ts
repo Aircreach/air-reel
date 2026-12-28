@@ -47,6 +47,7 @@ import {
   type ExplainerVariant,
   type RecipeRenderOptions,
 } from "./explainer.js";
+import { clipToScriptIr } from "./ir-entry.js";
 
 export interface ClipSource {
   readonly file: string;
@@ -447,6 +448,8 @@ export async function runClipRecipe(
   const now = ports.now ?? (() => Date.now());
   const author = options.author ?? "recipe";
   const stage = (s: string, detail: string): void => options.onStage?.(s, detail);
+  const ir = clipToScriptIr(script);
+  if (!ir.ok) return ir;
   const projectId = parseProjectId(script.projectId);
   if (!projectId.ok) return projectId;
   const seed = parseSeed(script.seed);

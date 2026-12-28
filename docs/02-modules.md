@@ -46,6 +46,21 @@
   引用它的生成动作）。确定性分级 generative：结果冻结为内容寻址素材
   靠哈希引用，不承诺重跑一致。禁止：写死任何具体生成服务、墙钟
   （时刻由调用方注入）、把履约状态写进意见层冒充项目真相。
+- `bible`：系列圣经（跨项目版本化意见实体：角色含换装/场景/道具/
+  风格，内容哈希 + 条目指纹，改版失效范围纯函数；音色独立条目，
+  改音色不失效画面）。注册表落盘在 platform/store，项目以意见
+  `seriesBible{id,version,hash}` 钉版引用。禁止：圣经内嵌素材字节、
+  版本偷换（同版异内容冲突）。
+- `script-ir`：剧本 IR（集→幕→场→镜→节拍，场=连续性单位、镜=
+  生成/审批最小单位）、ShotSpec（景别/机位/运镜枚举+参数/站位）、
+  提示词方言编译纯函数、锚点图（首/尾/中间锚 + 连续性边，跨场景
+  首尾帧 morph 误用解析期拒绝，接续/续集锚点来源判别联合）、
+  圣经引用校验与失效/依赖范围。禁止：配方私有第二份结构真相、
+  运镜自由文本。
+- `takes`：生成候选集（多履约聚合、选中进时间轴、换选失效沿
+  tail-head 链）与连续性 QA 记录（人工先行、视觉 reviewer 接口
+  预留、drift 触发重抽）。生产状态不进意见层。禁止：删废片不记账、
+  假装自动视觉判定。
 - `ledger`：成本账本模型（预估/实际三维向量、偏差、区间估计、预算判定），
   纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
@@ -101,7 +116,11 @@
   `proposals`（create/propose/approve/apply/reject/editPropose）、
   `render-jobs`（render/cancel/任务登记/并发槽）、`generation`
   （履约请求单/交付/拒绝/取消/关键帧提案）、`recipes`
-  （配方工具面语义：revision/幂等/冲突，执行经 RecipePort）、`shared`
+  （配方工具面语义：revision/幂等/冲突，执行经 RecipePort）、
+  `longform`（长视频业务：bible_put/get 注册表、script_validate/
+  shot_compile/bible_invalidation 纯查询、take_record/select/list、
+  continuity_record/list；模型判定全在 domain，本模块只编排
+  store/账本）、`shared`
   （幂等/revision 校验/摘要形状）；`service.ts` 只剩
   AirReelService 门面组装与 RenderPort 类型。模块间只经
   shared 与构造注入协作，禁止互相 import 形成环。
@@ -126,11 +145,13 @@ ui.ts 禁止硬编码具体 Provider（ADR-016，前端呈现本身不变）。
 讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令；
 生成混排配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
 关键帧提案审批→生成镜头+代码镜头混排→多规格→QA。
-漫剧配方（comic-drama）：角色表（音色/模板/参考）+ 集/幕/镜头/
-对白剧本运行时解析（未定义角色说台词、重复 id、空镜头当场拒）→
-每句对白按角色音色配音主时钟（同一协商管线）→ 镜头生成组
-（关键帧先批、角色一致性指纹，一镜头多句只履约一次）→ 生成画面
-+说话人字幕混排→竖屏多规格→QA；角色增删只失效引用它的生成动作。
+漫剧配方（comic-drama，IR 形 docs/10）：系列圣经 + 剧本 IR
+（集/幕/场/镜/节拍）运行时解析（未定义角色/场景/道具/换装、锚点
+边/morph 误用当场拒；旧 characters/lines 形零兼容删除）→ 圣经登记
+注册表钉版 → 每句对白按圣经角色音色配音主时钟 → ShotSpec 编译
+提示词 → 镜头生成组（关键帧先批、角色一致性指纹）→ 生成画面
++说话人字幕混排→竖屏多规格→QA；scriptIr/seriesBible 意见落项目。
+讲解/生成/切片脚本经 ir-entry 转 IR 校验后执行（入口适配）。
 切片配方（clip）：导入长视频（内容寻址+出处+权利声明必填，缺
 rights 拒绝）→ tick 精确选段（帧网格对齐、越界拒绝）→ 每条切片
 一个 variant（裁切/竖屏重构图焦点/字幕安全区）→ 字幕外挂 cues

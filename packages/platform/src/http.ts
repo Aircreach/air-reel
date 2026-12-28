@@ -24,7 +24,9 @@ export const bodyLimitForTool = (toolName: string): number =>
   toolName === "fulfillment_deliver"
     ? DELIVER_MAX_BODY_BYTES
     : toolName === "propose" || toolName === "edit_propose" || toolName === "keyframe_propose" ||
-        toolName === "comic_drama_recipe" || toolName === "clip_recipe"
+        toolName === "comic_drama_recipe" || toolName === "clip_recipe" ||
+        toolName === "script_validate" || toolName === "shot_compile" ||
+        toolName === "bible_put" || toolName === "bible_invalidation"
       ? PROPOSE_MAX_BODY_BYTES
       : MAX_BODY_BYTES;
 
@@ -85,6 +87,15 @@ export const HTTP_READ_ROUTES: Readonly<Record<string, string>> = {
   cost_report: "cost_report",
   proposal_diff: "proposal_diff",
   fulfillments: "fulfillments",
+  bible_get: "bible_get",
+  take_list: "take_list",
+  continuity_list: "continuity_list",
+};
+/** 纯查询但输入是大 JSON（剧本/圣经）的读工具：POST 便捷路由，语义只读。 */
+export const HTTP_QUERY_ROUTES: Readonly<Record<string, string>> = {
+  script_validate: "script_validate",
+  shot_compile: "shot_compile",
+  bible_invalidation: "bible_invalidation",
 };
 export const HTTP_WRITE_ROUTES: Readonly<Record<string, string>> = {
   propose: "propose",
@@ -102,6 +113,10 @@ export const HTTP_WRITE_ROUTES: Readonly<Record<string, string>> = {
   comic_drama_recipe: "comic_drama_recipe",
   clip_recipe: "clip_recipe",
   generation_resume: "generation_resume",
+  bible_put: "bible_put",
+  take_record: "take_record",
+  take_select: "take_select",
+  continuity_record: "continuity_record",
 };
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
@@ -216,6 +231,13 @@ export function createHttpServer(service: AirReelService): Server {
               return;
             }
             const statusParam = url.searchParams.get("status");
+            const bibleIdParam = url.searchParams.get("bibleId");
+            const versionRaw = url.searchParams.get("version");
+            if (versionRaw !== null && !/^\d+$/.test(versionRaw)) {
+              send(res, 400, { ok: false, error: { kind: "validation", message: `version 必须是非负整数: ${versionRaw}` } });
+              return;
+            }
+            const shotIdParam = url.searchParams.get("shotId");
             return sendResult(
               res,
               await tool.execute(service, {
@@ -225,17 +247,21 @@ export function createHttpServer(service: AirReelService): Server {
                 ...(sceneId ? { sceneId } : {}),
                 ...(playheadRaw !== null ? { playheadTick: Number(playheadRaw) } : {}),
                 ...(action === "fulfillments" && statusParam ? { status: statusParam } : {}),
+                ...(bibleIdParam ? { bibleId: bibleIdParam } : {}),
+                ...(versionRaw !== null ? { version: Number(versionRaw) } : {}),
+                ...(shotIdParam ? { shotId: shotIdParam } : {}),
               }),
             );
           }
-          if (req.method === "POST" && action in HTTP_WRITE_ROUTES) {
-            const body = await readJsonBody(req, bodyLimitForTool(HTTP_WRITE_ROUTES[action] as string));
+          if (req.method === "POST" && (action in HTTP_WRITE_ROUTES || action in HTTP_QUERY_ROUTES)) {
+            const routeTool = (HTTP_WRITE_ROUTES[action] ?? HTTP_QUERY_ROUTES[action]) as string;
+            const body = await readJsonBody(req, bodyLimitForTool(routeTool));
             if (!body.ok) return sendResult(res, body);
             const input =
               typeof body.value === "object" && body.value !== null
                 ? { ...(body.value as Record<string, unknown>), projectId }
                 : body.value;
-            const tool = findTool(HTTP_WRITE_ROUTES[action] as string) as NonNullable<
+            const tool = findTool(routeTool) as NonNullable<
               ReturnType<typeof findTool>
             >;
             return sendResult(res, await tool.execute(service, input));

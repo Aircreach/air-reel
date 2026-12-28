@@ -1,32 +1,33 @@
 {
   "date": "2026-12-28",
-  "note": "真 edge-tts 多音色配音（小林 Xiaoxiao / 老周 Yunxi）+ 真 FFmpeg 混排渲染；生成交付为 ffmpeg 程序生成占位素材（非真生成），经聊天中介请求单交付回填，关键帧走提案审批",
+  "note": "IR 形复跑（docs/10）：系列圣经 rain-alley v1 登记注册表 + 剧本 IR（集/幕/场/镜/节拍）；真 edge-tts 多音色配音（小林 Xiaoxiao / 老周 Yunxi）+ 真 FFmpeg 混排渲染；生成交付为 ffmpeg 程序生成占位素材（非真生成），经聊天中介请求单交付回填，关键帧走提案审批；生成提示词由 ShotSpec 编译（含远景/推近运镜）",
   "flow": [
-    "comic-recipe → awaiting-fulfillment（shot1 keyframe 请求单，角色模板合成提示词，组时长=两句对白总时长）",
-    "fulfillment_deliver 关键帧 → keyframe_propose → approve（哈希+审批人 air+时间）→ apply（revision 4→5）",
-    "comic-resume → awaiting shot1 visual（携带已审批关键帧）→ 交付",
-    "comic-resume → awaiting shot2 visual → 交付",
+    "comic-recipe → 圣经登记 + awaiting-fulfillment（shot1.1 keyframe 请求单，编译提示词，组时长=两句对白总时长 724000 tick）",
+    "fulfillment_deliver 关键帧 → keyframe_propose → approve（哈希+审批人 air）→ apply（revision 5→6）",
+    "comic-resume → awaiting shot1.1 visual（携带已审批关键帧）→ 交付",
+    "comic-resume → awaiting shot2.1 visual → 交付",
     "comic-resume → completed：混排回填（shot1 两句共享同一生成素材）+ 竖屏/方形双规格渲染"
   ],
-  "dialogue": { "episodes": 1, "acts": 1, "shots": 2, "lines": 3,
+  "dialogue": { "episodes": 1, "acts": 1, "scenes": 1, "shots": 2, "lines": 3,
+    "bible": { "bibleId": "rain-alley", "version": 1,
+      "hash": "f2230ba6bd0df45644985df369bbcad2ff4c9a2d3766379aa5c9f30a94406abc" },
     "speakers": [
       { "id": "lin", "voice": "zh-CN-XiaoxiaoNeural", "lines": 2 },
       { "id": "zhou", "voice": "zh-CN-YunxiNeural", "lines": 1 }
     ] },
   "renders": [
     { "variant": null, "canvas": "720x1280", "qaPass": true, "qa": "5/5",
-      "durationTicks": 1088000, "loudness": "-13.81 LUFS, TP -1.47 dBTP", "provenance": "6/6" },
+      "durationSeconds": 9.066667, "loudness": "-13.81 LUFS, TP -1.45 dBTP", "provenance": "6/6" },
     { "variant": "square", "canvas": "1080x1080", "qaPass": true, "qa": "5/5" }
   ],
   "fulfillments": [
-    { "sceneId": "ep1.act1.shot1.1", "stage": "keyframe", "status": "fulfilled", "quotaUnits": 1 },
-    { "sceneId": "ep1.act1.shot1.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 },
-    { "sceneId": "ep1.act1.shot2.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 }
+    { "sceneId": "shot1.1", "stage": "keyframe", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "shot1.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 },
+    { "sceneId": "shot2.1", "stage": "visual", "status": "fulfilled", "quotaUnits": 1 }
   ],
-  "ledger": { "entryCount": 16, "totalActualQuotaUnits": 40,
-    "narrationQuotaUnits": 37, "generationQuotaUnits": 3 },
-  "replay": { "revision": 6,
-    "stateHash": "9933889a260ac6428af3edaf89c57743762743eab39bd079b47b0d25b4845407",
+  "ledger": { "entryCount": 16, "totalActualQuotaUnits": 40 },
+  "replay": { "revision": 7,
+    "stateHash": "4e643a527ee44c266577ff67843aa5dd9a6793f3404ed293e4de2e07d3ede807",
     "replayEqual": true },
-  "media": ".air-reel-comic/（gitignore，媒体不进仓）"
+  "media": ".air-reel-comic-ir/（gitignore，媒体不进仓）"
 }

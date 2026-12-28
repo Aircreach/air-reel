@@ -9,7 +9,7 @@ import {
 } from "@aircreach/air-reel-core";
 import { defaultMapError, type SuspendedProviderContract } from "@aircreach/air-reel-engine";
 import { CommandBus } from "./bus.js";
-import { HTTP_READ_ROUTES, HTTP_WRITE_ROUTES, startHttpServer } from "./http.js";
+import { HTTP_QUERY_ROUTES, HTTP_READ_ROUTES, HTTP_WRITE_ROUTES, startHttpServer } from "./http.js";
 import { AirReelService, type ServicePorts } from "./service.js";
 import { FileStore } from "./store.js";
 import { findTool, toolDefs } from "./tools.js";
@@ -202,7 +202,7 @@ test("QA 失败 job 状态 qa-failed：产物保留、登记表可读、preview 
 test("传输面：Host/Origin/Content-Type 防护、playheadTick 非法 400、便捷路由全覆盖", async () => {
   // 路由与 toolDefs 一致性：读工具全在读路由，写工具全在写路由（create_project 除外走 POST /projects）
   const readTools = toolDefs.filter((t) => t.readOnly).map((t) => t.name).sort();
-  assert.deepEqual(Object.values(HTTP_READ_ROUTES).sort(), readTools);
+  assert.deepEqual([...Object.values(HTTP_READ_ROUTES), ...Object.values(HTTP_QUERY_ROUTES)].sort(), readTools);
   const writeTools = toolDefs
     .filter((t) => !t.readOnly && t.name !== "create_project").map((t) => t.name).sort();
   assert.deepEqual(Object.values(HTTP_WRITE_ROUTES).sort(), writeTools);

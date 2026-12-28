@@ -23,7 +23,7 @@ node packages/cli/dist/main.js recipe .air-reel-demo examples/dogfood/script.jso
 node packages/cli/dist/main.js replay .air-reel-demo dogfood
 node packages/cli/dist/main.js cost .air-reel-demo dogfood   # 成本账本：预估/实际/偏差
 
-# 漫剧配方：角色表+集/幕/镜头/对白→多音色配音→生成组关键帧先批→竖屏混排
+# 漫剧配方：系列圣经+剧本 IR（集/幕/场/镜/节拍）→多音色配音→运镜编译→生成组关键帧先批→竖屏混排
 node packages/cli/dist/main.js comic-recipe .air-reel-comic examples/comic-drama/script.json
 node packages/cli/dist/main.js comic-resume .air-reel-comic comic-demo   # 交付/审批后继续
 # 切片配方：长视频导入（权利声明必填）→tick 选段→每条 variant 裁切/重构图
@@ -50,7 +50,16 @@ curl -X POST localhost:8730/projects/dogfood/render \
   -d '{"outputName":"out.mp4","idempotencyKey":"r1","expectedRevision":1}'
 ```
 
-读工具 `status/preview/timeline/transcript/fulfillments/qa/cost_report/proposal_diff`；写工具
+长视频业务（docs/10）：系列圣经跨项目版本化（角色含换装/场景/道具/风格，
+项目钉版引用、改版失效范围可查）、剧本 IR 集→幕→场→镜→节拍、ShotSpec
+运镜结构化编译为通道提示词方言、锚点图（首/尾/中间关键帧 + 连续性边，
+跨场景首尾帧 morph 误用解析期拒绝、已有视频接续/续集锚定）、takes
+生成候选集（换选失效沿连续性链）、连续性 QA 记录（人工先行）。
+CLI：`bible-put/script-validate/shot-compile`。
+
+读工具 `status/preview/timeline/transcript/fulfillments/qa/cost_report/proposal_diff`、
+长视频 `bible_get/script_validate/shot_compile/bible_invalidation/take_list/continuity_list`；写工具
+`bible_put/take_record/take_select/continuity_record` 与
 `create_project/propose/edit_propose/approve/apply/reject/render/cancel`、生成履约
 `generation_request/fulfillment_deliver/fulfillment_reject/fulfillment_cancel/keyframe_propose`
 与配方 `comic_drama_recipe/clip_recipe/generation_resume`（经组合根注入的

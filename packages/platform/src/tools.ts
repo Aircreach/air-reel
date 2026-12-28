@@ -759,11 +759,11 @@ export const toolDefs: readonly ToolDef[] = [
       );
     }),
   defineTool("comic_drama_recipe",
-    "漫剧配方：角色表+集/幕/镜头/对白剧本→多音色配音主时钟→生成组关键帧先批→混排多规格→QA（创建新项目，expectedRevision=0；生成待履约/待审批时返回 awaiting，外部交付+审批后 generation_resume）",
+    "漫剧配方：系列圣经+剧本 IR（集/幕/场/镜/节拍）→多音色配音主时钟→镜头规格编译→生成组关键帧先批→混排多规格→QA（创建新项目，expectedRevision=0；生成待履约/待审批时返回 awaiting，外部交付+审批后 generation_resume）",
     false,
     {
       projectId: { type: "string", required: false, description: "项目 id（便捷路由注入，须与 script.projectId 一致）" },
-      script: { type: "script", required: true, description: "漫剧剧本 JSON（characters/episodes，文件引用限制在 store 根内）" },
+      script: { type: "script", required: true, description: "漫剧剧本 JSON（bible/episodes IR 形，文件引用限制在 store 根内）" },
       outputName: { type: "string", required: false, description: "输出文件名（*.mp4）" },
       approver: { type: "string", required: false, description: "关键帧代批审批人（须与作者不同；省略停待审批）" },
       autoApprove: { type: "boolean", required: false, description: "显式自批关键帧（留痕）" },
@@ -849,6 +849,195 @@ export const toolDefs: readonly ToolDef[] = [
             ? { author: input["author"] as string } : {}),
         },
       );
+    }),
+  // ---- 长视频业务（docs/10）：圣经/IR/编译/takes/连续性 QA ----
+  defineTool("bible_put",
+    "登记系列圣经版本（角色含换装/场景/道具/风格，跨项目注册表；同版异内容冲突、新版须递增）",
+    false,
+    {
+      projectId: projectField,
+      bible: { type: "script", required: true, description: "圣经 JSON（id/version/title/characters/locations/props/style）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.biblePut(id.value, input["bible"], str(input, "idempotencyKey"), int(input, "expectedRevision"));
+    }),
+  defineTool("bible_get",
+    "读系列圣经（bibleId + 可选 version，缺省最新版；返回内容哈希）",
+    true,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入）" },
+      bibleId: { type: "string", required: true, description: "圣经 id" },
+      version: { type: "integer", required: false, description: "版本号（缺省最新）" },
+    },
+    async (service, input) =>
+      service.bibleGet(str(input, "bibleId"), input["version"] as number | undefined)),
+  defineTool("script_validate",
+    "剧本 IR 校验（集/幕/场/镜/节拍 + 圣经引用 + 锚点边/morph 拒绝；纯查询）",
+    true,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入）" },
+      script: { type: "script", required: true, description: "剧本 IR JSON（episodes）" },
+      bible: { type: "script", required: false, description: "内联圣经 JSON（与 bibleId 二选一）" },
+      bibleId: { type: "string", required: false, description: "注册表圣经 id" },
+      bibleVersion: { type: "integer", required: false, description: "圣经版本（缺省最新）" },
+    },
+    async (service, input) => service.scriptValidate({
+      script: input["script"],
+      ...(input["bible"] !== undefined ? { bible: input["bible"] } : {}),
+      ...(input["bibleId"] !== undefined ? { bibleId: str(input, "bibleId") } : {}),
+      ...(input["bibleVersion"] !== undefined ? { bibleVersion: int(input, "bibleVersion") } : {}),
+    })),
+  defineTool("bible_invalidation",
+    "圣经改版失效范围（两版指纹差 × 剧本引用：画面镜/配音镜分开报；纯查询）",
+    true,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入）" },
+      script: { type: "script", required: true, description: "剧本 IR JSON（episodes）" },
+      bibleId: { type: "string", required: true, description: "圣经 id" },
+      fromVersion: { type: "integer", required: true, description: "旧版本号" },
+      toVersion: { type: "integer", required: true, description: "新版本号" },
+    },
+    async (service, input) => service.bibleInvalidationReport({
+      script: input["script"], bibleId: str(input, "bibleId"),
+      fromVersion: int(input, "fromVersion"), toVersion: int(input, "toVersion"),
+    })),
+  defineTool("shot_compile",
+    "镜头规格编译为通道提示词方言（camera-first|subject-first，圣经模板合成；纯查询）",
+    true,
+    {
+      projectId: { type: "string", required: false, description: "项目 id（便捷路由注入）" },
+      script: { type: "script", required: true, description: "剧本 IR JSON（episodes）" },
+      bible: { type: "script", required: false, description: "内联圣经 JSON（与 bibleId 二选一）" },
+      bibleId: { type: "string", required: false, description: "注册表圣经 id" },
+      bibleVersion: { type: "integer", required: false, description: "圣经版本（缺省最新）" },
+      shotId: { type: "string", required: true, description: "镜头 id" },
+      dialect: { type: "string", required: true, description: "方言 camera-first|subject-first" },
+    },
+    async (service, input) => {
+      const dialect = str(input, "dialect");
+      if (dialect !== "camera-first" && dialect !== "subject-first") {
+        return err({ kind: "validation", message: `dialect 必须是 camera-first|subject-first: ${dialect}` });
+      }
+      return service.shotCompile({
+        script: input["script"],
+        ...(input["bible"] !== undefined ? { bible: input["bible"] } : {}),
+        ...(input["bibleId"] !== undefined ? { bibleId: str(input, "bibleId") } : {}),
+        ...(input["bibleVersion"] !== undefined ? { bibleVersion: int(input, "bibleVersion") } : {}),
+        shotId: str(input, "shotId"), dialect,
+      });
+    }),
+  defineTool("take_list",
+    "生成候选集列表（可选 shotId 过滤；选中 take 与素材哈希）",
+    true,
+    {
+      projectId: projectField,
+      shotId: { type: "string", required: false, description: "镜头 id 过滤" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.takeList(id.value, input["shotId"] as string | undefined);
+    }),
+  defineTool("take_record",
+    "记一条生成候选 take（成本进账本，首条自动选中；废片不免费）",
+    false,
+    {
+      projectId: projectField,
+      shotId: { type: "string", required: true, description: "镜头 id" },
+      takeId: { type: "string", required: true, description: "take id" },
+      requestId: { type: "string", required: true, description: "来源履约单 id" },
+      assetHash: { type: "string", required: true, description: "交付素材哈希" },
+      mediaKind: { type: "string", required: true, description: "image|video" },
+      deliveredBy: { type: "string", required: true, description: "交付方标识" },
+      quotaUnits: { type: "integer", required: false, description: "实际配额成本" },
+      currencyMinor: { type: "integer", required: false, description: "实际货币成本（最小单位）" },
+      wallClockMs: { type: "integer", required: false, description: "实际墙钟毫秒" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const mediaKind = str(input, "mediaKind");
+      if (mediaKind !== "image" && mediaKind !== "video") {
+        return err({ kind: "validation", message: `mediaKind 必须是 image|video: ${mediaKind}` });
+      }
+      return service.takeRecord(id.value, {
+        shotId: str(input, "shotId"), takeId: str(input, "takeId"),
+        requestId: str(input, "requestId"), assetHash: str(input, "assetHash"),
+        mediaKind, deliveredBy: str(input, "deliveredBy"),
+        ...(input["quotaUnits"] !== undefined ? { quotaUnits: int(input, "quotaUnits") } : {}),
+        ...(input["currencyMinor"] !== undefined ? { currencyMinor: int(input, "currencyMinor") } : {}),
+        ...(input["wallClockMs"] !== undefined ? { wallClockMs: int(input, "wallClockMs") } : {}),
+      }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
+    }),
+  defineTool("take_select",
+    "换选候选 take（返回失效范围：该镜 + tail-head 连续性链下游；选中素材经提案门进时间轴，审批应用后生效）",
+    false,
+    {
+      projectId: projectField,
+      shotId: { type: "string", required: true, description: "镜头 id" },
+      takeId: { type: "string", required: true, description: "选中 take id" },
+      author: { type: "string", required: false, description: "提案作者（默认 local-user）" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.takeSelect(
+        id.value, str(input, "shotId"), str(input, "takeId"),
+        str(input, "idempotencyKey"), int(input, "expectedRevision"),
+        input["author"] as string | undefined,
+      );
+    }),
+  defineTool("continuity_list",
+    "连续性 QA 记录列表（可选 shotId 过滤；needsRetake 汇总）",
+    true,
+    {
+      projectId: projectField,
+      shotId: { type: "string", required: false, description: "镜头 id 过滤" },
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      return service.continuityList(id.value, input["shotId"] as string | undefined);
+    }),
+  defineTool("continuity_record",
+    "记一条连续性 QA（参考 vs 抽帧，verdict pending|pass|drift|fail；drift/fail 记账触发重抽）",
+    false,
+    {
+      projectId: projectField,
+      checkId: { type: "string", required: true, description: "检查 id（不可改写）" },
+      shotId: { type: "string", required: true, description: "镜头 id" },
+      referenceRole: { type: "string", required: true, description: "character|location|style|prop" },
+      referenceAsset: { type: "string", required: true, description: "圣经参考素材哈希" },
+      frameAsset: { type: "string", required: true, description: "被查帧素材哈希" },
+      verdict: { type: "string", required: true, description: "pending|pass|drift|fail" },
+      reviewerKind: { type: "string", required: true, description: "human|vision-provider" },
+      reviewerId: { type: "string", required: true, description: "审查者标识" },
+      note: { type: "string", required: true, description: "检查备注" },
+      ...writeFields,
+    },
+    async (service, input) => {
+      const id = parseProjectId(str(input, "projectId"));
+      if (!id.ok) return id;
+      const role = str(input, "referenceRole");
+      const verdict = str(input, "verdict");
+      const reviewerKind = str(input, "reviewerKind");
+      if (!["character", "location", "style", "prop"].includes(role) ||
+          !["pending", "pass", "drift", "fail"].includes(verdict) ||
+          (reviewerKind !== "human" && reviewerKind !== "vision-provider")) {
+        return err({ kind: "validation", message: "referenceRole/verdict/reviewerKind 枚举不合法" });
+      }
+      return service.continuityRecord(id.value, {
+        checkId: str(input, "checkId"), shotId: str(input, "shotId"),
+        referenceRole: role as "character" | "location" | "style" | "prop",
+        referenceAsset: str(input, "referenceAsset"), frameAsset: str(input, "frameAsset"),
+        verdict: verdict as "pending" | "pass" | "drift" | "fail",
+        reviewerKind, reviewerId: str(input, "reviewerId"), note: str(input, "note"),
+      }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
 ];
 

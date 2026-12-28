@@ -1,0 +1,269 @@
+// longform 验收（docs/10）：圣经版本/失效、IR 拒绝、运镜双编译、
+// 锚点边与 morph 拒绝、接续/续集锚定、takes 换选失效、连续性 QA。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  bibleChangedEntries,
+  bibleHash,
+  bibleInvalidation,
+  compileShotPrompt,
+  continuityDependents,
+  continuityNeedsRetake,
+  emptyTakeSet,
+  flattenScript,
+  parseContinuityCheck,
+  parseScriptIr,
+  parseSeriesBible,
+  parseTakeSet,
+  recordTake,
+  selectTake,
+  type SeriesBible,
+} from "./index.js";
+
+const HASH = "a".repeat(64);
+const bibleRaw = (version = 1, linTemplate = "短发少女，{prompt}") => ({
+  id: "rain-alley", version, title: "雨巷圣经",
+  characters: [
+    {
+      id: "lin", name: "小林", voice: "zh-CN-XiaoxiaoNeural",
+      promptTemplate: linTemplate, negativePrompt: "多余手指",
+      referenceAssets: [HASH],
+      outfits: [{ id: "raincoat", name: "雨衣", promptTemplate: "黄色雨衣，{prompt}", referenceAssets: [] }],
+    },
+    {
+      id: "zhou", name: "老周", voice: "zh-CN-YunxiNeural",
+      promptTemplate: "灰发老者，{prompt}", negativePrompt: "年轻化",
+      referenceAssets: [], outfits: [],
+    },
+  ],
+  locations: [
+    { id: "alley", name: "雨巷", promptTemplate: "雨夜小巷，{prompt}", negativePrompt: "白天", referenceAssets: [] },
+    { id: "station", name: "车站", promptTemplate: "清晨车站，{prompt}", negativePrompt: "夜晚", referenceAssets: [] },
+  ],
+  props: [{ id: "umbrella", name: "红伞", promptTemplate: "红色雨伞，{prompt}", referenceAssets: [] }],
+  style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实", referenceAssets: [] },
+});
+const bible = (): SeriesBible => {
+  const parsed = parseSeriesBible(bibleRaw());
+  assert.ok(parsed.ok);
+  return parsed.value;
+};
+const shot = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, framing: "medium", angle: "eye-level",
+  camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
+  action: "走近", cast: [{ characterId: "lin", outfitId: "raincoat" }],
+  propIds: ["umbrella"],
+  visual: { kind: "generation", prompt: "撑伞走进雨巷", mediaKind: "video", keyframe: true },
+  anchors: [],
+  beats: [{ kind: "dialogue", speaker: "lin", text: "走吧。" }],
+  ...extra,
+});
+const scriptRaw = () => ({
+  episodes: [{
+    id: "ep1", title: "第一集",
+    acts: [{
+      id: "act1", title: "相遇",
+      scenes: [
+        {
+          id: "scene1", title: "雨巷", locationId: "alley",
+          shots: [
+            shot("shot1", {
+              anchors: [{ role: "first", source: { kind: "prior-episode-tail", assetHash: HASH } }],
+            }),
+            shot("shot2", {
+              continuity: "tail-head",
+              anchors: [{ role: "first", source: { kind: "previous-tail" } }],
+              cast: [{ characterId: "zhou" }],
+              beats: [{ kind: "dialogue", speaker: "zhou", text: "等你很久了。" }],
+            }),
+            shot("shot3", { continuity: "tail-head", anchors: [{ role: "first", source: { kind: "previous-tail" } }] }),
+          ],
+        },
+        {
+          id: "scene2", title: "车站", locationId: "station",
+          shots: [shot("shot4", { continuity: "cut" })],
+        },
+      ],
+    }],
+  }],
+});
+
+test("圣经：解析/哈希/条目指纹，改角色只变该条目、改音色独立条目", () => {
+  const v1 = bible();
+  assert.equal(bibleHash(v1), bibleHash(bible()));
+  const v2 = parseSeriesBible(bibleRaw(2, "长发少女，{prompt}"));
+  assert.ok(v2.ok);
+  assert.deepEqual(bibleChangedEntries(v1, v2.value), ["character:lin"]);
+  const voiceRaw = bibleRaw(2);
+  (voiceRaw.characters[0] as Record<string, unknown>)["voice"] = "zh-CN-XiaoyiNeural";
+  const vVoice = parseSeriesBible(voiceRaw);
+  assert.ok(vVoice.ok);
+  assert.deepEqual(bibleChangedEntries(v1, vVoice.value), ["voice:lin"]);
+  assert.equal(parseSeriesBible({ ...bibleRaw(), version: 0 }).ok, false);
+  const dup = bibleRaw();
+  dup.characters.push(dup.characters[0] as never);
+  assert.equal(parseSeriesBible(dup).ok, false);
+});
+
+test("圣经失效范围：改小林形象失效引用镜、改音色只失效配音镜", () => {
+  const script = parseScriptIr(scriptRaw(), bible());
+  assert.ok(script.ok);
+  const v2 = parseSeriesBible(bibleRaw(2, "长发少女，{prompt}"));
+  assert.ok(v2.ok);
+  const inv = bibleInvalidation(script.value, bible(), v2.value);
+  assert.deepEqual(inv.visualShots, ["shot1", "shot3", "shot4"]);
+  assert.deepEqual(inv.narrationShots, []);
+  const voiceRaw = bibleRaw(2);
+  (voiceRaw.characters[0] as Record<string, unknown>)["voice"] = "zh-CN-XiaoyiNeural";
+  const vVoice = parseSeriesBible(voiceRaw);
+  assert.ok(vVoice.ok);
+  const invVoice = bibleInvalidation(script.value, bible(), vVoice.value);
+  assert.deepEqual(invVoice.visualShots, []);
+  assert.deepEqual(invVoice.narrationShots, ["shot1", "shot3", "shot4"]);
+});
+
+test("IR 解析拒绝：未定义角色/场景/道具/换装、重复镜头、空节拍、非法运镜", () => {
+  const b = bible();
+  assert.ok(parseScriptIr(scriptRaw(), b).ok);
+  const ghost = scriptRaw();
+  ((ghost.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["beats"] as unknown[]) =
+    [{ kind: "dialogue", speaker: "ghost", text: "台词" }];
+  const ghostResult = parseScriptIr(ghost, b);
+  assert.equal(ghostResult.ok, false);
+  if (!ghostResult.ok) assert.match(ghostResult.error.message, /未定义角色说台词/);
+
+  const badLocation = scriptRaw();
+  (badLocation.episodes[0]?.acts[0]?.scenes[0] as Record<string, unknown>)["locationId"] = "nowhere";
+  assert.equal(parseScriptIr(badLocation, b).ok, false);
+
+  const badOutfit = scriptRaw();
+  ((badOutfit.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["cast"] as Record<string, unknown>[])[0] =
+    { characterId: "lin", outfitId: "tuxedo" };
+  assert.equal(parseScriptIr(badOutfit, b).ok, false);
+
+  const dupShot = scriptRaw();
+  (dupShot.episodes[0]?.acts[0]?.scenes[1]?.shots[0] as Record<string, unknown>)["id"] = "shot1";
+  assert.equal(parseScriptIr(dupShot, b).ok, false);
+
+  const emptyBeats = scriptRaw();
+  (emptyBeats.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["beats"] = [];
+  assert.equal(parseScriptIr(emptyBeats, b).ok, false);
+
+  const badCamera = scriptRaw();
+  (badCamera.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["camera"] =
+    { move: "static", speed: "normal", amplitudePermille: 500 };
+  const cameraResult = parseScriptIr(badCamera, b);
+  assert.equal(cameraResult.ok, false);
+  if (!cameraResult.ok) assert.match(cameraResult.error.message, /固定镜头幅度必须为 0/);
+});
+
+test("锚点图：跨场景 tail-head morph 拒绝、边锚不一致拒绝、续集锚只许首镜、接续锚合法", () => {
+  const b = bible();
+  // shot4 在车站场改 tail-head 接雨巷尾帧 = morph 误用
+  const morph = scriptRaw();
+  const shot4 = morph.episodes[0]?.acts[0]?.scenes[1]?.shots[0] as Record<string, unknown>;
+  shot4["continuity"] = "tail-head";
+  shot4["anchors"] = [{ role: "first", source: { kind: "previous-tail" } }];
+  const morphResult = parseScriptIr(morph, b);
+  assert.equal(morphResult.ok, false);
+  if (!morphResult.ok) assert.match(morphResult.error.message, /morph/);
+
+  const noAnchor = scriptRaw();
+  (noAnchor.episodes[0]?.acts[0]?.scenes[0]?.shots[1] as Record<string, unknown>)["anchors"] = [];
+  assert.equal(parseScriptIr(noAnchor, b).ok, false);
+
+  const sequelLate = scriptRaw();
+  (sequelLate.episodes[0]?.acts[0]?.scenes[0]?.shots[1] as Record<string, unknown>)["anchors"] =
+    [{ role: "first", source: { kind: "prior-episode-tail", assetHash: HASH } }];
+  assert.equal(parseScriptIr(sequelLate, b).ok, false);
+
+  // 已有视频接续：首镜 source-video 锚点合法
+  const extend = scriptRaw();
+  (extend.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["anchors"] =
+    [{ role: "first", source: { kind: "source-video", assetHash: HASH, atTicks: 600000 } }];
+  assert.ok(parseScriptIr(extend, b).ok);
+  // 首尾双锚无 locationId 拒绝
+  const dualNoLocation = scriptRaw();
+  delete (dualNoLocation.episodes[0]?.acts[0]?.scenes[0] as Record<string, unknown>)["locationId"];
+  (dualNoLocation.episodes[0]?.acts[0]?.scenes[0]?.shots[0] as Record<string, unknown>)["anchors"] = [
+    { role: "first", source: { kind: "asset", assetHash: HASH } },
+    { role: "last", source: { kind: "asset", assetHash: HASH } },
+  ];
+  assert.equal(parseScriptIr(dualNoLocation, b).ok, false);
+});
+
+test("运镜编译双方言：同一 ShotSpec 机位前置/主体前置，圣经模板合成", () => {
+  const script = parseScriptIr(scriptRaw(), bible());
+  assert.ok(script.ok);
+  const flat = flattenScript(script.value)[0];
+  assert.ok(flat);
+  const cameraFirst = compileShotPrompt(flat, bible(), "camera-first");
+  const subjectFirst = compileShotPrompt(flat, bible(), "subject-first");
+  assert.ok(cameraFirst.ok && subjectFirst.ok);
+  assert.match(cameraFirst.value.prompt, /^中景，平视机位，慢速缓慢推近/);
+  assert.match(subjectFirst.value.prompt, /中景，平视机位，慢速缓慢推近（幅度 400‰）$/);
+  for (const compiled of [cameraFirst.value, subjectFirst.value]) {
+    assert.match(compiled.prompt, /黄色雨衣/);
+    assert.match(compiled.prompt, /雨夜小巷/);
+    assert.match(compiled.prompt, /红色雨伞/);
+    assert.match(compiled.prompt, /水彩漫剧/);
+    assert.match(compiled.negativePrompt, /多余手指/);
+    assert.ok(compiled.referenceAssets.includes(HASH as never));
+  }
+});
+
+test("takes：多候选记录/幂等/冲突、换选失效只沿 tail-head 链", () => {
+  const script = parseScriptIr(scriptRaw(), bible());
+  assert.ok(script.ok);
+  const dependents = continuityDependents(script.value, "shot1");
+  assert.ok(dependents.ok);
+  assert.deepEqual(dependents.value, ["shot1", "shot2", "shot3"]);
+  const cutDependents = continuityDependents(script.value, "shot3");
+  assert.ok(cutDependents.ok);
+  assert.deepEqual(cutDependents.value, ["shot3"]);
+
+  const take = (id: string, hash: string) => ({
+    id, shotId: "shot1", requestId: `gen-${id}`, assetHash: hash as never,
+    mediaKind: "video" as const,
+    cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
+    deliveredBy: "chat", deliveredAtMs: 1000,
+  });
+  let set = emptyTakeSet("shot1");
+  const first = recordTake(set, take("t1", HASH));
+  assert.ok(first.ok);
+  set = first.value;
+  assert.equal(set.selectedTakeId, "t1");
+  const second = recordTake(set, take("t2", "b".repeat(64)));
+  assert.ok(second.ok);
+  set = second.value;
+  assert.equal(set.takes.length, 2);
+  assert.equal(recordTake(set, take("t1", HASH)).ok, true);
+  assert.equal(recordTake(set, take("t1", "c".repeat(64))).ok, false);
+  const selected = selectTake(set, "t2");
+  assert.ok(selected.ok);
+  assert.equal(selected.value.changed, true);
+  assert.equal(selected.value.set.selectedTakeId, "t2");
+  const reselected = selectTake(selected.value.set, "t2");
+  assert.ok(reselected.ok);
+  assert.equal(reselected.value.changed, false);
+  assert.equal(selectTake(set, "nope").ok, false);
+  assert.ok(parseTakeSet(JSON.parse(JSON.stringify(set))).ok);
+  assert.equal(parseTakeSet({ ...set, selectedTakeId: "ghost" }).ok, false);
+});
+
+test("连续性 QA：记录解析、drift/fail 触发重抽、pending 不触发", () => {
+  const check = {
+    id: "chk1", shotId: "shot1", referenceRole: "character",
+    referenceAsset: HASH, frameAsset: "b".repeat(64),
+    verdict: "drift", reviewer: { kind: "human", id: "air" },
+    note: "围巾颜色漂移", checkedAtMs: 2000,
+  };
+  const parsed = parseContinuityCheck(check);
+  assert.ok(parsed.ok);
+  assert.equal(continuityNeedsRetake(parsed.value), true);
+  const pending = parseContinuityCheck({ ...check, verdict: "pending" });
+  assert.ok(pending.ok);
+  assert.equal(continuityNeedsRetake(pending.value), false);
+  assert.equal(parseContinuityCheck({ ...check, verdict: "maybe" }).ok, false);
+  assert.equal(parseContinuityCheck({ ...check, frameAsset: "nope" }).ok, false);
+});

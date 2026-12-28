@@ -46,6 +46,7 @@ import {
   type FileStore,
   type RenderOutcome,
 } from "@aircreach/air-reel-platform";
+import { explainerToScriptIr } from "./ir-entry.js";
 
 export interface ExplainerVisual {
   readonly file: string;
@@ -437,6 +438,8 @@ export async function runExplainerRecipe(
   const author = options.author ?? "recipe";
   const stage = (s: RecipeStage, detail: string): void => options.onStage?.(s, detail);
   stage("script", script.title);
+  const ir = explainerToScriptIr(script);
+  if (!ir.ok) return ir;
   const projectId = parseProjectId(script.projectId);
   if (!projectId.ok) return projectId;
   const seed = parseSeed(script.seed);

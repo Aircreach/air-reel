@@ -63,6 +63,7 @@ import type {
   ExplainerScript,
   ExplainerVariant,
 } from "./explainer.js";
+import { generatedToScriptIr } from "./ir-entry.js";
 import { parseExplainerScript, readContainedRecipeFile } from "./explainer.js";
 
 export interface GeneratedCharacter {
@@ -103,6 +104,8 @@ export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
   readonly scenes: readonly GeneratedScene[];
   /** 指定生成 Provider；省略=协商选择。 */
   readonly generationProviderId?: string;
+  /** 附加意见（长视频模型 scriptIr/seriesBible 引用，docs/10）：随配方落层。 */
+  readonly extraOpinions?: Readonly<Record<string, JsonValue>>;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -364,6 +367,8 @@ export async function runGeneratedRecipe(
 ): Promise<Result<GeneratedReport>> {
   const author = options.author ?? "recipe";
   const stage = (s: string, d: string): void => options.onStage?.(s, d);
+  const ir = generatedToScriptIr(script);
+  if (!ir.ok) return ir;
   const projectId = parseProjectId(script.projectId);
   if (!projectId.ok) return projectId;
   const seed = parseSeed(script.seed);
@@ -555,6 +560,11 @@ export async function runGeneratedRecipe(
   if (Object.keys(configOpinions).length > 0) {
     const r = await dispatchLayer(bus, meta.id, "config", 20, "config", author,
       configOpinions, "生成配方 runtime 锁定/预算意见");
+    if (!r.ok) return r;
+  }
+  if (script.extraOpinions && Object.keys(script.extraOpinions).length > 0) {
+    const r = await dispatchLayer(bus, meta.id, "longform", 25, "longform", author,
+      script.extraOpinions, "长视频业务模型意见（剧本 IR/圣经引用）");
     if (!r.ok) return r;
   }
   return continueGeneratedRecipe(store, bus, ports, {

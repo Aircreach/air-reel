@@ -24,6 +24,7 @@ import type {
 } from "@aircreach/air-reel-domain";
 import type { CommandBus } from "./bus.js";
 import { GenerationModule } from "./service/generation.js";
+import { LongformModule } from "./service/longform.js";
 import { ProposalsModule } from "./service/proposals.js";
 import { QueriesModule } from "./service/queries.js";
 import { RecipesModule } from "./service/recipes.js";
@@ -54,6 +55,7 @@ export class AirReelService {
   private readonly renderJobs: RenderJobsModule;
   private readonly generation: GenerationModule;
   private readonly recipes: RecipesModule;
+  private readonly longform: LongformModule;
 
   constructor(store: FileStore, bus: CommandBus, ports: ServicePorts) {
     const ctx = new ServiceContext(store, bus, ports);
@@ -66,6 +68,9 @@ export class AirReelService {
     );
     this.renderJobs = new RenderJobsModule(ctx);
     this.recipes = new RecipesModule(ctx);
+    this.longform = new LongformModule(ctx, (id, proposal, key, revision) =>
+      this.proposals.propose(id, proposal, key, revision),
+    );
   }
 
   // ---- 读工具（queries）----
@@ -246,6 +251,38 @@ export class AirReelService {
   ): Promise<Result<JsonValue>> {
     return this.generation.keyframePropose(id, fulfillmentId, author, idempotencyKey, expectedRevision);
   }
+  // ---- 长视频业务（longform，docs/10）----
+  biblePut(id: ProjectId, bible: unknown, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.longform.biblePut(id, bible, key, revision);
+  }
+  bibleGet(bibleId: string, version?: number): Promise<Result<JsonValue>> {
+    return this.longform.bibleGet(bibleId, version);
+  }
+  scriptValidate(input: Parameters<LongformModule["scriptValidate"]>[0]): Promise<Result<JsonValue>> {
+    return this.longform.scriptValidate(input);
+  }
+  bibleInvalidationReport(input: Parameters<LongformModule["bibleInvalidationReport"]>[0]): Promise<Result<JsonValue>> {
+    return this.longform.bibleInvalidationReport(input);
+  }
+  shotCompile(input: Parameters<LongformModule["shotCompile"]>[0]): Promise<Result<JsonValue>> {
+    return this.longform.shotCompile(input);
+  }
+  takeList(id: ProjectId, shotId?: string): Promise<Result<JsonValue>> {
+    return this.longform.takeList(id, shotId);
+  }
+  takeRecord(id: ProjectId, input: Parameters<LongformModule["takeRecord"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.longform.takeRecord(id, input, key, revision);
+  }
+  takeSelect(id: ProjectId, shotId: string, takeId: string, key: string, revision: number, author?: string): Promise<Result<JsonValue>> {
+    return this.longform.takeSelect(id, shotId, takeId, key, revision, author);
+  }
+  continuityList(id: ProjectId, shotId?: string): Promise<Result<JsonValue>> {
+    return this.longform.continuityList(id, shotId);
+  }
+  continuityRecord(id: ProjectId, input: Parameters<LongformModule["continuityRecord"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.longform.continuityRecord(id, input, key, revision);
+  }
+
   // ---- 配方（recipes，经注入 RecipePort）----
   runRecipe(
     kind: RecipeKind,
