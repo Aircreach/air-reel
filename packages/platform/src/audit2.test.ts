@@ -143,6 +143,21 @@ test("交付：rights 必填、实际成本缺省维回填预估、超预算拒�
   }
 });
 
+test("交付：数 MB 视频 base64 不栈溢出（分组重复正则回归）", async () => {
+  const s = await setup({ generationProviders: [fakeChat] });
+  try {
+    const fulfillmentId = await requestVisual(s, "req-large");
+    const bytesBase64 = Buffer.alloc(6 * 1024 * 1024, 7).toString("base64");
+    const delivered = await s.service.deliverFulfillment(s.id, fulfillmentId, {
+      bytesBase64, mediaType: "image/png", license: "x", rights: "unconfirmed",
+      deliveredBy: "tester",
+    }, "d-large", s.revision);
+    assert.ok(delivered.ok, delivered.ok ? "" : delivered.error.message);
+  } finally {
+    await rm(s.root, { recursive: true, force: true });
+  }
+});
+
 test("空注册表：权利/许可/履约硬要求拒绝，无要求才聊天中介挂起", async () => {
   const s = await setup({});
   try {

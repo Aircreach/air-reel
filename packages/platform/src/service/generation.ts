@@ -480,11 +480,13 @@ export class GenerationModule {
               });
         if (input.bytesBase64 !== undefined) {
           // 严格 base64：非法字符/空白/非规范填充一律拒绝，不靠宽容解码猜。
+          // 禁止四字符分组重复正则：数 MB 视频的 base64 会让 V8 正则栈溢出
+          // （Maximum call stack size exceeded）；线性字符集检查 + 长度对齐 +
+          // 下方规范编码往返比对共同保证严格性。
           if (
             input.bytesBase64 === "" ||
-            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-              input.bytesBase64,
-            )
+            input.bytesBase64.length % 4 !== 0 ||
+            !/^[A-Za-z0-9+/]*={0,2}$/.test(input.bytesBase64)
           ) {
             return err({ kind: "validation", message: "bytesBase64 不是严格 base64 编码" });
           }
