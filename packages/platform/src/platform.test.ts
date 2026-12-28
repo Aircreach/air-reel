@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { frameRate, ok, parseLayerId, parseProjectId, parseSeed } from "@aircreach/air-reel-core";
+import { frameRate, hashBytes, ok, parseLayerId, parseProjectId, parseSeed } from "@aircreach/air-reel-core";
 import { proposalHash, type Command, type Layer, type ProjectMeta, type Proposal } from "@aircreach/air-reel-domain";
 import { CommandBus, FileStore, PluginHost, runPlan } from "./index.js";
 import { planProject } from "@aircreach/air-reel-engine";
@@ -61,8 +61,8 @@ test("bus：建项目、分发幂等、提案审批哈希绑定", async () => {
     // 未审批不可应用
     assert.equal((await bus.applyProposal(meta().id, proposal.id)).ok, false);
     // 哈希不对审批无效
-    assert.equal((await bus.approve(meta().id, proposal.id, "0".repeat(64))).ok, false);
-    assert.ok((await bus.approve(meta().id, proposal.id, proposalHash(proposal))).ok);
+    assert.equal((await bus.approve(meta().id, proposal.id, "0".repeat(64), { approver: "air", approvedAtMs: 1 })).ok, false);
+    assert.ok((await bus.approve(meta().id, proposal.id, proposalHash(proposal), { approver: "air", approvedAtMs: 1 })).ok);
     const applied = await bus.applyProposal(meta().id, proposal.id);
     assert.ok(applied.ok);
     assert.equal(applied.value.revision, 2);
@@ -80,13 +80,29 @@ test("runner：缓存命中不重跑、配额拒绝", async () => {
     await bus.createProject(meta());
     const state = await bus.dispatch(meta().id, structureCmd("字幕"));
     assert.ok(state.ok);
-    const plan = planProject(state.value, { providerId: "fake", loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 } });
+    const plan = planProject(state.value, { providerId: "fake", providerFingerprint: "fake@test-1", ffmpegVersion: "ffmpeg-test", loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 } });
     assert.ok(plan.ok);
     let calls = 0;
     const handlers = {
-      "render-scene": async () => { calls++; return ok({ blob: "x" }); },
-      concat: async () => { calls++; return ok({ blob: "y" }); },
-      qa: async () => { calls++; return ok({ pass: true }); },
+      "render-scene": async () => {
+        calls++;
+        return ok({ blob: hashBytes(new TextEncoder().encode("scene")), sceneId: "s1", providerId: "fake" });
+      },
+      concat: async () => {
+        calls++;
+        return ok({
+          blob: hashBytes(new TextEncoder().encode("concat")),
+          loudnessBefore: { integratedLufsX100: -2000, truePeakDbX100: -300, silent: false },
+        });
+      },
+      qa: async () => {
+        calls++;
+        return ok({
+          pass: true,
+          verdicts: [{ checkId: "duration", pass: true, detail: "d", measured: "0", threshold: "1" }],
+          loudness: { integratedLufsX100: -1400, truePeakDbX100: -150, silent: false },
+        });
+      },
     };
     const first = await runPlan(plan.value, handlers, store, { concurrency: 2, maxActions: 10 });
     assert.ok(first.ok);
@@ -105,7 +121,7 @@ test("runner：缓存命中不重跑、配额拒绝", async () => {
 test("host：未授予能力拒绝发放", () => {
   const host = new PluginHost();
   const provider = {
-    id: "p1", caps: { mediaKinds: ["code-scene"] as const, maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" as const, license: { class: "permissive" as const, note: "test" } },
+    id: "p1", version: "test-1", caps: { mediaKinds: ["code-scene"] as const, maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed" as const, license: { class: "permissive" as const, note: "test" } },
     capabilities: ["process", "fs-write"] as const, determinism: "deterministic" as const,
     fulfillment: "automatic-api" as const,
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 }),

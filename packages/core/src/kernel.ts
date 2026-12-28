@@ -17,6 +17,11 @@ export type Seed = Brand<string, "Seed">;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 
+/** ID 形状谓词：与品牌 ID 同一规则，供未品牌化的标识（如 scene id）边界校验。 */
+export function isIdString(raw: unknown): raw is string {
+  return typeof raw === "string" && ID_PATTERN.test(raw);
+}
+
 function parseId<B extends string>(raw: unknown, what: string): Result<Brand<string, B>> {
   if (typeof raw !== "string" || !ID_PATTERN.test(raw)) {
     return err({ kind: "validation", message: `${what} 不合法: ${String(raw)}` });

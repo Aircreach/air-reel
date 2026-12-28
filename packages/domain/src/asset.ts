@@ -8,7 +8,7 @@ import {
   type Result,
   type Schema,
 } from "@aircreach/air-reel-core";
-import { sInt, sMap, sObject, sOptional, sRecord, sString } from "./schema-impl.js";
+import { sEnum, sInt, sMap, sObject, sOptional, sRecord, sString } from "./schema-impl.js";
 
 /** 成本多维向量：货币/配额/墙钟分开记，平台不预设汇率（docs/08）。 */
 export interface CostVector {
@@ -23,9 +23,27 @@ export const addCost = (a: CostVector, b: CostVector): CostVector => ({
   wallClockMs: a.wallClockMs + b.wallClockMs,
 });
 
+/**
+ * 素材产出权利状态（结构化，必填不许缺省猜测）：
+ * - commercial-confirmed：权利已确认可商用；
+ * - unconfirmed：来源已知但商用权利未获明示（如非官方端点配音）；
+ * - unknown：本地导入/占位/程序生成，权利未声明。
+ * 与 license 自由文本分维：license 是声明原文，rights 是机制判定依据，
+ * 渲染权利门只认 rights，不解析 license 文本。
+ */
+export type AssetRights = "commercial-confirmed" | "unconfirmed" | "unknown";
+export const ASSET_RIGHTS: readonly AssetRights[] = [
+  "commercial-confirmed",
+  "unconfirmed",
+  "unknown",
+];
+export const isAssetRights = (value: unknown): value is AssetRights =>
+  typeof value === "string" && (ASSET_RIGHTS as readonly string[]).includes(value);
+
 export interface Provenance {
   readonly source: string;
   readonly license: string;
+  readonly rights: AssetRights;
   readonly generator?: string;
   readonly prompt?: string;
   readonly seed?: string;
@@ -42,11 +60,26 @@ export interface Asset {
 }
 
 export function validateAsset(asset: Asset): Result<Asset> {
-  if (!asset.provenance.source || !asset.provenance.license) {
+  const { source, license, rights, cost } = asset.provenance;
+  if (source.trim() === "" || license.trim() === "") {
     return err({ kind: "validation", message: `素材 ${asset.hash} 缺出处或许可，禁止进成片` });
   }
-  if (asset.byteLength < 0 || !Number.isInteger(asset.byteLength)) {
-    return err({ kind: "validation", message: `素材 ${asset.hash} byteLength 不合法` });
+  if (!isAssetRights(rights)) {
+    return err({
+      kind: "validation",
+      message: `素材 ${asset.hash} rights 不合法: ${String(rights)}（须为 ${ASSET_RIGHTS.join("|")}）`,
+    });
+  }
+  if (!Number.isInteger(asset.byteLength) || asset.byteLength <= 0) {
+    return err({ kind: "validation", message: `素材 ${asset.hash} byteLength 必须是正整数` });
+  }
+  for (const dim of ["currencyMinor", "quotaUnits", "wallClockMs"] as const) {
+    if (!Number.isInteger(cost[dim]) || cost[dim] < 0) {
+      return err({
+        kind: "validation",
+        message: `素材 ${asset.hash} cost.${dim} 必须是非负整数: ${String(cost[dim])}`,
+      });
+    }
   }
   return ok(asset);
 }
@@ -59,6 +92,7 @@ export const assetSchema: Schema<Asset> = sMap(
     provenance: sObject({
       source: sString,
       license: sString,
+      rights: sEnum(ASSET_RIGHTS),
       generator: sOptional(sString),
       prompt: sOptional(sString),
       seed: sOptional(sString),
@@ -72,6 +106,7 @@ export const assetSchema: Schema<Asset> = sMap(
     const provenance: Provenance = {
       source: raw.provenance.source,
       license: raw.provenance.license,
+      rights: raw.provenance.rights,
       cost: raw.provenance.cost,
       ...(raw.provenance.generator !== undefined ? { generator: raw.provenance.generator } : {}),
       ...(raw.provenance.prompt !== undefined ? { prompt: raw.provenance.prompt } : {}),

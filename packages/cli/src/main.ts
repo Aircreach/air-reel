@@ -14,6 +14,7 @@ import {
 import {
   commandSchema,
   stateHash,
+  validateCanvasDimensions,
   type ProjectMeta,
 } from "@aircreach/air-reel-domain";
 import { defaultLoudnessTarget, judgeAll } from "@aircreach/air-reel-engine";
@@ -23,6 +24,7 @@ import {
   FileStore,
   serveMcpStdio,
   startHttpServer,
+  validateOutputName,
   type RenderPort,
 } from "@aircreach/air-reel-platform";
 import {
@@ -53,12 +55,14 @@ const req = (value: string | undefined, usage: string): string =>
   value === undefined ? fail(usage) : value;
 
 const USAGE =
-  "用法: air-reel <init|recipe|apply|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
-  "  init   <root> <projectId> <title> [width height]\n" +
+  "用法: air-reel <init|recipe|gen-recipe|gen-resume|dispatch|status|replay|render|qa|cost|serve|studio|mcp|tts> ...\n" +
+  "  init   <root> <projectId> <title> [width height]  画布正偶数整数、≤8K\n" +
   "  recipe <root> <script.json> [outputName]  讲解配方一条命令（脚本→分镜→配音→渲染→QA）\n" +
-  "  gen-recipe <root> <script.json> [outputName] 生成混排配方（聊天中介挂起待履约）\n" +
-  "  gen-resume <root> <projectId> [outputName]   外部交付/审批后继续生成闭环\n" +
-  "  apply  <root> <projectId> <command.json>\n" +
+  "  gen-recipe <root> <script.json> [outputName] [--approver <name>] [--auto-approve]\n" +
+  "             生成混排配方（聊天中介挂起待履约；关键帧默认不自批，停待审批）\n" +
+  "  gen-resume <root> <projectId> [outputName] [--approver <name>] [--auto-approve]\n" +
+  "             外部交付/审批后继续生成闭环\n" +
+  "  dispatch <root> <projectId> <command.json>  直落命令（绕提案审批，本地运维用）\n" +
   "  status <root> <projectId>\n" +
   "  cost   <root> <projectId>                 成本报告（账本实际/偏差/预算/区间）\n" +
   "  replay <root> <projectId>                 日志回放哈希校验\n" +
@@ -138,16 +142,18 @@ function makeRecipePorts(
         ...(options.onProgress ? { onProgress: options.onProgress } : {}),
       });
       // 配方渲染也登记任务：Studio 联系表/QA 与工具面渲染同一呈现。
+      // 登记失败上抛，不假装任务已记录。
       const jobs = await store.readJobs(projectId);
-      if (jobs.ok) {
+      if (!jobs.ok) return jobs;
+      {
         const jobId = `recipe-render-${options.variant ?? "base"}-${outputName}`;
-        await store.writeJobs(projectId, [
+        const written = await store.writeJobs(projectId, [
           ...jobs.value.filter((j) => j.id !== jobId),
           outcome.ok
             ? {
                 id: jobId,
                 kind: "render" as const,
-                status: "succeeded" as const,
+                status: outcome.value.qaPass ? ("succeeded" as const) : ("qa-failed" as const),
                 outputPath: outcome.value.outputPath,
                 qaPass: outcome.value.qaPass,
                 qaVerdicts: outcome.value.qaVerdicts,
@@ -166,6 +172,7 @@ function makeRecipePorts(
                 ...(options.variant ? { variant: options.variant } : {}),
               },
         ]);
+        if (!written.ok) return written;
       }
       return outcome;
     },
@@ -188,7 +195,13 @@ function makeMeta(
   };
 }
 
-function parseFlags(args: readonly string[]): {
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["auto-approve"]);
+
+/** 未知 flag 直接拒绝（拼写错误不静默吞掉）；allowed 为本命令合法集。 */
+function parseFlags(
+  args: readonly string[],
+  allowed: readonly string[],
+): {
   readonly positional: readonly string[];
   readonly flags: Readonly<Record<string, string>>;
 } {
@@ -197,9 +210,15 @@ function parseFlags(args: readonly string[]): {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
     if (arg.startsWith("--")) {
+      const name = arg.slice(2);
+      if (!allowed.includes(name)) fail(`未知参数 ${arg}\n${USAGE}`);
+      if (BOOLEAN_FLAGS.has(name)) {
+        flags[name] = "true";
+        continue;
+      }
       const value = args[i + 1];
-      if (value === undefined) fail(`参数 ${arg} 缺值\n${USAGE}`);
-      flags[arg.slice(2)] = value as string;
+      if (value === undefined || value.startsWith("--")) fail(`参数 ${arg} 缺值\n${USAGE}`);
+      flags[name] = value as string;
       i++;
     } else {
       positional.push(arg);
@@ -207,6 +226,9 @@ function parseFlags(args: readonly string[]): {
   }
   return { positional, flags };
 }
+
+const checkedOutputName = (raw: string | undefined): string | undefined =>
+  raw === undefined ? undefined : unwrap(validateOutputName(raw));
 
 /** 生成配方端口：无真生成 Provider 注册（聊天中介挂起，适配层履约）。 */
 function makeGeneratedPorts(
@@ -220,11 +242,18 @@ async function main(argv: readonly string[]): Promise<void> {
   const [command, ...args] = argv;
   switch (command) {
     case "init": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
-      const title = req(args[2], USAGE);
-      const width = args[3] ? Number(args[3]) : 1280;
-      const height = args[4] ? Number(args[4]) : 720;
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const title = req(positional[2], USAGE);
+      const parseDim = (raw: string | undefined, fallback: number): number => {
+        if (raw === undefined) return fallback;
+        if (!/^\d+$/.test(raw)) fail(`画布尺寸必须是正偶数整数: ${raw}`);
+        return Number(raw);
+      };
+      const width = parseDim(positional[3], 1280);
+      const height = parseDim(positional[4], 720);
+      unwrap(validateCanvasDimensions(width, height));
       const { bus } = makeComposition(root);
       const state = unwrap(
         await bus.createProject(makeMeta(projectId, title, "air-reel-seed", width, height)),
@@ -233,9 +262,10 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "recipe": {
-      const root = req(args[0], USAGE);
-      const scriptPath = req(args[1], USAGE);
-      const outputName = args[2];
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const scriptPath = req(positional[1], USAGE);
+      const outputName = checkedOutputName(positional[2]);
       const composition = makeComposition(root);
       const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
       const script = unwrap(parseExplainerScript(raw));
@@ -258,9 +288,10 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "gen-recipe": {
-      const root = req(args[0], USAGE);
-      const scriptPath = req(args[1], USAGE);
-      const outputName = args[2];
+      const { positional, flags } = parseFlags(args, ["approver", "auto-approve"]);
+      const root = req(positional[0], USAGE);
+      const scriptPath = req(positional[1], USAGE);
+      const outputName = checkedOutputName(positional[2]);
       const composition = makeComposition(root);
       const raw: unknown = JSON.parse(await readFile(scriptPath, "utf8")) as unknown;
       const script = unwrap(parseGeneratedScript(raw));
@@ -269,7 +300,10 @@ async function main(argv: readonly string[]): Promise<void> {
           composition.store, composition.bus, scriptPath,
           makeGeneratedPorts(composition, script),
           {
-            author: "air", approver: "air",
+            author: "air",
+            // 默认不代批：只有显式 --approver（与作者不同）或 --auto-approve 才代批。
+            ...(flags["approver"] ? { approver: flags["approver"] } : {}),
+            ...(flags["auto-approve"] ? { autoApprove: true } : {}),
             ...(outputName ? { outputName } : {}),
             onStage: (stageName, detail) =>
               console.error(`[gen-recipe] ${stageName}: ${detail}`),
@@ -283,9 +317,10 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "gen-resume": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
-      const outputName = args[2];
+      const { positional, flags } = parseFlags(args, ["approver", "auto-approve"]);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const outputName = checkedOutputName(positional[2]);
       const composition = makeComposition(root);
       const report = unwrap(
         await continueGeneratedRecipe(
@@ -295,7 +330,9 @@ async function main(argv: readonly string[]): Promise<void> {
           }),
           {
             projectId: unwrap(parseProjectId(projectId)),
-            author: "air", approver: "air",
+            author: "air",
+            ...(flags["approver"] ? { approver: flags["approver"] } : {}),
+            ...(flags["auto-approve"] ? { autoApprove: true } : {}),
             ...(outputName ? { outputName } : {}),
             onStage: (stageName, detail) =>
               console.error(`[gen-resume] ${stageName}: ${detail}`),
@@ -308,10 +345,11 @@ async function main(argv: readonly string[]): Promise<void> {
       }
       return;
     }
-    case "apply": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
-      const commandPath = req(args[2], USAGE);
+    case "dispatch": {
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
+      const commandPath = req(positional[2], USAGE);
       const { bus } = makeComposition(root);
       const id = unwrap(parseProjectId(projectId));
       const parsed = commandSchema.parse(
@@ -322,24 +360,27 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "status": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
       const { service } = makeComposition(root);
       const status = unwrap(await service.status(unwrap(parseProjectId(projectId))));
       console.log(JSON.stringify(status, null, 2));
       return;
     }
     case "cost": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
       const { service } = makeComposition(root);
       const report = unwrap(await service.costReport(unwrap(parseProjectId(projectId))));
       console.log(JSON.stringify(report, null, 2));
       return;
     }
     case "replay": {
-      const root = req(args[0], USAGE);
-      const projectId = req(args[1], USAGE);
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const projectId = req(positional[1], USAGE);
       const { bus } = makeComposition(root);
       const id = unwrap(parseProjectId(projectId));
       const first = unwrap(await bus.state(id));
@@ -356,7 +397,7 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "render": {
-      const { positional, flags } = parseFlags(args);
+      const { positional, flags } = parseFlags(args, ["variant", "provider", "license", "rights"]);
       const root = req(positional[0], USAGE);
       const projectId = req(positional[1], USAGE);
       const output = req(positional[2], USAGE);
@@ -387,6 +428,7 @@ async function main(argv: readonly string[]): Promise<void> {
             cached: result.cached,
             durationTicks: result.durationTicks,
             providerId: result.providerId,
+            sceneProviders: result.sceneProviders,
             variant: result.variant,
             wallClockMs: Date.now() - started,
             finalHash: result.finalHash,
@@ -399,7 +441,7 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "qa": {
-      const { positional, flags } = parseFlags(args);
+      const { positional, flags } = parseFlags(args, ["variant"]);
       const root = req(positional[0], USAGE);
       const projectId = req(positional[1], USAGE);
       const file = req(positional[2], USAGE);
@@ -419,8 +461,9 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "serve": {
-      const root = req(args[0], USAGE);
-      const port = args[1] ? Number(args[1]) : 8730;
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const port = positional[1] ? Number(positional[1]) : 8730;
       const { store, service } = makeComposition(root);
       await store.init();
       const started = await startHttpServer(service, port);
@@ -431,8 +474,9 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "studio": {
-      const root = req(args[0], USAGE);
-      const port = args[1] ? Number(args[1]) : 8731;
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
+      const port = positional[1] ? Number(positional[1]) : 8731;
       const composition = makeComposition(root);
       await composition.store.init();
       const started = await startStudioServer(
@@ -461,16 +505,18 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     case "mcp": {
-      const root = req(args[0], USAGE);
+      const { positional } = parseFlags(args, []);
+      const root = req(positional[0], USAGE);
       const { store, service } = makeComposition(root);
       await store.init();
       await serveMcpStdio(service);
       return;
     }
     case "tts": {
-      const text = req(args[0], USAGE);
-      const output = req(args[1], USAGE);
-      const provider = createEdgeTtsProvider(args[2] ? { voice: args[2] } : {});
+      const { positional } = parseFlags(args, []);
+      const text = req(positional[0], USAGE);
+      const output = req(positional[1], USAGE);
+      const provider = createEdgeTtsProvider(positional[2] ? { voice: positional[2] } : {});
       const result = unwrap(await provider.synthesize({ text }));
       await writeFile(output, result.audio);
       console.log(

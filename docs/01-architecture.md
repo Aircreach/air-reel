@@ -8,7 +8,7 @@ studio ──→ platform(命令总线/查询) ──→ engine ──→ domain
   │  └────→ recipes ──→ platform/engine/domain/core（只组合公开能力）
   └─只读─→ domain(读模型，白名单执法，见 docs/02)
 providers-* ──→ engine 契约 + core（插件环，互不调用）
-cli ──→ 全部（唯一组合根）；mcp / Muse 适配层 ──→ platform 命令总线
+cli ──→ 全部（唯一组合根）；Muse 适配层（仓外）──→ platform 工具面（HTTP/MCP）
 ```
 
 - **L0 内核** `core`：Time、Signal 代数、图、Schema 抽象接口、品牌类型、Result/错误分类。
@@ -19,7 +19,9 @@ cli ──→ 全部（唯一组合根）；mcp / Muse 适配层 ──→ platf
 - **插件环** `providers-*`：实现 L2 契约，被 L3 宿主加载。只依赖契约包，互不调用。
 - **L3 平台服务** `platform`：存储后端、动作调度/队列、插件宿主与能力发放、
   命令总线 + HTTP 面。CLI/MCP 不是平台的一部分，是总线的客户端。
-- **L4 界面** `studio`：三视图、Inspector、提案 diff。写操作只经命令总线；
+- **L4 界面** `studio`：现状只有 Storyboard 视图 + 提案 diff + 状态清单
+  （Timeline/Transcript 前端未做，ADR-014 UI 后置，后端投影/工具面已备，
+  不冒充三视图）。写操作只经命令总线；
   读操作可直达 domain 读模型（唯一允许的跨层边，只读、类型强制）。
 - **配方** `recipes`：pipeline 模板，被 cli 与 studio 消费；只组合公开能力，不加新原语。
   外部世界（TTS 合成、渲染执行）以端口注入，配方不认识具体 Provider 包。
@@ -39,5 +41,7 @@ cli ──→ 全部（唯一组合根）；mcp / Muse 适配层 ──→ platf
 包的等级 = 其最高模块等级；等级只升不降，除非 ADR 说明降级理由。
 
 ## 包划分（pnpm monorepo，`@aircreach/air-reel-*`）
-core / domain / engine / platform / studio / recipes / providers-* / cli / mcp。
+core / domain / engine / platform / studio / recipes / providers-* / cli
+（共十包；MCP 不是独立包，是 platform 内的传输面模块 `platform/src/mcp.ts`，
+与 HTTP 共用 tools.ts 工具定义）。
 包数宁少勿多：新包必须证明独立发布或独立依赖价值。

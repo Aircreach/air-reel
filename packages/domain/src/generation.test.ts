@@ -58,7 +58,7 @@ const request: GenerationRequest = {
 const delivery: GenerationDelivery = {
   assetHash: hashBytes(new TextEncoder().encode("img")),
   mediaType: "image/png", byteLength: 3,
-  provenance: { source: "fake-chat", license: "test", prompt: "p",
+  provenance: { source: "fake-chat", license: "test", rights: "unconfirmed", prompt: "p",
     cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 5 } },
   deliveredBy: "tester", deliveredAtMs: 1500, idempotencyKey: "d1",
 };

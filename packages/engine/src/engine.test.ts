@@ -55,7 +55,7 @@ test("compose：同一 F 求值场景与字幕", () => {
 
 test("plan：改一镜头只失效受影响子图", () => {
   const planOptions = {
-    providerId: "hyperframes",
+    providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test",
     loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 },
   };
   const before = planProject(stateWith("字幕二"), planOptions);
@@ -67,7 +67,7 @@ test("plan：改一镜头只失效受影响子图", () => {
 
 test("negotiate：可行性过滤 + 策略选择", () => {
   const cheap = defineProvider({
-    id: "cheap", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
+    id: "cheap", version: "test-1", caps: { mediaKinds: ["code-scene"], maxWidth: 1920, maxHeight: 1080, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["process"], determinism: "deterministic", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 60000 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -88,9 +88,10 @@ test("qa：判定逐条产出结论数据", () => {
     durationTicks: 1200000, expectedDurationTicks: 1200000,
     width: 1280, height: 720, expectedWidth: 1280, expectedHeight: 720,
     integratedLufsX100: -1420, truePeakDbX100: -150,
-    loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 },
-    subtitleCueCount: 2, sceneCount: 2,
-    assetsWithProvenance: 3, assetCount: 3,
+    loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 }, silent: false,
+    frameRate: { num: 30, den: 1 },
+    subtitleCueCount: 2, subtitledSceneCount: 2, emptySubtitleSceneIds: [], sceneCount: 2,
+    referencedWithProvenance: 3, referencedCount: 3,
   });
   assert.equal(verdicts.length, 5);
   assert.ok(verdicts.every((v) => v.pass));
@@ -100,7 +101,8 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   // 模拟未来 providers-tts-* 包：只实现契约并注册，不改任何核心代码。
   const edgeTts = defineProvider({
     id: "tts-edge",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
+    version: "test-1",
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -110,7 +112,8 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
   });
   const azureTts = defineProvider({
     id: "tts-azure",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
+    version: "test-1",
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-confirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net", "model-api"],
     determinism: "generative",
     fulfillment: "automatic-api",
@@ -143,7 +146,8 @@ test("契约：假第二 TTS Provider 零核心改动接入 + 降级留痕", asy
 test("negotiate：商用要求硬过滤权利未明示通道", () => {
   const unconfirmed = defineProvider({
     id: "tts-free",
-    caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
+    version: "test-1",
+    caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1, rights: "commercial-unconfirmed", license: { class: "permissive", note: "test" } },
     capabilities: ["net"], determinism: "generative", fulfillment: "automatic-api",
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 100 }),
     healthCheck: async () => ({ kind: "healthy" as const }),
@@ -151,6 +155,7 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
   });
   const confirmed = defineProvider({
     ...unconfirmed, id: "tts-paid",
+    version: "test-1",
     caps: { ...unconfirmed.caps, rights: "commercial-confirmed" as const },
     estimateCost: () => ({ currencyMinor: 100, quotaUnits: 0, wallClockMs: 100 }),
   });
@@ -173,15 +178,17 @@ test("negotiate：商用要求硬过滤权利未明示通道", () => {
   );
   assert.equal(none.chosen, null);
   // 动态契约校验拒绝缺 rights 的 Provider
-  assert.equal(validateProviderContract({ ...unconfirmed, caps: { mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0 } }).ok, false);
+  assert.equal(validateProviderContract({ ...unconfirmed, caps: { mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1 } }).ok, false);
 });
 
 test("qa：LUFS 偏离与真峰值超限判定", () => {
   const base = {
     durationTicks: 1200000, expectedDurationTicks: 1200000,
     width: 1280, height: 720, expectedWidth: 1280, expectedHeight: 720,
-    loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 },
-    subtitleCueCount: 2, sceneCount: 2, assetsWithProvenance: 1, assetCount: 1,
+    loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 }, silent: false,
+    frameRate: { num: 30, den: 1 },
+    subtitleCueCount: 2, subtitledSceneCount: 2, emptySubtitleSceneIds: [], sceneCount: 2,
+    referencedWithProvenance: 1, referencedCount: 1,
   };
   const quiet = judgeAll({ ...base, integratedLufsX100: -2000, truePeakDbX100: -300 });
   assert.equal(quiet.find((v) => v.checkId === "loudness-lufs")?.pass, false);
@@ -196,11 +203,11 @@ test("qa：LUFS 偏离与真峰值超限判定", () => {
 
 test("plan：改响度目标只失效 concat+qa，不重渲镜头", () => {
   const before = planProject(stateWith("字幕二"), {
-    providerId: "hyperframes",
+    providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test",
     loudnessTarget: { integratedLufsX100: -1400, truePeakMaxDbX100: -100 },
   });
   const after = planProject(stateWith("字幕二"), {
-    providerId: "hyperframes",
+    providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test",
     loudnessTarget: { integratedLufsX100: -1600, truePeakMaxDbX100: -100 },
   });
   assert.ok(before.ok && after.ok);
@@ -210,6 +217,7 @@ test("plan：改响度目标只失效 concat+qa，不重渲镜头", () => {
 test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤", () => {
   const restricted = defineProvider({
     id: "remotion-like",
+    version: "test-1",
     caps: {
       mediaKinds: ["code-scene"], maxWidth: 3840, maxHeight: 2160,
       rights: "commercial-confirmed",
@@ -222,6 +230,7 @@ test("negotiate：许可要求硬过滤受限许可通道，策略也可过滤",
   });
   const permissive = defineProvider({
     ...restricted, id: "hyperframes-like",
+    version: "test-1",
     caps: { ...restricted.caps, license: { class: "permissive" as const, note: "Apache-2.0" } },
     estimateCost: () => ({ currencyMinor: 0, quotaUnits: 0, wallClockMs: 200 }),
   });
@@ -310,10 +319,10 @@ test("plan：variant 派生只失效该规格子图，基础缓存键不变", ()
     return folded.value;
   })();
   const loudnessTarget = { integratedLufsX100: -1400, truePeakMaxDbX100: -100 };
-  const baseBefore = planProject(state, { providerId: "hyperframes", loudnessTarget });
-  const baseAfter = planProject(withVariants, { providerId: "hyperframes", loudnessTarget });
+  const baseBefore = planProject(state, { providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test", loudnessTarget });
+  const baseAfter = planProject(withVariants, { providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test", loudnessTarget });
   const vertical = planProject(withVariants, {
-    providerId: "hyperframes", loudnessTarget, variant: "vertical",
+    providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test", loudnessTarget, variant: "vertical",
   });
   assert.ok(baseBefore.ok && baseAfter.ok && vertical.ok);
   // 加变体意见不改变基础规格计划（缓存不失效）
@@ -330,7 +339,7 @@ test("plan：variant 派生只失效该规格子图，基础缓存键不变", ()
   assert.notEqual(verticalScene.cacheKey, baseAfter.value.actions[0]?.cacheKey);
   // 未声明变体计划直接失败
   assert.equal(
-    planProject(withVariants, { providerId: "hyperframes", loudnessTarget, variant: "nope" }).ok,
+    planProject(withVariants, { providerId: "hyperframes", providerFingerprint: "hyperframes@test-1", ffmpegVersion: "ffmpeg-test", loudnessTarget, variant: "nope" }).ok,
     false,
   );
 });

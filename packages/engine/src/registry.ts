@@ -9,6 +9,8 @@ const FULFILLMENT = ["automatic-api", "chat-mediated", "manual-upload"];
 const MEDIA_KINDS = ["code-scene", "generated-video", "image", "narration", "music"];
 const RIGHTS = ["commercial-confirmed", "commercial-unconfirmed", "noncommercial-only"];
 const LICENSE_CLASSES = ["permissive", "source-available-restricted", "copyleft", "proprietary"];
+const CAPABILITY_KINDS = ["fs-read", "fs-write", "net", "process", "clock", "random", "model-api"];
+const GENERATION_KINDS = ["image", "generated-video"];
 
 /** 动态 Provider 入表前校验：类型只防进程内，跨边界靠运行时（docs/03）。 */
 export function validateProviderContract(raw: unknown): Result<ProviderContract> {
@@ -18,35 +20,58 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
   const p = raw as Record<string, unknown>;
   const bad = (field: string): Result<ProviderContract> =>
     err({ kind: "validation", message: `Provider 契约字段不合法: ${field}` });
-  if (typeof p["id"] !== "string" || p["id"] === "") return bad("id");
+  if (typeof p["id"] !== "string" || p["id"].trim() === "") return bad("id");
+  // version 进缓存键指纹：缺失/空白会让升级不失效旧缓存，必填非空。
+  if (typeof p["version"] !== "string" || p["version"].trim() === "") return bad("version");
   const caps = p["caps"] as Record<string, unknown> | undefined;
+  const mediaKinds = caps?.["mediaKinds"];
   if (
     !caps ||
-    !Array.isArray(caps["mediaKinds"]) ||
-    !caps["mediaKinds"].every((k) => MEDIA_KINDS.includes(k as string)) ||
-    typeof caps["maxWidth"] !== "number" ||
-    typeof caps["maxHeight"] !== "number" ||
-    !RIGHTS.includes(caps["rights"] as string)
+    !Array.isArray(mediaKinds) ||
+    mediaKinds.length === 0 ||
+    !mediaKinds.every((k) => MEDIA_KINDS.includes(k as string)) ||
+    new Set(mediaKinds).size !== mediaKinds.length
   ) {
-    return bad("caps");
+    return bad("caps.mediaKinds（非空、不重复、合法枚举）");
   }
+  const positiveFinite = (v: unknown): boolean =>
+    typeof v === "number" && Number.isFinite(v) && v > 0;
+  if (!positiveFinite(caps["maxWidth"]) || !positiveFinite(caps["maxHeight"])) {
+    return bad("caps.maxWidth/maxHeight（正有限数；无画布通道声明 1）");
+  }
+  if (!RIGHTS.includes(caps["rights"] as string)) return bad("caps.rights");
   const license = caps["license"] as Record<string, unknown> | undefined;
   if (
     !license ||
     !LICENSE_CLASSES.includes(license["class"] as string) ||
-    typeof license["note"] !== "string"
+    typeof license["note"] !== "string" ||
+    license["note"].trim() === ""
   ) {
-    return bad("caps.license");
+    return bad("caps.license（class 合法且 note 非空白）");
   }
-  if (!Array.isArray(p["capabilities"])) return bad("capabilities");
+  const capabilities = p["capabilities"];
+  if (
+    !Array.isArray(capabilities) ||
+    !capabilities.every((k) => CAPABILITY_KINDS.includes(k as string)) ||
+    new Set(capabilities).size !== capabilities.length
+  ) {
+    return bad("capabilities（元素须为合法 CapabilityKind 且不重复）");
+  }
   if (!DETERMINISM.includes(p["determinism"] as string)) return bad("determinism");
   if (!FULFILLMENT.includes(p["fulfillment"] as string)) return bad("fulfillment");
   if (typeof p["estimateCost"] !== "function") return bad("estimateCost");
   if (typeof p["healthCheck"] !== "function") return bad("healthCheck");
   if (typeof p["mapError"] !== "function") return bad("mapError");
   if (p["generate"] !== undefined && typeof p["generate"] !== "function") return bad("generate");
-  if (p["fulfillment"] === "automatic-api" && p["generate"] !== undefined &&
-      !(caps["mediaKinds"] as string[]).some((k) => k === "image" || k === "generated-video")) {
+  const isGeneration = (mediaKinds as string[]).some((k) => GENERATION_KINDS.includes(k));
+  if (p["fulfillment"] !== "automatic-api" && p["generate"] !== undefined) {
+    // 聊天中介/人工上传靠请求单挂起交付，声明 generate 即假装自动（ADR-015）。
+    return bad("generate（chat-mediated/manual-upload 不得声明 generate）");
+  }
+  if (p["fulfillment"] === "automatic-api" && isGeneration && p["generate"] === undefined) {
+    return bad("generate（automatic-api 生成类必须声明 generate 执行口）");
+  }
+  if (p["fulfillment"] === "automatic-api" && p["generate"] !== undefined && !isGeneration) {
     return bad("generate（非生成类 Provider 不许声明生成执行口）");
   }
   return ok(raw as ProviderContract);

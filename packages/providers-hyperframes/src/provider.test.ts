@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hyperframesProvider, sceneHtml } from "./index.js";
+import { buildChildEnv, hyperframesProvider, runProcess, sceneHtml } from "./index.js";
 
 test("契约：caps/确定性/履约方式齐全", () => {
   assert.equal(hyperframesProvider.id, "hyperframes");
@@ -26,8 +26,39 @@ test("sceneHtml：转义与 tick→秒边界量化", () => {
 });
 
 test("estimateCost：按时长与像素缩放", () => {
-  const base = hyperframesProvider.estimateCost({ durationTicks: 120000, width: 1280, height: 720 });
-  const longer = hyperframesProvider.estimateCost({ durationTicks: 600000, width: 1280, height: 720 });
+  const base = hyperframesProvider.estimateCost({ mediaKind: "code-scene", durationTicks: 120000, width: 1280, height: 720 });
+  const longer = hyperframesProvider.estimateCost({ mediaKind: "code-scene", durationTicks: 600000, width: 1280, height: 720 });
   assert.ok(longer.wallClockMs > base.wallClockMs * 4);
   assert.equal(base.currencyMinor, 0);
+});
+
+test("子进程 env 白名单：只传必要变量，不继承全部 env", () => {
+  const env = buildChildEnv(
+    { TMPDIR: "/work/tmp" },
+    {
+      PATH: "/usr/bin",
+      HOME: "/home/x",
+      https_proxy: "http://proxy:8080",
+      SECRET_TOKEN: "should-not-leak",
+      AWS_SECRET_ACCESS_KEY: "should-not-leak",
+    },
+  );
+  assert.equal(env["PATH"], "/usr/bin");
+  assert.equal(env["https_proxy"], "http://proxy:8080");
+  assert.equal(env["TMPDIR"], "/work/tmp");
+  assert.equal(env["SECRET_TOKEN"], undefined);
+  assert.equal(env["AWS_SECRET_ACCESS_KEY"], undefined);
+});
+
+test("子进程：已 abort 不启动、超时杀进程组", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const aborted = await runProcess("/bin/sh", ["-c", "sleep 5"], {}, controller.signal, 1000, 100);
+  assert.equal(aborted.ok, false);
+  if (!aborted.ok) assert.equal(aborted.error.kind, "capability");
+  const started = Date.now();
+  const timedOut = await runProcess("/bin/sh", ["-c", "sleep 30"], {}, undefined, 300, 200);
+  assert.equal(timedOut.ok, false);
+  if (!timedOut.ok) assert.match(timedOut.error.message, /超时/);
+  assert.ok(Date.now() - started < 10000);
 });

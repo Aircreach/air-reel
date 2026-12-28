@@ -73,8 +73,9 @@ test("配方端到端（假端口）：配音主时钟、变体层、账本、�
       narration: {
         contract: defineProvider({
           id: "fake-tts",
+          version: "test-1",
           caps: {
-            mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0,
+            mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
             rights: "commercial-confirmed",
             license: { class: "permissive", note: "test" },
           },
@@ -98,6 +99,7 @@ test("配方端到端（假端口）：配音主时钟、变体层、账本、�
             provenance: {
               source: "fake tts",
               license: "test",
+              rights: "commercial-confirmed" as const,
               generator: "fake-tts",
               cost: { currencyMinor: 0, quotaUnits: [...text].length, wallClockMs: 500 },
             },
@@ -114,6 +116,7 @@ test("配方端到端（假端口）：配音主时钟、变体层、账本、�
           finalHash: "a".repeat(64),
           durationTicks: 720000,
           providerId: "hyperframes",
+          sceneProviders: [],
           variant: options.variant,
         });
       },

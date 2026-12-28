@@ -17,7 +17,7 @@
 模型：
 - `project`：项目、意见层栈、解析（强意见胜出）、变体。禁止：渲染知识。
 - `command`：命令（加/撤意见）、提案、作用域、锁定、日志折叠。禁止：直接改状态、落盘。
-- `asset`：内容寻址模型、出处/许可/成本记录。禁止：路径作为身份、引用解析 IO。
+- `asset`：内容寻址模型、出处/许可/结构化权利状态（rights 必填枚举）/成本记录；渲染权利门查场景实际引用集。禁止：路径作为身份、引用解析 IO。
 投影（只读，无状态）：
 - `timeline`：画面/配音/字幕三轨、片段 tick 布局、意见来源与锁定状态的
   只读投影；选中/播放头是投影参数（`resolveSelection` 纯函数解析，
@@ -60,8 +60,14 @@
 ## L3 platform（B 级）
 - `store`：blob/日志/快照/成本账本（ledger.jsonl 追加写）存储后端与
   素材引用解析。禁止：业务规则进存储层。
-- `runner`：动作调度、并发、取消、资源配额、远程 worker 协议。禁止：绕过动作图直跑。
-- `host`：插件加载、能力发放与回收、沙箱。禁止：环境权限（ambient authority）。
+- `runner`：动作调度、并发、取消、资源配额（maxActions 上限，超限
+  拒绝并给出路）；动作缓存信封版本 + 结果形状校验，坏缓存 miss 重跑。
+  远程 worker 协议未做（预留，触发=多机渲染立项，见 docs/05/06）。
+  禁止：绕过动作图直跑。
+- `host`：能力声明校验与发放/回收（品牌化凭证，未授予拒绝）。
+  不是真沙箱：插件同进程运行，隔离只在子进程层（超时/进程组/env
+  白名单）；真沙箱未做（docs/00.6 现状降格）。禁止：环境权限
+  （ambient authority）式的默认全开声明。
 - `bus`：命令总线（提案/审批/应用/部分接受）。部分接受以命令为粒度：
   接受子集重基后落日志，剩余自动重验，冲突标记 invalidated 不静默合并。
 - `service`：总线之上的工具面（status/preview/timeline/transcript/fulfillments/qa/
@@ -76,7 +82,10 @@
   任务登记可取消并带进度。render 可带 variant / providerId / proposalId
   （提案预览渲染：模拟折叠后渲染，不落日志）；项目意见层锁定的 runtime
   （`runtime.providerId`）与显式 providerId 冲突时拒绝，不静默切换（ADR-005/012）。
-  cost_report 读成本账本：实际消耗、预估偏差、预算判定。禁止：某个客户端有独占功能。
+  cost_report 读成本账本：实际消耗、预估偏差、预算判定。service 是
+  全部客户端共用的唯一工具面：HTTP/MCP/Studio/CLI 都只是它的传输面/
+  客户端，无任一客户端独占功能（便捷路由与 toolDefs 全覆盖一致，
+  一致性测试执法）；新功能先进 service+tools，再谈呈现。
 - `tools`：工具定义单一事实源（名称/JSON Schema/运行时解析/执行），
   HTTP 面与 MCP 面共用同一份定义，禁止两面各写一份。
 - `http` / `mcp`：总线工具面的两个传输面。MCP 为手写 stdio JSON-RPC
@@ -96,7 +105,7 @@ listVariants/resolveOpinions），其余值 import 即违规。
 讲解视频配方：脚本→分镜→配音（主时钟）→渲染→QA 一条命令；
 生成混排配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
 关键帧提案审批→生成镜头+代码镜头混排→多规格→QA。聊天中介通道无
-驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动。
+驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动；关键帧默认不自批，返回 awaiting-approval 待外部审批后 resume（显式异名 approver 或 autoApprove 才代批）。
 被 cli 与 studio 消费；TTS/渲染以端口注入（组合根组装），配方只组合
 公开能力（bus/engine 协商/账本），不加新原语、不认识具体 Provider 包。
 禁止：配方内藏第二份项目模型、绕过命令日志直接改状态。

@@ -12,7 +12,10 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import {
+  bodyLimitForTool,
   findTool,
+  httpStatusForError,
+  MAX_BODY_BYTES,
   type AirReelService,
   type CommandBus,
   type FileStore,
@@ -46,7 +49,6 @@ interface RecipeJob {
   report?: ExplainerReport;
 }
 
-const MAX_BODY_BYTES = 1024 * 1024;
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -60,29 +62,24 @@ function sendJson(res: ServerResponse, status: number, body: JsonValue): void {
 }
 function sendResult(res: ServerResponse, result: Result<JsonValue>): void {
   if (result.ok) sendJson(res, 200, { ok: true, result: result.value });
-  else {
-    const status =
-      result.error.kind === "validation"
-        ? 400
-        : result.error.kind === "not-found"
-          ? 404
-          : result.error.kind === "conflict"
-            ? 409
-            : result.error.kind === "capability"
-              ? 403
-              : 500;
-    sendJson(res, status, { ok: false, error: { ...result.error } });
-  }
+  // 与 platform http 同一映射（provider→502），不各写一份。
+  else sendJson(res, httpStatusForError(result.error), { ok: false, error: { ...result.error } });
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Result<unknown>> {
+async function readJsonBody(
+  req: IncomingMessage,
+  limit = MAX_BODY_BYTES,
+): Promise<Result<unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = chunk as Buffer;
     total += buf.length;
-    if (total > MAX_BODY_BYTES) {
-      return err({ kind: "validation", message: "请求体超过 1MB 上限" });
+    if (total > limit) {
+      return err({
+        kind: "validation",
+        message: `请求体超过 ${Math.round(limit / 1024 / 1024)}MB 上限`,
+      });
     }
     chunks.push(buf);
   }
@@ -187,7 +184,8 @@ export function createStudioServer(deps: StudioDeps): Server {
               error: { kind: "not-found", message: "未知工具" },
             });
           }
-          const body = await readJsonBody(req);
+          // 工具转发 body 上限与 platform 一致（deliver 96MB，其余 1MB）。
+          const body = await readJsonBody(req, bodyLimitForTool(tool.name));
           if (!body.ok) return sendResult(res, body);
           const input =
             typeof body.value === "object" && body.value !== null

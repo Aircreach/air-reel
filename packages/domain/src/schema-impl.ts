@@ -58,11 +58,19 @@ type Shape = Record<string, Schema<unknown>>;
 type InferShape<S extends Shape> = {
   readonly [K in keyof S]: S[K] extends Schema<infer T> ? T : never;
 };
+/**
+ * 封闭对象：未知字段直接拒绝（additionalProperties: false 语义）。
+ * 合法开放对象（opinions 的 JsonValue、provenance.params）走 sRecord，
+ * 不经 sObject——拼写错误/多余字段不许静默吞掉（边界执法）。
+ */
 export function sObject<S extends Shape>(shape: S): Schema<InferShape<S>> {
   return defineSchema(
     (raw) => {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("期望对象");
       const record = raw as Record<string, unknown>;
+      for (const key of Object.keys(record)) {
+        if (!(key in shape)) return fail(`未知字段: ${key}`);
+      }
       const out: Record<string, unknown> = {};
       for (const [key, schema] of Object.entries(shape)) {
         const r = schema.parse(record[key]);
@@ -76,6 +84,7 @@ export function sObject<S extends Shape>(shape: S): Schema<InferShape<S>> {
       properties: Object.fromEntries(
         Object.entries(shape).map(([k, s]) => [k, s.toJsonSchema()]),
       ) as JsonValue,
+      additionalProperties: false,
     }),
   );
 }

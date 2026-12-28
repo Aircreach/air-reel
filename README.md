@@ -47,7 +47,10 @@ curl -X POST localhost:8730/projects/dogfood/render \
 `create_project/propose/edit_propose/approve/apply/reject/render/cancel` 与生成履约
 `generation_request/fulfillment_deliver/fulfillment_reject/fulfillment_cancel/keyframe_propose`
 一律带幂等键 +
-前置 revision，重复调用不重复花钱。`apply` 带 `acceptedCommandIds`
+前置 revision：同键同请求重复调用返回既有结果（渲染返回既有 job、
+生成返回既有请求单），不重复执行、不重复记账；同键异请求冲突拒绝。
+幂等保证的边界：记录落盘后成立，进程在执行中途崩溃的单次副作用
+靠各机制自身的恢复语义（账本/履约状态机），不承诺分布式 exactly-once。`apply` 带 `acceptedCommandIds`
 即部分接受：剩余命令自动重验，冲突标记失效。`render` 可带
 `variant/providerId/proposalId/licenseRequirement/rightsRequirement`
 （提案预览渲染不落日志；runtime 锁定冲突拒绝，不静默切换）。
@@ -80,7 +83,11 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 - **意见层栈**：撤销=撤层、分支=分叉层栈、提案=未合并的层、锁定=
   禁止加意见，四个功能一个机制；命令日志是历史，快照只是缓存。
 - **内容寻址动作图**：缓存键=输入哈希，改一个镜头只重跑受影响子图。
-- **出处即数据**：素材无来源/许可/生成参数不许进成片，内核校验。
+- **出处即数据**：场景实际引用素材必须已登记且出处/许可/权利状态
+  齐全、blob 存在，渲染前硬门逐项校验，缺一拒绝并给出路；交付回填
+  时 mediaType 须与请求 mediaKind 同族、params 不许覆盖 provenance
+  系统字段。登记内容本身的真实性由登记方负责，平台校验形状与一致性，
+  不背书素材权利的法律结论。
 - **权利状态进 caps**：Provider 显式声明 `commercial-confirmed /
   commercial-unconfirmed / noncommercial-only`；商用导出在协商层硬过滤
   未明示通道（edge-tts 配音即 `commercial-unconfirmed`，个人可用、
@@ -91,8 +98,10 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
   默认协商偏好宽松许可通道，项目可经意见层锁定 runtime。
 - **多规格同源派生**：`variant.<name>.canvas/subtitle` 意见层派生
   16:9/9:16/1:1，字幕安全区随规格，缓存子图互不失效。
-- **成本账本**：每次动作记预估/实际/偏差（货币/配额/墙钟三维），
-  `cost_report` 与 Studio 成本区间读账本，区间带来源。
+- **成本账本**：渲染/配音/生成动作记预估/实际/偏差（货币/配额/墙钟
+  三维），缓存命中记 cached 条目（实际执行者如实），预估抛错降级零
+  估计并留痕不击穿；`cost_report` 与 Studio 成本区间读账本，区间带
+  来源。货币维尚无付费 Provider 实测（恒 0 如实呈现，见下）。
 
 ## 状态与边界（诚实版）
 
@@ -124,18 +133,26 @@ Studio 写经总线、读可直达 domain 读投影（唯一跨层边，只读�
 
 尚未做 / 已知边界：
 
-- 真生成未跑：三期验收交付为程序生成占位素材；聊天中介真履约待
-  适配层在聊天里生成后回填，自动 API 生成 Provider 未接（需账号/Key）。
+- 聊天中介真履约已跑通一条（关键帧审批→生成交付回填→混排成片
+  20.5s 竖屏 QA 过）；自动 API 生成 Provider 未接（需账号/Key），
+  三期验收的占位素材证据不冒充真生成质量。
 
 - UI 后置（Air 决定，ADR-014）：Studio 只有 Storyboard 视图且样子未改，
   Timeline/Transcript 前端未做（后端投影/命令/工具面已备，不冒充三视图）。
 - Studio/HTTP 无鉴权，默认绑 127.0.0.1，不可直接暴露公网；
   Studio 配方任务状态为进程内，重启不保留（渲染任务持久化）。
 - Remotion 首次渲染需下载 Chrome Headless Shell（或设
-  `AIR_REEL_CHROME_EXECUTABLE` 复用已有）；其 composition TSX 未进
-  tsc 类型检查，靠 bundler 编译 + props 键集契约测试。
+  `AIR_REEL_CHROME_EXECUTABLE` 复用已有）；其 composition TSX 已进
+  边界检查扫描，但未进 tsc 类型检查，靠 bundler 编译 + props 键集
+  契约测试。Remotion 库只认 `process.env.TMPDIR`，其渲染段以串行锁
+  保护（并行镜头排队），是已知吞吐边界。
 - 成本账本货币维尚无付费 Provider 实测（恒 0 如实呈现）。
-- 插件同进程运行，host 能力发放是品牌类型而非真沙箱。
+- 插件同进程运行，host 能力发放是声明+品牌类型而非真沙箱
+  （docs/00.6）；子进程层有超时/进程组终止/env 白名单。
+- 规模边界：单次渲染 ≤98 场景（动作上限 100，配方解析期预检）；
+  service 渲染并发上限 2、超限排队；动作缓存带信封版本与
+  Provider/FFmpeg 版本指纹，升级自动失效、坏缓存 miss 重跑。
+  静音成片（无配音）跳过 loudnorm 归一化，QA 响度项按静音通过并标注。
 - edge-tts 为非官方端点，可能限流/变更；协商降级机制已就绪，
   但目前只有一个配音通道，商用清白通道（Azure S0 等）未接入。
 - 开发期零兼容：格式变更直接作废旧数据（ADR-006），尚无稳定格式承诺；

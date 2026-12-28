@@ -2,6 +2,7 @@
 // 场景结构存在意见层 resolved.scenes 里，投影把它读成时间轴与字幕轨。
 import {
   err,
+  isIdString,
   ok,
   parseAssetHash,
   parseCommandId,
@@ -129,8 +130,13 @@ export function projectScenes(
     const r = asRecord(item as JsonValue);
     if (!r) return err({ kind: "validation", message: `scenes[${i}] 必须是对象` });
     const { id, title, subtitle, narration, durationTicks } = r;
+    if (!isIdString(id)) {
+      return err({
+        kind: "validation",
+        message: `scenes[${i}].id 不合法: ${String(id)}（须为字母数字开头、仅含字母数字 . _ -，最长 128）`,
+      });
+    }
     if (
-      typeof id !== "string" ||
       typeof title !== "string" ||
       typeof subtitle !== "string" ||
       typeof narration !== "string" ||
@@ -286,7 +292,11 @@ export function projectTimeline(
   });
 }
 
-/** 文稿投影：字幕轨与时间轴互为投影，同一真相。 */
+/**
+ * 文稿投影：字幕轨与时间轴互为投影，同一真相。
+ * 空字幕（空白）场景不生成 cue——cue 存在即有字幕，QA 覆盖判定
+ * 数 cue 即实查，不被空 cue 充数（空字幕场景由 QA detail 标注）。
+ */
 export function projectSubtitles(
   state: ProjectState,
   variant?: string | null,
@@ -294,11 +304,13 @@ export function projectSubtitles(
   const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
   return ok(
-    timeline.value.clips.map((clip) => ({
-      sceneId: clip.scene.id,
-      text: clip.scene.subtitle,
-      interval: clip.interval,
-    })),
+    timeline.value.clips
+      .filter((clip) => clip.scene.subtitle.trim() !== "")
+      .map((clip) => ({
+        sceneId: clip.scene.id,
+        text: clip.scene.subtitle,
+        interval: clip.interval,
+      })),
   );
 }
 
@@ -421,8 +433,8 @@ export function parseEditIntent(raw: unknown): Result<EditIntent> {
     case "split-scene": {
       const atTick = r["atTick"]; const newSceneId = r["newSceneId"];
       if (typeof atTick !== "number" || !Number.isInteger(atTick) || atTick <= 0 ||
-          typeof newSceneId !== "string" || newSceneId === "") {
-        return err({ kind: "validation", message: "split-scene 需要正整数 atTick 与非空 newSceneId" });
+          !isIdString(newSceneId)) {
+        return err({ kind: "validation", message: "split-scene 需要正整数 atTick 与合法 newSceneId（ID 规则）" });
       }
       return ok({ kind, sceneId, atTick, newSceneId });
     }

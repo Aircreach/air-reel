@@ -7,6 +7,7 @@ import {
   edgeTtsProvenance,
   escapeSsmlText,
   parseBoundaries,
+  validateMp3Audio,
   validateSynthesisInput,
   type EdgeTtsTransport,
 } from "./index.js";
@@ -23,10 +24,16 @@ const fakeTransport = (
   };
 };
 const noSleep = async (): Promise<void> => undefined;
+// 合法 MP3 帧：MPEG1 Layer III 128kbps/44100Hz，帧长 417 字节。
+const mp3Frame = (): Uint8Array => {
+  const frame = new Uint8Array(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00]);
+  return frame;
+};
 
 test("契约：caps 权利显式声明/确定性/履约/成本向量", async () => {
   const { transport } = fakeTransport(async () => ({
-    audio: new Uint8Array([1, 2, 3]),
+    audio: mp3Frame(),
     boundaries: [],
   }));
   const provider = createEdgeTtsProvider({ transport, sleep: noSleep });
@@ -36,7 +43,7 @@ test("契约：caps 权利显式声明/确定性/履约/成本向量", async () 
   assert.equal(provider.contract.determinism, "generative");
   assert.equal(provider.contract.fulfillment, "automatic-api");
   assert.deepEqual(provider.contract.capabilities, ["net"]);
-  const cost = provider.contract.estimateCost({ text: "你好世界" });
+  const cost = provider.contract.estimateCost({ mediaKind: "narration", text: "你好世界" });
   assert.equal(cost.currencyMinor, 0);
   assert.equal(cost.quotaUnits, 4);
   assert.ok(cost.wallClockMs > 0);
@@ -53,7 +60,7 @@ test("合成：假传输成功、成本与出处、词边界 tick 量化", async
       assert.equal(voice, "zh-CN-XiaoxiaoNeural");
       assert.equal(rate, "+0%");
       return {
-        audio: new Uint8Array([0xff, 0xfb, 1, 2]),
+        audio: mp3Frame(),
         boundaries: parseBoundaries(
           JSON.stringify({
             Metadata: [
@@ -80,13 +87,14 @@ test("合成：假传输成功、成本与出处、词边界 tick 量化", async
   assert.equal(result.value.cost.quotaUnits, 2);
   const provenance = edgeTtsProvenance(result.value, "你好");
   assert.match(provenance.license, /commercial-unconfirmed/);
+  assert.equal(provenance.rights, "unconfirmed");
   assert.equal(provenance.params["voice"], "zh-CN-XiaoxiaoNeural");
 });
 
 test("重试：可重试错误退避后成功；不可重试立即失败", async () => {
   const flaky = fakeTransport(async (call) => {
     if (call < 3) throw new Error("ECONNRESET socket hang up");
-    return { audio: new Uint8Array([1]), boundaries: [] };
+    return { audio: mp3Frame(), boundaries: [] };
   });
   const delays: number[] = [];
   const provider = createEdgeTtsProvider({
@@ -132,4 +140,38 @@ test("错误分类与输入校验、SSML 转义", () => {
   );
   assert.equal(two.length, 1);
   assert.equal(two[0]?.durationTicks, 120000);
+});
+
+test("MP3 完整性：完整帧通过，截断/空/非 MP3 拒绝", () => {
+  const frame = mp3Frame();
+  assert.ok(validateMp3Audio(frame).ok);
+  assert.ok(validateMp3Audio(new Uint8Array([...frame, ...frame])).ok);
+  assert.equal(validateMp3Audio(new Uint8Array(0)).ok, false);
+  assert.equal(validateMp3Audio(frame.slice(0, 200)).ok, false, "截断尾帧");
+  assert.equal(validateMp3Audio(new Uint8Array([1, 2, 3, 4, 5])).ok, false, "非 MP3");
+  assert.equal(
+    validateMp3Audio(new Uint8Array([...frame, 0x00, 0x01])).ok,
+    false,
+    "尾部垃圾字节",
+  );
+  // ID3v2 头 + 帧
+  const id3 = new Uint8Array(10);
+  id3.set([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  assert.ok(validateMp3Audio(new Uint8Array([...id3, ...frame])).ok);
+});
+
+test("合成：截断音频拒绝并重试，耗尽后失败不交付", async () => {
+  const truncated = fakeTransport(async () => ({
+    audio: mp3Frame().slice(0, 100),
+    boundaries: [],
+  }));
+  const provider = createEdgeTtsProvider({
+    transport: truncated.transport,
+    maxAttempts: 2,
+    sleep: noSleep,
+  });
+  const result = await provider.synthesize({ text: "截断测试" });
+  assert.equal(result.ok, false);
+  assert.equal(truncated.calls(), 2);
+  if (!result.ok) assert.match(result.error.message, /音频不完整/);
 });

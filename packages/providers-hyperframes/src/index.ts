@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { err, ok, type Result } from "@aircreach/air-reel-core";
+import { err, hashBytes, ok, type Result } from "@aircreach/air-reel-core";
 import {
   defaultMapError,
   defineProvider,
@@ -17,6 +17,7 @@ import { access } from "node:fs/promises";
 
 export const hyperframesProvider: ProviderContract = defineProvider({
   id: "hyperframes",
+  version: "hyperframes-0.10.79",
   caps: {
     mediaKinds: ["code-scene"],
     maxWidth: 3840,
@@ -30,13 +31,9 @@ export const hyperframesProvider: ProviderContract = defineProvider({
   // 成本估计：720p30 单 worker 约 2.3 秒墙钟/秒成片（零期实测），
   // 管线 2 并发下账本实测约 4.5x（二期），估计按 4.2x 计、像素比缩放。
   estimateCost: (request) => {
-    const record =
-      typeof request === "object" && request !== null && !Array.isArray(request)
-        ? (request as Record<string, unknown>)
-        : {};
-    const durationTicks = typeof record["durationTicks"] === "number" ? record["durationTicks"] : 120000;
-    const width = typeof record["width"] === "number" ? record["width"] : 1280;
-    const height = typeof record["height"] === "number" ? record["height"] : 720;
+    const durationTicks = request.durationTicks ?? 120000;
+    const width = request.width ?? 1280;
+    const height = request.height ?? 720;
     const seconds = durationTicks / 120000;
     const pixelRatio = (width * height) / (1280 * 720);
     return {
@@ -122,6 +119,30 @@ function resolveGsap(): string {
 export interface RenderSceneOptions {
   readonly workDir: string;
   readonly signal?: AbortSignal;
+  /** 子进程超时毫秒（缺省 10 分钟），可注入便于测试/组合根调参。 */
+  readonly timeoutMs?: number;
+  readonly killGraceMs?: number;
+}
+
+const ENV_WHITELIST = [
+  "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ",
+  "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "no_proxy",
+  "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+] as const;
+
+/**
+ * 子进程 env 白名单：只传必要变量（PATH/HOME/TMPDIR/代理/CA 等），
+ * 不继承全部 process.env（密钥类变量不进渲染子进程）。
+ */
+export function buildChildEnv(
+  extra: Readonly<Record<string, string>>,
+  source: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ENV_WHITELIST) {
+    if (source[key] !== undefined) env[key] = source[key];
+  }
+  return { ...env, ...extra };
 }
 
 /** 真渲染一个代码镜头，返回 MP4 字节。 */
@@ -131,7 +152,8 @@ export async function renderScene(
 ): Promise<Result<Uint8Array>> {
   const projectDir = join(options.workDir, `scene-${input.sceneId}`);
   const tmpDir = join(options.workDir, "tmp");
-  const chromeCache = "/dev/shm/air-reel-hf-cache";
+  // Chrome 缓存按 workDir 隔离：并行渲染不共享同一缓存目录串扰。
+  const chromeCache = `/dev/shm/air-reel-hf-${hashBytes(new TextEncoder().encode(options.workDir)).slice(0, 12)}`;
   try {
     await mkdir(join(projectDir, "assets"), { recursive: true });
     await mkdir(tmpDir, { recursive: true });
@@ -147,14 +169,15 @@ export async function renderScene(
     const result = await runProcess(
       process.execPath,
       [resolveBin(), "render", projectDir, "-o", output, "-f", fps, "-w", "1", "--quiet"],
-      {
-        ...process.env,
+      buildChildEnv({
         TMPDIR: tmpDir,
         XDG_CACHE_HOME: chromeCache,
         PUPPETEER_CACHE_DIR: chromeCache,
         HYPERFRAMES_CACHE_DIR: chromeCache,
-      },
+      }),
       options.signal,
+      options.timeoutMs,
+      options.killGraceMs,
     );
     if (!result.ok) return result;
     return ok(await readFile(output));
@@ -163,27 +186,82 @@ export async function renderScene(
   }
 }
 
-function runProcess(
+/**
+ * 子进程运行器（与 cli/ffmpeg 同语义，插件环不依赖 cli 故各一份）：
+ * 已 abort 立即拒绝不启动；超时参数化；detached 进程组
+ * SIGTERM→宽限→SIGKILL，孙进程（Chrome）不残留。
+ */
+export function runProcess(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
+  timeoutMs = 10 * 60 * 1000,
+  killGraceMs = 5000,
 ): Promise<Result<void>> {
+  if (signal?.aborted) {
+    return Promise.resolve(err({ kind: "capability", message: "hyperframes 已取消（未启动）" }));
+  }
   return new Promise((resolve) => {
-    const child = spawn(command, [...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, [...args], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
     let stderr = "";
+    let settled = false;
+    let failure: { kind: "capability" | "provider"; message: string } | null = null;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    const killGroup = (sig: NodeJS.Signals): void => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        try {
+          child.kill(sig);
+        } catch {
+          // 已退出
+        }
+      }
+    };
+    const terminate = (reason: { kind: "capability" | "provider"; message: string }): void => {
+      if (failure || settled) return;
+      failure = reason;
+      killGroup("SIGTERM");
+      killTimer = setTimeout(() => killGroup("SIGKILL"), killGraceMs);
+    };
+    const onAbort = (): void =>
+      terminate({ kind: "capability", message: "hyperframes 已取消" });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timeoutTimer = setTimeout(
+        () =>
+          terminate({
+            kind: "provider",
+            message: `hyperframes 超时（${timeoutMs}ms）已终止: ${stderr.slice(-600)}`,
+          }),
+        timeoutMs,
+      );
+    }
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-4000);
     });
     child.stdout.on("data", () => undefined);
-    const onAbort = (): void => {
-      child.kill("SIGTERM");
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve(err({ kind: "provider", message: e.message })));
-    child.on("close", (code) => {
+    const settle = (result: Result<void>): void => {
+      if (settled) return;
+      settled = true;
+      if (killTimer) clearTimeout(killTimer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
       signal?.removeEventListener("abort", onAbort);
-      resolve(
+      resolve(result);
+    };
+    child.on("error", (e) =>
+      settle(failure ? err(failure) : err({ kind: "provider", message: e.message })),
+    );
+    child.on("close", (code) => {
+      if (failure) return settle(err(failure));
+      settle(
         code === 0
           ? ok(undefined)
           : err({ kind: "provider", message: `hyperframes 退出码 ${code}: ${stderr.slice(-1000)}` }),

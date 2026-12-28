@@ -2,8 +2,8 @@
 // 【炫技标注】defineProvider 泛型门面消灭契约漂移；运行时注册表是真相（docs/03）。
 // 权利状态进 caps 而非文档注释：协商机制据此硬过滤，商用导出不可能静默
 // 用上权利未明示的通道（消灭"靠人记得换通道"这类流程错误）。
-import type { CapabilityKind, CoreError, JsonValue } from "@aircreach/air-reel-core";
-import type { CostVector, GenerationRequest } from "@aircreach/air-reel-domain";
+import type { CapabilityKind, CoreError } from "@aircreach/air-reel-core";
+import type { AssetRights, CostVector, GenerationRequest } from "@aircreach/air-reel-domain";
 
 export type Determinism = "deterministic" | "seeded" | "generative";
 export type Fulfillment = "automatic-api" | "chat-mediated" | "manual-upload";
@@ -75,18 +75,42 @@ export interface GenerationOutput {
   readonly bytes: Uint8Array;
   readonly mediaType: string;
   readonly license: string;
+  /** 产出权利状态必填：交付登记如实标注，不由平台猜测。 */
+  readonly rights: AssetRights;
   readonly cost: CostVector;
   readonly params?: Readonly<Record<string, string>>;
 }
 
+/**
+ * 成本估计的真实请求摘要（不再传空对象）：协商/账本调用方把已知维度
+ * 全给，Provider 按自己关心的维度估。字段全可选但摘要本身必填——
+ * 估价口径可审计，不靠缺省值猜请求形状。
+ */
+export interface CostEstimateRequest {
+  readonly mediaKind: MediaKind;
+  readonly width?: number;
+  readonly height?: number;
+  readonly durationTicks?: number;
+  /** 配音类：待合成文本（按字数估配额/墙钟）。 */
+  readonly text?: string;
+  readonly sceneId?: string;
+  readonly stage?: string;
+}
+
 export interface ProviderContract {
   readonly id: string;
+  /**
+   * Provider 实现版本指纹（必填）：进动作缓存键，升级实现即失效旧
+   * 缓存，不靠人记得清缓存。格式自由（如 "hyperframes-0.10.79"），
+   * 变更产出语义必须 bump。
+   */
+  readonly version: string;
   readonly caps: ProviderCaps;
   readonly capabilities: readonly CapabilityKind[];
   readonly determinism: Determinism;
   readonly fulfillment: Fulfillment;
-  /** 单次调用成本估计（多维向量，策略负责折算）。 */
-  readonly estimateCost: (request: JsonValue) => CostVector;
+  /** 单次调用成本估计（多维向量，策略负责折算）。入参为真实请求摘要。 */
+  readonly estimateCost: (request: CostEstimateRequest) => CostVector;
   /** 健康检查：协商前探活，失败者被过滤并记录，不静默使用。 */
   readonly healthCheck: () => Promise<HealthStatus>;
   /** 错误分类映射：Provider 私有错误 → 平台 CoreError，不泄漏私有形状。 */
@@ -111,6 +135,71 @@ export const defaultMapError = (error: unknown): CoreError => ({
   message: error instanceof Error ? error.message : String(error),
 });
 
+/**
+ * Provider 回调抛错不许击穿平台（协商/账本/降级）：统一安全包装，
+ * 抛错或返回非法成本向量时降级为零估计 + 留痕说明，调用方落日志。
+ */
+export function estimateCostSafe(
+  provider: ProviderContract,
+  request: CostEstimateRequest,
+): { readonly cost: CostVector; readonly failure?: string } {
+  try {
+    const cost = provider.estimateCost(request);
+    const dims = [cost.currencyMinor, cost.quotaUnits, cost.wallClockMs];
+    if (!dims.every((v) => Number.isFinite(v) && v >= 0)) {
+      return {
+        cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
+        failure: `estimateCost 返回非法成本向量 ${JSON.stringify(cost)}`,
+      };
+    }
+    return { cost };
+  } catch (e) {
+    return {
+      cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
+      failure: `estimateCost 抛错: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+}
+
+/** mapError 本身抛错时回退默认映射并标注，不击穿降级留痕。 */
+export function mapErrorSafe(provider: ProviderContract, error: unknown): CoreError {
+  try {
+    const mapped = provider.mapError(error);
+    if (typeof mapped?.message === "string" && mapped.message !== "") return mapped;
+    return {
+      kind: "provider",
+      message: `${provider.id} mapError 返回非法结果，原始错误: ${defaultMapError(error).message}`,
+    };
+  } catch (e) {
+    return {
+      kind: "provider",
+      message:
+        `${provider.id} mapError 抛错（${e instanceof Error ? e.message : String(e)}），` +
+        `原始错误: ${defaultMapError(error).message}`,
+    };
+  }
+}
+
+/** healthCheck 抛错/返回非法形状归 down 并留痕，不击穿协商。 */
+export async function healthCheckSafe(provider: ProviderContract): Promise<HealthStatus> {
+  try {
+    const health = await provider.healthCheck();
+    if (health.kind === "healthy") return health;
+    if (
+      (health.kind === "degraded" || health.kind === "down") &&
+      typeof health.detail === "string"
+    ) {
+      return health;
+    }
+    return { kind: "down", detail: `${provider.id} healthCheck 返回非法形状` };
+  } catch (e) {
+    return {
+      kind: "down",
+      detail: `${provider.id} healthCheck 抛错: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+}
+
 /** 泛型门面：静态已知 Provider 的类型安全注册。 */
 export function defineProvider<C extends ProviderContract>(contract: C): C {
   return contract;
@@ -120,6 +209,10 @@ export interface RenderRequest {
   readonly mediaKind: MediaKind;
   readonly width: number;
   readonly height: number;
+  /** 预计时长 tick（已知时给）：进 estimateCost 摘要，估价不靠缺省。 */
+  readonly durationTicks?: number;
+  /** 配音类待合成文本（已知时给）：同上。 */
+  readonly text?: string;
   /** 权利要求必填：调用方必须显式声明用途，不许默认放行（docs/03 禁默认掩盖决策）。 */
   readonly rightsRequirement: RightsRequirement;
   /** 许可要求必填：同上，下游组织可一键排除受限许可通道。 */

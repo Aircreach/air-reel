@@ -12,6 +12,7 @@ import {
 // （有 generate）。契约唯一接入面：注册即可，零核心改动。
 const fakeChat = defineProvider({
   id: "fake-chat-gen",
+  version: "test-1",
   caps: {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
@@ -26,6 +27,7 @@ const fakeChat = defineProvider({
 });
 const fakeAuto = (healthy: boolean): ProviderContract => defineProvider({
   id: "fake-auto-gen",
+  version: "test-1",
   caps: {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-confirmed",
@@ -43,7 +45,7 @@ const fakeAuto = (healthy: boolean): ProviderContract => defineProvider({
     value: {
       bytes: new TextEncoder().encode(`auto:${request.id}`),
       mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
-      license: "test-license",
+      license: "test-license", rights: "commercial-confirmed" as const,
       cost: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 900 },
     },
   }),

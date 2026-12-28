@@ -23,7 +23,9 @@ import {
   estimateRange,
   foldLog,
   generateEditProposal,
+  isAssetRights,
   judgeBudget,
+  lastRenderSceneEstimate,
   listVariants,
   projectBudget,
   projectRuntimeLock,
@@ -37,6 +39,7 @@ import {
   rebaseCommands,
   stateHash,
   summarizeLedger,
+  validateCanvasDimensions,
   zeroCost,
   cancelRecord,
   checkKeyframeGate,
@@ -48,6 +51,7 @@ import {
   projectKeyframes,
   rejectRecord,
   sceneToOpinionJson,
+  type AssetRights,
   type CostVector,
   type EditIntent,
   type FulfillmentRecord,
@@ -61,10 +65,13 @@ import {
 } from "@aircreach/air-reel-domain";
 import {
   cheapestPolicy,
+  estimateCostSafe,
+  healthCheckSafe,
   negotiate,
   type ProviderContract,
 } from "@aircreach/air-reel-engine";
 import type { CommandBus } from "./bus.js";
+import { runOutsideProjectLocks } from "./lock.js";
 import type { FileStore, JobRecord } from "./store.js";
 
 export interface RenderOutcome {
@@ -75,7 +82,13 @@ export interface RenderOutcome {
   readonly cached: readonly string[];
   readonly finalHash: string;
   readonly durationTicks: number;
+  /** 实际执行 Provider 汇总（多通道逗号列出；单通道即该 id）。 */
   readonly providerId: string;
+  /** 逐场景实际执行 Provider（降级/缓存命中如实记录，不报协商首选）。 */
+  readonly sceneProviders: readonly {
+    readonly sceneId: string;
+    readonly providerId: string;
+  }[];
   readonly variant: string | null;
 }
 export interface RenderPortOptions {
@@ -177,9 +190,55 @@ const jobSummary = (j: JobRecord): JsonValue => ({
   ...(j.cached !== undefined ? { cached: [...j.cached] } : {}),
 });
 
+/** service 渲染并发上限：超限排队不拒绝（job 保持 running/queued）。 */
+export const MAX_CONCURRENT_RENDERS = 2;
+
 export class AirReelService {
   private readonly controllers = new Map<string, AbortController>();
   private readonly jobPromises = new Map<string, Promise<JobRecord>>();
+  private renderActive = 0;
+  private readonly renderWaiters: {
+    readonly grant: () => void;
+    readonly signal: AbortSignal;
+    readonly onAbort: () => void;
+  }[] = [];
+
+  /**
+   * 渲染槽位（FIFO 排队）：拿到槽位返回 true；排队中被取消返回 false
+   * 且不占槽。释放时唤醒队首未取消者。
+   */
+  private acquireRenderSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
+    if (this.renderActive < MAX_CONCURRENT_RENDERS) {
+      this.renderActive++;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      const waiter = {
+        signal,
+        grant: (): void => {
+          signal.removeEventListener("abort", waiter.onAbort);
+          resolve(true);
+        },
+        onAbort: (): void => {
+          const index = this.renderWaiters.indexOf(waiter);
+          if (index >= 0) this.renderWaiters.splice(index, 1);
+          resolve(false);
+        },
+      };
+      signal.addEventListener("abort", waiter.onAbort, { once: true });
+      this.renderWaiters.push(waiter);
+    });
+  }
+  private releaseRenderSlot(): void {
+    const next = this.renderWaiters.shift();
+    if (next && !next.signal.aborted) {
+      next.grant(); // 槽位直接转交，renderActive 不变
+      return;
+    }
+    this.renderActive = Math.max(0, this.renderActive - 1);
+    if (next) this.releaseRenderSlot();
+  }
 
   constructor(
     private readonly store: FileStore,
@@ -199,15 +258,25 @@ export class AirReelService {
     if (!proposals.ok) return proposals;
     const jobs = await this.store.readJobs(id);
     if (!jobs.ok) return jobs;
-    const timeline = projectTimeline(state.value);
+    // timeline/runtime/budget/ledger 解析失败显式 err，不报假健康
+    // （sceneCount=0 / overBudget=false 冒充正常）。
+    // 无 scenes 意见 = 空项目（合法，sceneCount=0）；scenes 形状损坏才 err。
+    const timeline = state.value.resolved["scenes"] === undefined
+      ? null
+      : projectTimeline(state.value);
+    if (timeline && !timeline.ok) return timeline;
     const runtimeLock = projectRuntimeLock(state.value);
+    if (!runtimeLock.ok) return runtimeLock;
     const budget = projectBudget(state.value);
+    if (!budget.ok) return budget;
+    const swept = await this.sweepFulfillments(id);
+    if (!swept.ok) return swept;
     const ledger = await this.store.readLedger(id);
-    const ledgerSummary = ledger.ok ? summarizeLedger(ledger.value) : null;
-    const budgetVerdict =
-      budget.ok && budget.value && ledgerSummary
-        ? judgeBudget(budget.value, ledgerSummary.totalActual)
-        : null;
+    if (!ledger.ok) return ledger;
+    const ledgerSummary = summarizeLedger(ledger.value);
+    const budgetVerdict = budget.value
+      ? judgeBudget(budget.value, ledgerSummary.totalActual)
+      : null;
     return ok({
       project: state.value.meta.id,
       title: state.value.meta.title,
@@ -219,16 +288,21 @@ export class AirReelService {
         frameRate: { ...state.value.meta.canvas.frameRate },
       },
       layers: state.value.layers.map((l) => l.id),
-      sceneCount: timeline.ok ? timeline.value.clips.length : 0,
-      totalDurationTicks: timeline.ok ? timeline.value.totalDuration : 0,
+      sceneCount: timeline ? timeline.value.clips.length : 0,
+      totalDurationTicks: timeline ? timeline.value.totalDuration : 0,
       variants: [...listVariants(state.value)],
-      runtimeLock: runtimeLock.ok ? runtimeLock.value : null,
+      runtimeLock: runtimeLock.value,
+      // 无预算意见时 overBudget=false 是如实（无预算可超），budget=null 区分。
       overBudget: budgetVerdict ? budgetVerdict.overBudget : false,
+      budget: budgetVerdict
+        ? {
+            overBudget: budgetVerdict.overBudget,
+            exceededDimensions: [...budgetVerdict.exceededDimensions],
+          }
+        : null,
       proposals: proposals.value.map(proposalSummary),
       jobs: jobs.value.map(jobSummary),
-      pendingFulfillments: (await this.sweepFulfillments(id)).filter(
-        (r) => r.status === "requested",
-      ).length,
+      pendingFulfillments: swept.value.filter((r) => r.status === "requested").length,
     });
   }
 
@@ -243,7 +317,10 @@ export class AirReelService {
     if (!cues.ok) return cues;
     const jobs = await this.store.readJobs(id);
     if (!jobs.ok) return jobs;
-    const latest = [...jobs.value].reverse().find((j) => j.status === "succeeded" && j.outputPath);
+    // qa-failed 产物保留可预览（状态如实区分，联系表照常呈现）。
+    const latest = [...jobs.value]
+      .reverse()
+      .find((j) => (j.status === "succeeded" || j.status === "qa-failed") && j.outputPath);
     let contactSheetPath: string | undefined;
     if (latest?.outputPath) {
       const candidate = `${latest.outputPath}.contact.jpg`;
@@ -372,17 +449,20 @@ export class AirReelService {
     expectedRevision: number,
     variant: string | null = null,
   ): Promise<Result<JsonValue>> {
-    const state = await this.bus.state(id);
-    if (!state.ok) return state;
-    const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
-    const proposal = generateEditProposal(state.value, intents, {
-      proposalId: `prop-edit-${suffix}`,
-      author,
-      variant,
-      idPrefix: `edit-${suffix}`,
+    // 读状态生成提案与 propose 落盘须同一临界区（propose 内幂等重入锁）。
+    return this.store.withProjectLock(id, async () => {
+      const state = await this.bus.state(id);
+      if (!state.ok) return state;
+      const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
+      const proposal = generateEditProposal(state.value, intents, {
+        proposalId: `prop-edit-${suffix}`,
+        author,
+        variant,
+        idPrefix: `edit-${suffix}`,
+      });
+      if (!proposal.ok) return proposal;
+      return this.propose(id, proposal.value, idempotencyKey, expectedRevision);
     });
-    if (!proposal.ok) return proposal;
-    return this.propose(id, proposal.value, idempotencyKey, expectedRevision);
   }
 
   async qa(id: ProjectId): Promise<Result<JsonValue>> {
@@ -419,16 +499,13 @@ export class AirReelService {
     if (!ledger.ok) return ledger;
     const summary = summarizeLedger(ledger.value);
     const state = await this.bus.state(id);
-    const budget = state.ok ? projectBudget(state.value) : null;
-    const verdict =
-      budget && budget.ok && budget.value
-        ? judgeBudget(budget.value, summary.totalActual)
-        : null;
-    // 下一次渲染区间：以账本最近一次 render-scene 预估合计为基数展宽；
-    // 无历史时区间基数为零并如实标注来源，不编造数字。
-    const lastRenderEstimate = ledger.value
-      .filter((e) => e.actionKind === "render-scene")
-      .reduce((acc, e) => addCost(acc, e.estimate), zeroCost);
+    if (!state.ok) return state;
+    const budget = projectBudget(state.value);
+    if (!budget.ok) return budget;
+    const verdict = budget.value ? judgeBudget(budget.value, summary.totalActual) : null;
+    // 下一次渲染区间：只取最近一次渲染的 render-scene 预估集为基数
+    // （不累加全部历史）；无历史时基数为零并如实标注来源。
+    const lastRenderEstimate = lastRenderSceneEstimate(ledger.value);
     const range = estimateRange(lastRenderEstimate, ledger.value);
     return ok({
       project: id,
@@ -499,21 +576,27 @@ export class AirReelService {
         visualKind: s.visualKind ?? "code-scene",
       }));
     const beforeScenes = projectScenes(before.value);
+    if (!beforeScenes.ok) return beforeScenes;
     const afterScenes = after.ok ? projectScenes(after.value) : null;
     const jobs = await this.store.readJobs(id);
-    const latestRender = jobs.ok
-      ? [...jobs.value].reverse().find((j) => j.status === "succeeded" && j.outputPath && !j.proposalId)
-      : undefined;
-    const previewRender = jobs.ok
-      ? [...jobs.value]
-          .reverse()
-          .find((j) => j.status === "succeeded" && j.outputPath && j.proposalId === proposalId)
-      : undefined;
+    if (!jobs.ok) return jobs;
+    const hasArtifact = (j: JobRecord): boolean =>
+      (j.status === "succeeded" || j.status === "qa-failed") && !!j.outputPath;
+    const latestRender = [...jobs.value]
+      .reverse()
+      .find((j) => hasArtifact(j) && !j.proposalId);
+    const previewRender = [...jobs.value]
+      .reverse()
+      .find((j) => hasArtifact(j) && j.proposalId === proposalId);
     return ok({
       project: id,
       proposal: proposalSummary(target),
       revision: before.value.revision,
-      conflict: after.ok ? null : after.error.message,
+      conflict: !after.ok
+        ? after.error.message
+        : afterScenes && !afterScenes.ok
+          ? afterScenes.error.message
+          : null,
       commands: target.commands.map((c) => ({
         id: c.id,
         author: c.author,
@@ -534,7 +617,7 @@ export class AirReelService {
       })),
       before: {
         stateHash: stateHash(before.value),
-        scenes: beforeScenes.ok ? sceneSummary(beforeScenes.value) : [],
+        scenes: sceneSummary(beforeScenes.value),
         ...(latestRender?.outputPath
           ? { contactSheetPath: `${latestRender.outputPath}.contact.jpg` }
           : {}),
@@ -552,35 +635,43 @@ export class AirReelService {
   }
 
   // ---- 写工具（幂等键 + 前置 revision）----
+  /**
+   * 幂等执行：查-执行-记账全程在项目写锁内串行。记录读/写失败一律
+   * err 且不继续执行——读不到记录就执行等于放弃幂等保证。
+   * refreshHit：同键同请求命中时刷新返回（如 render job 已终态）。
+   */
   private async idempotent(
     id: ProjectId,
     key: string,
     request: JsonValue,
     run: () => Promise<Result<JsonValue>>,
+    refreshHit?: (stored: JsonValue) => Promise<Result<JsonValue>>,
   ): Promise<Result<JsonValue>> {
     if (key.trim() === "") {
       return err({ kind: "validation", message: "写工具必须带 idempotencyKey" });
     }
     const requestHash = hashJson(request);
-    const records = await this.store.readIdempotency(id);
-    if (records.ok) {
+    return this.store.withProjectLock(id, async () => {
+      const records = await this.store.readIdempotency(id);
+      if (!records.ok) return records;
       const hit = records.value.find((r) => r.key === key);
       if (hit) {
-        return hit.requestHash === requestHash
-          ? ok(hit.result)
-          : err({ kind: "conflict", message: `幂等键 ${key} 已用于不同请求` });
+        if (hit.requestHash !== requestHash) {
+          return err({ kind: "conflict", message: `幂等键 ${key} 已用于不同请求` });
+        }
+        return refreshHit ? refreshHit(hit.result) : ok(hit.result);
       }
-    }
-    const result = await run();
-    if (!result.ok) return result;
-    const current = await this.store.readIdempotency(id);
-    if (current.ok) {
-      await this.store.writeIdempotency(id, [
+      const result = await run();
+      if (!result.ok) return result;
+      const current = await this.store.readIdempotency(id);
+      if (!current.ok) return current;
+      const written = await this.store.writeIdempotency(id, [
         ...current.value,
         { key, requestHash, result: result.value },
       ]);
-    }
-    return result;
+      if (!written.ok) return written;
+      return result;
+    });
   }
 
   private async checkRevision(id: ProjectId, expectedRevision: number): Promise<Result<number>> {
@@ -599,6 +690,8 @@ export class AirReelService {
     meta: ProjectMeta,
     idempotencyKey: string,
   ): Promise<Result<JsonValue>> {
+    const dims = validateCanvasDimensions(meta.canvas.width, meta.canvas.height);
+    if (!dims.ok) return dims;
     const request: JsonValue = {
       tool: "create_project",
       project: meta.id,
@@ -610,18 +703,22 @@ export class AirReelService {
         frameRate: { ...meta.canvas.frameRate },
       },
     };
-    // 项目可能已由同键创建：先查幂等记录再建，避免重复创建冲突误报。
-    if (await this.store.projectExists(meta.id)) {
-      const records = await this.store.readIdempotency(meta.id);
-      const hit = records.ok ? records.value.find((r) => r.key === idempotencyKey) : undefined;
-      if (hit && hit.requestHash === hashJson(request)) return ok(hit.result);
-      return err({ kind: "conflict", message: `项目已存在: ${meta.id}` });
-    }
-    const created = await this.bus.createProject(meta);
-    if (!created.ok) return created;
-    return this.idempotent(meta.id, idempotencyKey, request, async () =>
-      ok({ project: meta.id, revision: 0, stateHash: stateHash(created.value) }),
-    );
+    // 存在检查-创建-记账同一临界区；项目可能已由同键创建，先查幂等
+    // 记录再建，避免重复创建冲突误报。记录读失败 err，不假装不存在。
+    return this.store.withProjectLock(meta.id, async () => {
+      if (await this.store.projectExists(meta.id)) {
+        const records = await this.store.readIdempotency(meta.id);
+        if (!records.ok) return records;
+        const hit = records.value.find((r) => r.key === idempotencyKey);
+        if (hit && hit.requestHash === hashJson(request)) return ok(hit.result);
+        return err({ kind: "conflict", message: `项目已存在: ${meta.id}` });
+      }
+      const created = await this.bus.createProject(meta);
+      if (!created.ok) return created;
+      return this.idempotent(meta.id, idempotencyKey, request, async () =>
+        ok({ project: meta.id, revision: 0, stateHash: stateHash(created.value) }),
+      );
+    });
   }
 
   async propose(
@@ -633,7 +730,11 @@ export class AirReelService {
     return this.idempotent(
       id,
       idempotencyKey,
-      { tool: "propose", proposal: proposal.id, hash: proposalHash(proposal), expectedRevision },
+      {
+        tool: "propose",
+        proposal: JSON.parse(JSON.stringify(proposal)) as JsonValue,
+        expectedRevision,
+      },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
@@ -663,7 +764,10 @@ export class AirReelService {
     return this.idempotent(
       id,
       idempotencyKey,
-      { tool: "approve", proposal: proposalId, expectedHash, expectedRevision, approver },
+      {
+        tool: "approve", proposal: proposalId, expectedHash, expectedRevision,
+        approver, approvedAtMs: approvedAtMs ?? null,
+      },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
@@ -750,6 +854,7 @@ export class AirReelService {
     expectedRevision: number,
     options: RenderPortOptions = {},
   ): Promise<Result<JsonValue>> {
+    const jobId = `job-${hashJson({ project: id, key: idempotencyKey }).slice(0, 16)}`;
     return this.idempotent(
       id,
       idempotencyKey,
@@ -769,7 +874,6 @@ export class AirReelService {
         if (!this.ports.render) {
           return err({ kind: "capability", message: "本进程未注入 RenderPort，无法渲染" });
         }
-        const jobId = `job-${hashJson({ project: id, key: idempotencyKey }).slice(0, 16)}`;
         const jobs = await this.store.readJobs(id);
         if (!jobs.ok) return jobs;
         const running: JobRecord = {
@@ -781,63 +885,110 @@ export class AirReelService {
           ...(options.providerId ? { providerId: options.providerId } : {}),
           ...(options.proposalId ? { proposalId: options.proposalId } : {}),
         };
-        await this.store.writeJobs(id, [...jobs.value.filter((j) => j.id !== jobId), running]);
+        const written = await this.store.writeJobs(
+          id,
+          [...jobs.value.filter((j) => j.id !== jobId), running],
+        );
+        if (!written.ok) return written;
         const controller = new AbortController();
         this.controllers.set(jobId, controller);
         const port = this.ports.render;
-        // 任务记录写入串行化：进度写不得在完成写之后落地复活 running。
+        // 任务记录写入串行化 + 项目写锁：进度写不得在完成写之后落地
+        // 复活 running，也不得与其它写工具的登记表读-改-写交错。
         let writeChain: Promise<void> = Promise.resolve();
         const enqueueJobWrite = (update: (jobs: readonly JobRecord[]) => JobRecord[]): Promise<void> => {
           writeChain = writeChain.then(async () => {
-            const current = await this.store.readJobs(id);
-            if (current.ok) await this.store.writeJobs(id, update(current.value));
+            try {
+              await this.store.withProjectLock(id, async () => {
+                const current = await this.store.readJobs(id);
+                if (!current.ok) return current;
+                return this.store.writeJobs(id, update(current.value));
+              });
+            } catch {
+              // 登记写失败不击穿任务链；任务终态以 waitJob/文件为准复核。
+            }
           });
           return writeChain;
         };
-        const promise = (async (): Promise<JobRecord> => {
-          const outcome = await port(id, outputName, controller.signal, {
-            ...options,
-            onProgress: (progress) => {
-              void enqueueJobWrite((jobs) =>
-                jobs.map((j) =>
-                  j.id === jobId && j.status === "running" ? { ...j, progress } : j,
-                ),
-              );
-            },
-          });
-          const finished: JobRecord = outcome.ok
-            ? {
-                id: jobId,
-                kind: "render",
-                status: "succeeded",
-                outputPath: outcome.value.outputPath,
-                qaPass: outcome.value.qaPass,
-                qaVerdicts: outcome.value.qaVerdicts,
-                finalHash: outcome.value.finalHash,
-                durationTicks: outcome.value.durationTicks,
-                executed: outcome.value.executed,
-                cached: outcome.value.cached,
-                providerId: outcome.value.providerId,
-                ...(outcome.value.variant ? { variant: outcome.value.variant } : {}),
-                ...(options.proposalId ? { proposalId: options.proposalId } : {}),
-              }
-            : {
-                id: jobId,
-                kind: "render",
-                status: controller.signal.aborted ? "cancelled" : "failed",
-                detail: outcome.error.message,
-                ...(options.variant ? { variant: options.variant } : {}),
-                ...(options.providerId ? { providerId: options.providerId } : {}),
-                ...(options.proposalId ? { proposalId: options.proposalId } : {}),
-              };
-          await enqueueJobWrite((jobs) =>
-            jobs.map((j) => (j.id === jobId ? finished : j)),
-          );
-          this.controllers.delete(jobId);
+        // 渲染执行本身不持锁：job 异步体退出持锁上下文，登记写再真加锁。
+        const promise = runOutsideProjectLocks(async (): Promise<JobRecord> => {
+          let finished: JobRecord;
+          // 并发上限排队：超限等槽（job 已登记 running/queued），不拒绝；
+          // 排队中取消则不执行 port，落 cancelled。
+          const acquired = await this.acquireRenderSlot(controller.signal);
+          try {
+            const outcome: Result<RenderOutcome> = !acquired
+              ? err({ kind: "capability" as const, message: "渲染已取消（排队中）" })
+              : await port(id, outputName, controller.signal, {
+              ...options,
+              onProgress: (progress) => {
+                void enqueueJobWrite((jobs) =>
+                  jobs.map((j) =>
+                    j.id === jobId && j.status === "running" ? { ...j, progress } : j,
+                  ),
+                );
+              },
+              });
+            finished = outcome.ok
+              ? {
+                  id: jobId,
+                  kind: "render",
+                  // QA 不通过状态如实区分（产物保留），不冒充 succeeded。
+                  status: outcome.value.qaPass ? "succeeded" : "qa-failed",
+                  outputPath: outcome.value.outputPath,
+                  qaPass: outcome.value.qaPass,
+                  qaVerdicts: outcome.value.qaVerdicts,
+                  finalHash: outcome.value.finalHash,
+                  durationTicks: outcome.value.durationTicks,
+                  executed: outcome.value.executed,
+                  cached: outcome.value.cached,
+                  providerId: outcome.value.providerId,
+                  ...(outcome.value.variant ? { variant: outcome.value.variant } : {}),
+                  ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+                }
+              : {
+                  id: jobId,
+                  kind: "render",
+                  status: controller.signal.aborted ? "cancelled" : "failed",
+                  detail: outcome.error.message,
+                  ...(options.variant ? { variant: options.variant } : {}),
+                  ...(options.providerId ? { providerId: options.providerId } : {}),
+                  ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+                };
+          } catch (e) {
+            // port 抛错落 failed/cancelled + detail，不留 running 僵尸任务。
+            finished = {
+              id: jobId,
+              kind: "render",
+              status: controller.signal.aborted ? "cancelled" : "failed",
+              detail: e instanceof Error ? e.message : String(e),
+              ...(options.variant ? { variant: options.variant } : {}),
+              ...(options.providerId ? { providerId: options.providerId } : {}),
+              ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+            };
+          }
+          try {
+            await enqueueJobWrite((jobs) =>
+              jobs.map((j) => (j.id === jobId ? finished : j)),
+            );
+          } finally {
+            if (acquired) this.releaseRenderSlot();
+            this.controllers.delete(jobId);
+            this.jobPromises.delete(jobId);
+          }
           return finished;
-        })();
+        });
         this.jobPromises.set(jobId, promise);
         return ok({ job: jobSummary(running), revision: expectedRevision });
+      },
+      // 同幂等键重调：job 已终态返回终态摘要，不回放旧 running。
+      async (stored) => {
+        const jobs = await this.store.readJobs(id);
+        if (!jobs.ok) return jobs;
+        const job = jobs.value.find((j) => j.id === jobId);
+        return job && job.status !== "running"
+          ? ok({ job: jobSummary(job), revision: expectedRevision })
+          : ok(stored);
       },
     );
   }
@@ -880,16 +1031,24 @@ export class AirReelService {
 
 
   // ---- 生成履约（ADR-015）：请求单挂起、交付回填、关键帧门 ----
-  /** 懒过期扫：requested 超 expiresAtMs → expired 并落盘（超时语义）。 */
-  async sweepFulfillments(id: ProjectId): Promise<readonly FulfillmentRecord[]> {
-    const records = await this.store.readFulfillments(id);
-    if (!records.ok) return [];
-    const now = this.now();
-    const swept = records.value.map((r) => expireRecord(r, now));
-    if (swept.some((r, i) => r !== records.value[i])) {
-      await this.store.writeFulfillments(id, swept);
-    }
-    return swept;
+  /**
+   * 懒过期扫：requested 超 expiresAtMs → expired 并落盘（超时语义）。
+   * 写操作：在项目写锁内读-改-写；读/写失败 err，不假装无履约单。
+   */
+  async sweepFulfillments(
+    id: ProjectId,
+  ): Promise<Result<readonly FulfillmentRecord[]>> {
+    return this.store.withProjectLock(id, async () => {
+      const records = await this.store.readFulfillments(id);
+      if (!records.ok) return records;
+      const now = this.now();
+      const swept = records.value.map((r) => expireRecord(r, now));
+      if (swept.some((r, i) => r !== records.value[i])) {
+        const written = await this.store.writeFulfillments(id, swept);
+        if (!written.ok) return written;
+      }
+      return ok(swept);
+    });
   }
 
   async fulfillments(
@@ -898,7 +1057,9 @@ export class AirReelService {
   ): Promise<Result<JsonValue>> {
     const state = await this.bus.state(id);
     if (!state.ok) return state;
-    const records = await this.sweepFulfillments(id);
+    const swept = await this.sweepFulfillments(id);
+    if (!swept.ok) return swept;
+    const records = swept.value;
     const filtered = status ? records.filter((r) => r.status === status) : records;
     return ok({
       project: id,
@@ -928,12 +1089,23 @@ export class AirReelService {
     idempotencyKey: string,
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
+    // ttl 校验在幂等哈希前：非整数进规范编码会抛错而非校验错误。
+    if (input.ttlMs !== undefined && (!Number.isInteger(input.ttlMs) || input.ttlMs <= 0)) {
+      return err({
+        kind: "validation",
+        message: `ttlMs 必须是正整数毫秒: ${String(input.ttlMs)}`,
+      });
+    }
     return this.idempotent(
       id,
       idempotencyKey,
       {
         tool: "generation_request", sceneId: input.sceneId, stage: input.stage,
         providerId: input.providerId ?? null, variant: input.variant ?? null,
+        ttlMs: input.ttlMs ?? null,
+        rightsRequirement: input.rightsRequirement ?? null,
+        licenseRequirement: input.licenseRequirement ?? null,
+        fulfillments: input.fulfillments ? [...input.fulfillments] : null,
         expectedRevision,
       },
       async () => {
@@ -977,6 +1149,27 @@ export class AirReelService {
         let estimate: CostVector;
         const attempts: { providerId: string; outcome: string; detail: string }[] = [];
         if (providers.length === 0) {
+          // 空注册表无 caps 可验：权利/许可/履约硬要求下拒绝，不静默挂起
+          // 一个无法证明满足要求的通道。
+          const rightsReq = input.rightsRequirement ?? "any";
+          const licenseReq = input.licenseRequirement ?? "any";
+          if (
+            rightsReq === "commercial-confirmed" ||
+            licenseReq === "permissive-only" ||
+            (input.fulfillments !== undefined &&
+              !input.fulfillments.includes("chat-mediated"))
+          ) {
+            return err({
+              kind: "provider",
+              message:
+                `无可行生成通道：本进程未注入生成 Provider 注册表，无法验证 ` +
+                `rights=${rightsReq}/license=${licenseReq}` +
+                (input.fulfillments
+                  ? `/fulfillments=${input.fulfillments.join("/")}`
+                  : "") +
+                ` 要求；请由组合根注入满足要求的 Provider，或放宽要求后按聊天中介挂起`,
+            });
+          }
           if (!input.providerId) {
             return err({
               kind: "capability",
@@ -998,6 +1191,7 @@ export class AirReelService {
               mediaKind,
               width: spec.value.canvas.width,
               height: spec.value.canvas.height,
+              durationTicks: scene.durationTicks,
               rightsRequirement: input.rightsRequirement ?? "any",
               licenseRequirement: input.licenseRequirement ?? "any",
               ...(input.fulfillments ? { fulfillments: input.fulfillments } : {}),
@@ -1006,13 +1200,25 @@ export class AirReelService {
             cheapestPolicy,
           );
           let chosen: ProviderContract | null = null;
-          for (const candidate of result.feasible) {
-            const health = await candidate.healthCheck();
+          // 健康排序惩罚：degraded 不优先于 healthy；healthCheck 抛错归 down 留痕。
+          const probed = [];
+          for (const [order, candidate] of result.feasible.entries()) {
+            probed.push({ candidate, health: await healthCheckSafe(candidate), order });
+          }
+          for (const { candidate, health } of probed) {
             if (health.kind === "down") {
               attempts.push({ providerId: candidate.id, outcome: "unhealthy", detail: health.detail });
-              continue;
             }
-            attempts.push({ providerId: candidate.id, outcome: "selected", detail: health.kind });
+          }
+          const rank = (kind: string): number => (kind === "healthy" ? 0 : 1);
+          probed.sort((a, b) => rank(a.health.kind) - rank(b.health.kind) || a.order - b.order);
+          for (const { candidate, health } of probed) {
+            if (health.kind === "down") continue;
+            attempts.push({
+              providerId: candidate.id,
+              outcome: "selected",
+              detail: health.kind === "degraded" ? `degraded: ${health.detail}` : health.kind,
+            });
             chosen = candidate;
             break;
           }
@@ -1029,13 +1235,22 @@ export class AirReelService {
           }
           providerId = chosen.id;
           fulfillment = chosen.fulfillment;
-          estimate = chosen.estimateCost({
+          const estimateResult = estimateCostSafe(chosen, {
             sceneId: scene.id, stage: input.stage, mediaKind,
+            width: spec.value.canvas.width, height: spec.value.canvas.height,
             durationTicks: scene.durationTicks,
           });
+          estimate = estimateResult.cost;
+          if (estimateResult.failure) {
+            attempts.push({
+              providerId: chosen.id, outcome: "estimate-failed", detail: estimateResult.failure,
+            });
+          }
         }
         const promptHash = generationPromptHash(composed.value);
-        const records = await this.sweepFulfillments(id);
+        const swept = await this.sweepFulfillments(id);
+        if (!swept.ok) return swept;
+        const records = swept.value;
         const existing = records.find(
           (r) => r.status === "requested" && r.request.sceneId === scene.id &&
             r.request.stage === input.stage && r.request.promptHash === promptHash &&
@@ -1125,13 +1340,60 @@ export class AirReelService {
       readonly assetHash?: string;
       readonly mediaType?: string;
       readonly license: string;
+      /** 产出权利状态必填：登记如实标注，平台不猜测。 */
+      readonly rights: AssetRights;
       readonly deliveredBy: string;
-      readonly cost?: CostVector;
+      /** 实际成本逐维可选：缺省维回填请求单预估（不写 0 冒充实测）。 */
+      readonly cost?: Partial<CostVector>;
       readonly params?: Readonly<Record<string, string>>;
     },
     idempotencyKey: string,
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
+    // 输入校验在幂等哈希前：非整数 cost 进规范编码会抛错而非校验错误。
+      if (!isAssetRights(input.rights)) {
+        return err({
+          kind: "validation",
+          message: `rights 不合法: ${String(input.rights)}（须为 commercial-confirmed|unconfirmed|unknown）`,
+        });
+      }
+      if (typeof input.license !== "string" || input.license.trim() === "") {
+        return err({ kind: "validation", message: "license 必须是非空白许可声明" });
+      }
+      if (typeof input.deliveredBy !== "string" || input.deliveredBy.trim() === "") {
+        return err({ kind: "validation", message: "deliveredBy 必须是非空白交付者标识" });
+      }
+      if (input.bytesBase64 !== undefined && input.assetHash !== undefined) {
+        return err({
+          kind: "validation",
+          message: "bytesBase64 与 assetHash 不得同时给：二选一交付（字节或已登记素材）",
+        });
+      }
+      // params 不得覆盖 provenance 系统字段：出处由平台凭请求单组装，
+      // 交付方参数只能补充，不能改写 source/license/rights/cost 等。
+      const reservedParams = new Set([
+        "source", "license", "rights", "cost", "generator", "prompt", "seed",
+        "requestId", "sceneId", "stage", "mediaKind", "promptHash",
+        "negativePrompt", "characterIds", "fulfillment", "deliveredBy",
+        "assetHash", "mediaType", "byteLength",
+      ]);
+      for (const [key, value] of Object.entries(input.params ?? {})) {
+        if (reservedParams.has(key)) {
+          return err({
+            kind: "validation",
+            message: `params.${key} 是 provenance 系统字段，不许交付方覆盖`,
+          });
+        }
+        if (typeof value !== "string") {
+          return err({ kind: "validation", message: `params.${key} 必须是字符串` });
+        }
+      }
+      for (const dim of ["currencyMinor", "quotaUnits", "wallClockMs"] as const) {
+        const v = input.cost?.[dim];
+        if (v !== undefined && (!Number.isInteger(v) || v < 0)) {
+          return err({ kind: "validation", message: `cost.${dim} 必须是非负整数: ${String(v)}` });
+        }
+      }
     return this.idempotent(
       id,
       idempotencyKey,
@@ -1141,26 +1403,61 @@ export class AirReelService {
         bytesHash: input.bytesBase64
           ? hashBytes(Buffer.from(input.bytesBase64, "base64"))
           : null,
+        mediaType: input.mediaType ?? null,
+        license: input.license,
+        rights: input.rights,
+        deliveredBy: input.deliveredBy,
+        cost: input.cost ? { ...input.cost } : null,
+        params: input.params ? { ...input.params } : null,
         expectedRevision,
       },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
-        const records = await this.sweepFulfillments(id);
+        const swept = await this.sweepFulfillments(id);
+        if (!swept.ok) return swept;
+        const records = swept.value;
         const record = records.find((r) => r.request.id === fulfillmentId);
         if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
         let bytes: Uint8Array | null = null;
         let assetHash: GenerationDelivery["assetHash"];
         let mediaType: string;
         let byteLength: number;
-        if (input.bytesBase64) {
+        // mediaType 必须与请求 mediaKind 同族（image/*、video/*、audio/*）。
+        const mediaPrefix =
+          record.request.mediaKind === "image"
+            ? "image/"
+            : record.request.mediaKind === "generated-video"
+              ? "video/"
+              : "audio/";
+        const checkMediaType = (candidate: string): Result<void> =>
+          candidate.startsWith(mediaPrefix) && candidate.length > mediaPrefix.length
+            ? ok(undefined)
+            : err({
+                kind: "validation",
+                message:
+                  `mediaType ${candidate} 与请求 mediaKind ${record.request.mediaKind} 不匹配` +
+                  `（须为 ${mediaPrefix}*）`,
+              });
+        if (input.bytesBase64 !== undefined) {
+          // 严格 base64：非法字符/空白/非规范填充一律拒绝，不靠宽容解码猜。
+          if (
+            input.bytesBase64 === "" ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+              input.bytesBase64,
+            )
+          ) {
+            return err({ kind: "validation", message: "bytesBase64 不是严格 base64 编码" });
+          }
           bytes = Buffer.from(input.bytesBase64, "base64");
-          if (bytes.length === 0) {
-            return err({ kind: "validation", message: "交付字节为空（base64 不合法或为空）" });
+          if (bytes.length === 0 || Buffer.from(bytes).toString("base64") !== input.bytesBase64) {
+            return err({ kind: "validation", message: "bytesBase64 不是规范 base64 编码或为空" });
           }
           if (!input.mediaType) {
             return err({ kind: "validation", message: "字节交付必须带 mediaType" });
           }
+          const mediaOk = checkMediaType(input.mediaType);
+          if (!mediaOk.ok) return mediaOk;
           assetHash = hashBytes(bytes);
           mediaType = input.mediaType;
           byteLength = bytes.length;
@@ -1176,13 +1473,26 @@ export class AirReelService {
               message: `素材 ${parsed.value} 未登记：先登记出处或用字节交付`,
             });
           }
+          if (input.mediaType !== undefined && input.mediaType !== asset.mediaType) {
+            return err({
+              kind: "validation",
+              message: `mediaType ${input.mediaType} 与已登记素材 ${asset.mediaType} 不一致`,
+            });
+          }
+          const mediaOk = checkMediaType(asset.mediaType);
+          if (!mediaOk.ok) return mediaOk;
           assetHash = asset.hash;
           mediaType = asset.mediaType;
           byteLength = asset.byteLength;
         } else {
           return err({ kind: "validation", message: "交付必须带 bytesBase64 或 assetHash" });
         }
-        const cost = input.cost ?? record.request.estimate;
+        // 缺省维回填预估：只给出部分维度时其余维按请求单预估记账。
+        const cost: CostVector = {
+          currencyMinor: input.cost?.currencyMinor ?? record.request.estimate.currencyMinor,
+          quotaUnits: input.cost?.quotaUnits ?? record.request.estimate.quotaUnits,
+          wallClockMs: input.cost?.wallClockMs ?? record.request.estimate.wallClockMs,
+        };
         const delivery: GenerationDelivery = {
           assetHash,
           mediaType,
@@ -1190,10 +1500,13 @@ export class AirReelService {
           provenance: {
             source: record.request.providerId,
             license: input.license,
+            rights: input.rights,
             generator: record.request.providerId,
             prompt: record.request.prompt,
             seed: record.request.seed,
             params: {
+              ...(input.params ?? {}),
+              // 系统字段后写：即便校验漏网也不被交付方参数覆盖。
               requestId: record.request.id,
               sceneId: record.request.sceneId,
               stage: record.request.stage,
@@ -1202,7 +1515,6 @@ export class AirReelService {
               negativePrompt: record.request.negativePrompt,
               characterIds: record.request.characterIds.join(","),
               fulfillment: record.request.fulfillment,
-              ...(input.params ?? {}),
             },
             cost,
           },
@@ -1214,6 +1526,37 @@ export class AirReelService {
         if (!transitioned.ok) return transitioned;
         const alreadyFulfilled = record.status === "fulfilled";
         if (!alreadyFulfilled) {
+          // 预算门（实际成本）：账本实际 + 其他待履约预估 + 本单实际
+          // 超预算显式拒绝且零副作用（不登记素材/不记账/不转移状态）；
+          // 幂等重交付（alreadyFulfilled）不重复判定。
+          const state = await this.bus.state(id);
+          if (!state.ok) return state;
+          const budget = projectBudget(state.value);
+          if (!budget.ok) return budget;
+          if (budget.value) {
+            const ledger = await this.store.readLedger(id);
+            if (!ledger.ok) return ledger;
+            const ledgerId = `ledger-${record.request.id}`;
+            const alreadyLedgered = ledger.value.some((e) => e.id === ledgerId);
+            let projected = summarizeLedger(ledger.value).totalActual;
+            for (const r of records) {
+              if (r.status === "requested" && r.request.id !== record.request.id) {
+                projected = addCost(projected, r.request.estimate);
+              }
+            }
+            // 本单实际已入账（崩溃恢复重交付）不重复计入。
+            if (!alreadyLedgered) projected = addCost(projected, cost);
+            const verdict = judgeBudget(budget.value, projected);
+            if (verdict.overBudget) {
+              return err({
+                kind: "capability",
+                message:
+                  `超预算拒绝交付：维度 ${verdict.exceededDimensions.join(",")} ` +
+                  `预计累计 ${JSON.stringify(projected)} > 预算 ${JSON.stringify(budget.value)}；` +
+                  `请提高预算意见、按更低实际成本重交付，或拒绝/取消履约单`,
+              });
+            }
+          }
           if (bytes) {
             const put = await this.store.putBlob(bytes);
             if (!put.ok) return put;
@@ -1264,7 +1607,7 @@ export class AirReelService {
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
     return this.transitionFulfillment(id, fulfillmentId, idempotencyKey, expectedRevision,
-      "fulfillment_reject",
+      "fulfillment_reject", { reason, by: rejectedBy },
       (record) => rejectRecord(record, reason, rejectedBy, this.now()));
   }
 
@@ -1277,7 +1620,7 @@ export class AirReelService {
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
     return this.transitionFulfillment(id, fulfillmentId, idempotencyKey, expectedRevision,
-      "fulfillment_cancel",
+      "fulfillment_cancel", { reason, by: cancelledBy },
       (record) => cancelRecord(record, reason, cancelledBy, this.now()));
   }
 
@@ -1287,16 +1630,19 @@ export class AirReelService {
     idempotencyKey: string,
     expectedRevision: number,
     tool: string,
+    requestFields: { readonly reason: string; readonly by: string },
     transition: (record: FulfillmentRecord) => Result<FulfillmentRecord>,
   ): Promise<Result<JsonValue>> {
     return this.idempotent(
       id,
       idempotencyKey,
-      { tool, fulfillmentId, expectedRevision },
+      { tool, fulfillmentId, reason: requestFields.reason, by: requestFields.by, expectedRevision },
       async () => {
         const revision = await this.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
-        const records = await this.sweepFulfillments(id);
+        const swept = await this.sweepFulfillments(id);
+        if (!swept.ok) return swept;
+        const records = swept.value;
         const record = records.find((r) => r.request.id === fulfillmentId);
         if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
         const next = transition(record);
@@ -1323,72 +1669,77 @@ export class AirReelService {
     idempotencyKey: string,
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
-    const records = await this.sweepFulfillments(id);
-    const record = records.find((r) => r.request.id === fulfillmentId);
-    if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
-    if (record.status !== "fulfilled" || record.request.stage !== "keyframe") {
-      return err({
-        kind: "conflict",
-        message: `履约单 ${fulfillmentId} 状态 ${record.status}/${record.request.stage}，只有已交付关键帧可提案审批`,
-      });
-    }
-    const state = await this.bus.state(id);
-    if (!state.ok) return state;
-    const scenes = projectScenes(state.value);
-    if (!scenes.ok) return scenes;
-    const existing = projectKeyframes(state.value);
-    if (!existing.ok) return existing;
-    const keyframes: Record<string, JsonValue> = {};
-    for (const [sceneId, kf] of existing.value) {
-      keyframes[sceneId] = {
-        assetHash: kf.assetHash, requestId: kf.requestId, promptHash: kf.promptHash,
+    // 读履约/状态生成提案与 propose 落盘同一临界区（内层重入锁）。
+    return this.store.withProjectLock(id, async () => {
+      const swept = await this.sweepFulfillments(id);
+      if (!swept.ok) return swept;
+      const records = swept.value;
+      const record = records.find((r) => r.request.id === fulfillmentId);
+      if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
+      if (record.status !== "fulfilled" || record.request.stage !== "keyframe") {
+        return err({
+          kind: "conflict",
+          message: `履约单 ${fulfillmentId} 状态 ${record.status}/${record.request.stage}，只有已交付关键帧可提案审批`,
+        });
+      }
+      const state = await this.bus.state(id);
+      if (!state.ok) return state;
+      const scenes = projectScenes(state.value);
+      if (!scenes.ok) return scenes;
+      const existing = projectKeyframes(state.value);
+      if (!existing.ok) return existing;
+      const keyframes: Record<string, JsonValue> = {};
+      for (const [sceneId, kf] of existing.value) {
+        keyframes[sceneId] = {
+          assetHash: kf.assetHash, requestId: kf.requestId, promptHash: kf.promptHash,
+        };
+      }
+      keyframes[record.request.sceneId] = {
+        assetHash: record.delivery.assetHash,
+        requestId: record.request.id,
+        promptHash: record.request.promptHash,
       };
-    }
-    keyframes[record.request.sceneId] = {
-      assetHash: record.delivery.assetHash,
-      requestId: record.request.id,
-      promptHash: record.request.promptHash,
-    };
-    const nextScenes = scenes.value.map((s) =>
-      s.id === record.request.sceneId
-        ? { ...s, keyframeAsset: record.delivery.assetHash }
-        : s,
-    );
-    const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
-    const proposalId = parseProposalId(`prop-keyframe-${suffix}`);
-    if (!proposalId.ok) return proposalId;
-    const commandId = parseCommandId(`keyframe-${suffix}-cmd-1`);
-    if (!commandId.ok) return commandId;
-    const layerId = parseLayerId(`keyframe-${suffix}-layer-1`);
-    if (!layerId.ok) return layerId;
-    const layer: Layer = {
-      id: layerId.value,
-      strength: Math.max(0, ...state.value.layers.map((l) => l.strength)) + 10,
-      scope: "generation",
-      author,
-      locksScope: false,
-      opinions: {
-        keyframes,
-        scenes: nextScenes.map(sceneToOpinionJson),
-      },
-    };
-    const proposal: Proposal<"proposed"> = {
-      id: proposalId.value,
-      baseRevision: expectedRevision,
-      author,
-      commands: [{
-        id: commandId.value,
-        expectedRevision,
-        author,
-        reason: `关键帧审批：场景 ${record.request.sceneId} 素材 ${record.delivery.assetHash}`,
+      const nextScenes = scenes.value.map((s) =>
+        s.id === record.request.sceneId
+          ? { ...s, keyframeAsset: record.delivery.assetHash }
+          : s,
+      );
+      const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
+      const proposalId = parseProposalId(`prop-keyframe-${suffix}`);
+      if (!proposalId.ok) return proposalId;
+      const commandId = parseCommandId(`keyframe-${suffix}-cmd-1`);
+      if (!commandId.ok) return commandId;
+      const layerId = parseLayerId(`keyframe-${suffix}-layer-1`);
+      if (!layerId.ok) return layerId;
+      const layer: Layer = {
+        id: layerId.value,
+        strength: Math.max(0, ...state.value.layers.map((l) => l.strength)) + 10,
         scope: "generation",
-        reversibility: "reversible",
-        body: { kind: "add-layer", layer },
-      }],
-      acceptedCommandIds: [],
-      status: "proposed",
-    };
-    return this.propose(id, proposal, idempotencyKey, expectedRevision);
+        author,
+        locksScope: false,
+        opinions: {
+          keyframes,
+          scenes: nextScenes.map(sceneToOpinionJson),
+        },
+      };
+      const proposal: Proposal<"proposed"> = {
+        id: proposalId.value,
+        baseRevision: expectedRevision,
+        author,
+        commands: [{
+          id: commandId.value,
+          expectedRevision,
+          author,
+          reason: `关键帧审批：场景 ${record.request.sceneId} 素材 ${record.delivery.assetHash}`,
+          scope: "generation",
+          reversibility: "reversible",
+          body: { kind: "add-layer", layer },
+        }],
+        acceptedCommandIds: [],
+        status: "proposed",
+      };
+      return this.propose(id, proposal, idempotencyKey, expectedRevision);
+    });
   }
 
   /** 等待本进程任务完成（CLI/测试用；跨进程请轮询 status）。 */

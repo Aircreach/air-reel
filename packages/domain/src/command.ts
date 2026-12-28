@@ -51,12 +51,32 @@ export function foldLog(meta: ProjectMeta, log: readonly Command[]): Result<Proj
         message: `命令 ${cmd.id} 前置 revision ${cmd.expectedRevision} != 当前 ${revision}`,
       });
     }
-    // 锁定检查：scope 被他人锁定则拒绝加/撤
+    // 锁定检查以被操作层 scope 为准：add-layer 看 layer.scope，
+    // remove-layer 看目标层 scope。cmd.scope 只是声明，与被操作层不一致
+    // 直接 conflict——否则声明一个未锁定 scope 即可绕过锁定改他人层。
+    const operatedScope =
+      cmd.body.kind === "add-layer"
+        ? cmd.body.layer.scope
+        : layers.get(cmd.body.layerId)?.scope;
+    if (operatedScope === undefined) {
+      return err({
+        kind: "not-found",
+        message: `层不存在: ${cmd.body.kind === "remove-layer" ? cmd.body.layerId : ""}`,
+      });
+    }
+    if (cmd.scope !== operatedScope) {
+      return err({
+        kind: "conflict",
+        message: `命令 scope ${cmd.scope} 与被操作层 scope ${operatedScope} 不一致`,
+      });
+    }
+    // scope 被他人锁定则拒绝加/撤；锁定层本身也在层栈里，
+    // 故只有锁定者本人能撤/改锁定层（author 不符即被此检查拒绝）。
     for (const layer of layers.values()) {
-      if (layer.locksScope && layer.scope === cmd.scope && layer.author !== cmd.author) {
+      if (layer.locksScope && layer.scope === operatedScope && layer.author !== cmd.author) {
         return err({
           kind: "conflict",
-          message: `scope ${cmd.scope} 已被 ${layer.author} 锁定`,
+          message: `scope ${operatedScope} 已被 ${layer.author} 锁定`,
         });
       }
     }
@@ -66,9 +86,7 @@ export function foldLog(meta: ProjectMeta, log: readonly Command[]): Result<Proj
       }
       layers.set(cmd.body.layer.id, cmd.body.layer);
     } else {
-      if (!layers.delete(cmd.body.layerId)) {
-        return err({ kind: "not-found", message: `层不存在: ${cmd.body.layerId}` });
-      }
+      layers.delete(cmd.body.layerId);
     }
     revision++;
   }
@@ -76,7 +94,34 @@ export function foldLog(meta: ProjectMeta, log: readonly Command[]): Result<Proj
   return ok({ meta, layers: layerList, revision, resolved: resolveOpinions(layerList) });
 }
 
-/** 项目状态哈希：回放相等性的判据（规范编码）。 */
+/** 层全量规范编码：哈希判据不许只看解析结果（同 resolved 不同层栈须异哈希）。 */
+const layerJson = (layer: Layer): JsonValue => ({
+  id: layer.id,
+  author: layer.author,
+  scope: layer.scope,
+  strength: layer.strength,
+  locksScope: layer.locksScope,
+  opinions: layer.opinions as JsonValue,
+});
+
+/** 命令全量规范编码：任一字段（含命令体 opinions）改动都进哈希。 */
+export const commandJson = (command: Command): JsonValue => ({
+  id: command.id,
+  expectedRevision: command.expectedRevision,
+  author: command.author,
+  reason: command.reason,
+  scope: command.scope,
+  reversibility: command.reversibility,
+  body:
+    command.body.kind === "add-layer"
+      ? { kind: "add-layer", layer: layerJson(command.body.layer) }
+      : { kind: "remove-layer", layerId: command.body.layerId },
+});
+
+/** 命令内容哈希：同 id 异内容判定（总线 dispatch 冲突检测）。 */
+export const commandHash = (command: Command): AssetHash => hashJson(commandJson(command));
+
+/** 项目状态哈希：回放相等性的判据（规范编码，含层栈全量）。 */
 export function stateHash(state: ProjectState): AssetHash {
   return hashJson({
     meta: {
@@ -90,6 +135,7 @@ export function stateHash(state: ProjectState): AssetHash {
       },
     },
     revision: state.revision,
+    layers: state.layers.map(layerJson),
     resolved: state.resolved as JsonValue,
   });
 }
@@ -125,11 +171,18 @@ export interface Proposal<S extends ProposalStatus = ProposalStatus> {
   readonly status: S;
   readonly [proposalState]?: S;
 }
+/**
+ * 提案哈希绑定完整提案内容：id/baseRevision/author/命令全量/已接受集。
+ * 改任一命令体（哪怕 id 不变）哈希必变，旧审批随之失效（docs/08）。
+ * status/approval/invalidReason 是流程状态，不进内容哈希。
+ */
 export const proposalHash = (p: Proposal): AssetHash =>
   hashJson({
     id: p.id,
     baseRevision: p.baseRevision,
-    commands: p.commands.map((c) => c.id),
+    author: p.author,
+    commands: p.commands.map(commandJson),
+    acceptedCommandIds: [...p.acceptedCommandIds],
   });
 
 // ---- 边界解析 ----
@@ -157,6 +210,15 @@ export const commandSchema: Schema<Command> = sMap(
   (raw) => {
     const id = parseCommandId(raw.id);
     if (!id.ok) return id;
+    if (raw.expectedRevision < 0) {
+      return err({ kind: "validation", message: "expectedRevision 必须是非负整数" });
+    }
+    if (raw.author === "") {
+      return err({ kind: "validation", message: "author 必须是非空字符串" });
+    }
+    if (raw.scope === "") {
+      return err({ kind: "validation", message: "scope 必须是非空字符串" });
+    }
     return ok({ ...raw, id: id.value });
   },
 );
@@ -168,10 +230,16 @@ export function parseProposal(raw: unknown): Result<Proposal> {
   const r = raw as Record<string, unknown>;
   const id = parseProposalId(r["id"]);
   if (!id.ok) return id;
-  if (typeof r["baseRevision"] !== "number" || !Number.isInteger(r["baseRevision"])) {
-    return err({ kind: "validation", message: "baseRevision 必须是整数" });
+  if (
+    typeof r["baseRevision"] !== "number" ||
+    !Number.isInteger(r["baseRevision"]) ||
+    r["baseRevision"] < 0
+  ) {
+    return err({ kind: "validation", message: "baseRevision 必须是非负整数" });
   }
-  if (typeof r["author"] !== "string") return err({ kind: "validation", message: "author 必须是字符串" });
+  if (typeof r["author"] !== "string" || r["author"] === "") {
+    return err({ kind: "validation", message: "author 必须是非空字符串" });
+  }
   if (!Array.isArray(r["commands"])) return err({ kind: "validation", message: "commands 必须是数组" });
   const commands: Command[] = [];
   for (const c of r["commands"]) {
@@ -199,7 +267,7 @@ export function parseProposal(raw: unknown): Result<Proposal> {
     if (
       !a || typeof a !== "object" || typeof a["approver"] !== "string" ||
       a["approver"] === "" || typeof a["approvedAtMs"] !== "number" ||
-      !Number.isInteger(a["approvedAtMs"])
+      !Number.isInteger(a["approvedAtMs"]) || a["approvedAtMs"] < 0
     ) {
       return err({ kind: "validation", message: "approval 形状不合法" });
     }
@@ -217,6 +285,36 @@ export function parseProposal(raw: unknown): Result<Proposal> {
   ];
   if (typeof status !== "string" || !statuses.includes(status)) {
     return err({ kind: "validation", message: `提案 status 不合法: ${String(status)}` });
+  }
+  // 状态一致性：非法状态组合在边界拒绝，不许落盘后靠调用方自觉。
+  const commandIds = new Set<string>();
+  for (const command of commands) {
+    if (commandIds.has(command.id)) {
+      return err({ kind: "validation", message: `提案 commands id 重复: ${command.id}` });
+    }
+    commandIds.add(command.id);
+  }
+  const acceptedSet = new Set<string>();
+  for (const acceptedId of acceptedCommandIds) {
+    if (acceptedSet.has(acceptedId)) {
+      return err({ kind: "validation", message: `acceptedCommandIds 重复: ${acceptedId}` });
+    }
+    acceptedSet.add(acceptedId);
+    if (commandIds.has(acceptedId)) {
+      return err({
+        kind: "validation",
+        message: `命令 ${acceptedId} 同时在待应用集与已接受集`,
+      });
+    }
+  }
+  if (status === "approved" && approval === undefined) {
+    return err({ kind: "validation", message: "approved 提案必须有 approval 记录" });
+  }
+  if (status === "invalidated" && (invalidReason === undefined || invalidReason === "")) {
+    return err({ kind: "validation", message: "invalidated 提案必须有 invalidReason" });
+  }
+  if (status === "applied" && commands.length > 0) {
+    return err({ kind: "validation", message: "applied 提案不得有待应用 commands" });
   }
   return ok({
     id: id.value,

@@ -61,6 +61,7 @@ test("studio 服务：Storyboard SSR、读模型 JSON、工具转发部分接受
         finalHash: "c".repeat(64),
         durationTicks: 600000,
         providerId: "hyperframes",
+        sceneProviders: [],
         variant: options.variant ?? null,
       }),
   });

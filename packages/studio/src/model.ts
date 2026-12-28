@@ -183,7 +183,8 @@ export async function buildStoryboard(
   });
   const latestRender = [...jobs.value]
     .reverse()
-    .find((j) => j.status === "succeeded" && j.outputPath && !j.proposalId);
+    // qa-failed 产物保留，联系表照常可读（状态呈现不变）。
+    .find((j) => (j.status === "succeeded" || j.status === "qa-failed") && j.outputPath && !j.proposalId);
   return ok({
     project: id,
     title: state.value.meta.title,

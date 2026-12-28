@@ -2,7 +2,8 @@
 // 动作图执行：render-scene（代码镜头双解释器协商 / 视觉镜头 FFmpeg 混排）
 // → concat（拼接 + loudnorm 两遍归一化）→ qa（LUFS 等逐项判定）。
 // 二期：多规格 variant、runtime 锁定、提案预览模拟、成本账本记录、进度回调。
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   err,
@@ -10,25 +11,33 @@ import {
   hashJson,
   ok,
   parseAssetHash,
+  ticksPerFrame,
   type JsonValue,
   type ProjectId,
   type ProposalId,
   type Result,
 } from "@aircreach/air-reel-core";
 import {
+  collectReferencedAssets,
   foldLog,
+  isAssetRights,
   projectRuntimeLock,
+  projectScenes,
   projectSubtitles,
   projectTimeline,
   projectVariant,
   rebaseCommands,
   zeroCost,
+  type AssetReference,
   type CostVector,
   type ProjectState,
 } from "@aircreach/air-reel-domain";
 import {
+  MAX_PLAN_ACTIONS,
+  MAX_SCENES_PER_RENDER,
   ProviderRegistry,
   cheapestPolicy,
+  estimateCostSafe,
   defaultLoudnessTarget,
   executeWithFallback,
   judgeAll,
@@ -62,9 +71,11 @@ import {
   renderScene as renderRemotionScene,
 } from "@aircreach/air-reel-providers-remotion";
 import {
+  ffmpegVersion,
   loudnormNormalize,
   measureLoudness,
   probe,
+  probeDurationSeconds,
   renderVisualScene,
   runFfmpeg,
 } from "./ffmpeg.js";
@@ -109,6 +120,78 @@ interface ScenePayload {
   readonly layout: SceneLayout;
 }
 
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const numField = (r: Record<string, unknown>, key: string): number | null =>
+  typeof r[key] === "number" && Number.isFinite(r[key]) ? r[key] : null;
+const strField = (r: Record<string, unknown>, key: string): string | null =>
+  typeof r[key] === "string" ? r[key] : null;
+
+/** 动作载荷运行时校验（计划载荷跨缓存/版本边界，不强转冒充形状）。 */
+function parseScenePayload(payload: JsonValue): ScenePayload | null {
+  if (!isRecord(payload) || !isRecord(payload["scene"]) || !isRecord(payload["canvas"]) ||
+      !isRecord(payload["layout"]) || !isRecord(payload["canvas"]["frameRate"])) return null;
+  const scene = payload["scene"];
+  const canvas = payload["canvas"];
+  const frameRate = canvas["frameRate"] as Record<string, unknown>;
+  const layoutRaw = payload["layout"];
+  const layoutKeys = [
+    "titleFontPx", "titlePaddingPx", "barWidthPx", "gapPx",
+    "subtitleFontPx", "subtitleBottomPx", "subtitleSidePx",
+  ] as const;
+  const layout = {} as Record<(typeof layoutKeys)[number], number>;
+  for (const key of layoutKeys) {
+    const value = numField(layoutRaw, key);
+    if (value === null) return null;
+    layout[key] = value;
+  }
+  const id = strField(scene, "id");
+  const title = strField(scene, "title");
+  const subtitle = strField(scene, "subtitle");
+  const durationTicks = numField(scene, "durationTicks");
+  const width = numField(canvas, "width");
+  const height = numField(canvas, "height");
+  const num = numField(frameRate, "num");
+  const den = numField(frameRate, "den");
+  if (!id || title === null || subtitle === null || durationTicks === null ||
+      width === null || height === null || num === null || den === null) return null;
+  const narrationAsset = strField(scene, "narrationAsset") ?? undefined;
+  const visualAsset = strField(scene, "visualAsset") ?? undefined;
+  const visualKindRaw = scene["visualKind"];
+  if (visualKindRaw !== undefined && visualKindRaw !== "image" && visualKindRaw !== "video") {
+    return null;
+  }
+  return {
+    scene: {
+      id, title, subtitle, durationTicks,
+      ...(narrationAsset ? { narrationAsset } : {}),
+      ...(visualAsset ? { visualAsset } : {}),
+      ...(visualKindRaw ? { visualKind: visualKindRaw } : {}),
+    },
+    canvas: { width, height, frameRate: { num, den } },
+    variant: typeof payload["variant"] === "string" ? payload["variant"] : null,
+    layout,
+  };
+}
+
+function parseConcatPayload(
+  payload: JsonValue,
+): { totalDurationTicks: number; loudness: LoudnessTarget } | null {
+  if (!isRecord(payload) || !isRecord(payload["loudness"])) return null;
+  const totalDurationTicks = numField(payload, "totalDurationTicks");
+  const integratedLufsX100 = numField(payload["loudness"], "integratedLufsX100");
+  const truePeakMaxDbX100 = numField(payload["loudness"], "truePeakMaxDbX100");
+  if (totalDurationTicks === null || integratedLufsX100 === null || truePeakMaxDbX100 === null) {
+    return null;
+  }
+  return { totalDurationTicks, loudness: { integratedLufsX100, truePeakMaxDbX100 } };
+}
+
+/** 动作结果 blob 字段校验（runner 已验形状，消费处再验关键字段）。 */
+const blobField = (value: JsonValue | undefined): string | null =>
+  isRecord(value) && typeof value["blob"] === "string" ? value["blob"] : null;
+
 /**
  * 渲染协商策略：最便宜优先，但受限许可通道加惩罚——默认落宽松许可
  * 通道（HyperFrames），Remotion 只在锁定/指定/降级时使用（ADR-012）。
@@ -142,7 +225,8 @@ const codeSceneRenderers: Readonly<
     render: (input, options) =>
       renderRemotionScene(input, {
         workDir: options.workDir,
-        bundleDir: join(options.workDir, "..", "_remotion-bundle"),
+        // bundle 缓存跨 job 共享（workDir 已按 job 隔离，bundle 不随 job 走）。
+        bundleDir: join(options.workDir, "..", "..", "_remotion-bundle"),
         ...(process.env["AIR_REEL_CHROME_EXECUTABLE"]
           ? { browserExecutable: process.env["AIR_REEL_CHROME_EXECUTABLE"] }
           : {}),
@@ -169,6 +253,11 @@ export async function measureProject(
   if (!cues.ok) return cues;
   const assets = await bus.assets(id);
   if (!assets.ok) return assets;
+  const scenes = timeline.value.clips.map((clip) => clip.scene);
+  const references = collectReferencedAssets(state.value, scenes);
+  if (!references.ok) return references;
+  const referencedHashes = [...new Set(references.value.map((r) => r.hash))];
+  const assetByHash = new Map(assets.value.map((a) => [a.hash, a]));
   const probed = await probe(file);
   if (!probed.ok) return probed;
   const loudness = await measureLoudness(file, loudnessTarget);
@@ -183,13 +272,133 @@ export async function measureProject(
     integratedLufsX100: loudness.value.integratedLufsX100,
     truePeakDbX100: loudness.value.truePeakDbX100,
     loudnessTarget,
-    subtitleCueCount: cues.value.length,
+    silent: loudness.value.silent,
+    frameRate: spec.value.canvas.frameRate,
+    // cues 只含非空字幕（投影层执法），数 cue 即实查覆盖。
+    subtitleCueCount: cues.value.filter((c) => c.text.trim() !== "").length,
+    subtitledSceneCount: scenes.filter((s) => s.subtitle.trim() !== "").length,
+    emptySubtitleSceneIds: scenes.filter((s) => s.subtitle.trim() === "").map((s) => s.id),
     sceneCount: timeline.value.clips.length,
-    assetsWithProvenance: assets.value.filter(
-      (a) => a.provenance.source && a.provenance.license,
-    ).length,
-    assetCount: assets.value.length,
+    // 出处判定集 = 场景实际引用集（登记表里未被引用的素材不误杀，
+    // 被引用但未登记/出处不全如实计缺）。
+    referencedWithProvenance: referencedHashes.filter((hash) => {
+      const asset = assetByHash.get(hash);
+      return (
+        asset !== undefined &&
+        asset.provenance.source.trim() !== "" &&
+        asset.provenance.license.trim() !== "" &&
+        isAssetRights(asset.provenance.rights)
+      );
+    }).length,
+    referencedCount: referencedHashes.length,
   });
+}
+
+/**
+ * 渲染硬门（渲染前全量校验，任一不过拒绝且给出路，不产假成片）：
+ * 1. 配音失效（narrationStale）场景拒绝；
+ * 2. 有 generation 意图但无 visualAsset（未履约）拒绝；
+ * 3. 场景实际引用素材（visual/narration/keyframe/角色参考）逐项
+ *    必须 ∈ 本项目登记表且 blob 存在（不分 rightsRequirement）；
+ * 4. rightsRequirement=commercial-confirmed 时任一引用素材 rights
+ *    非 commercial-confirmed 拒绝并列出；
+ * 5. 配音音频时长超场景时长（一帧容差外）拒绝（ffprobe 实测）。
+ */
+export async function checkRenderGate(
+  store: FileStore,
+  bus: CommandBus,
+  id: ProjectId,
+  state: ProjectState,
+  variant: string | null,
+  rightsRequirement: RightsRequirement,
+): Promise<Result<readonly AssetReference[]>> {
+  const scenesResult = projectScenes(state, variant);
+  if (!scenesResult.ok) return scenesResult;
+  const scenes = scenesResult.value;
+  const stale = scenes.filter((s) => s.narrationStale === true);
+  if (stale.length > 0) {
+    return err({
+      kind: "conflict",
+      message:
+        `拒绝渲染：场景 ${stale.map((s) => s.id).join(", ")} 配音已失效（narrationStale）；` +
+        `请重配音或改回原配音文本后再渲染`,
+    });
+  }
+  const unfulfilled = scenes.filter((s) => s.generation && !s.visualAsset);
+  if (unfulfilled.length > 0) {
+    return err({
+      kind: "conflict",
+      message:
+        `拒绝渲染：场景 ${unfulfilled.map((s) => s.id).join(", ")} 有 generation 意图但未履约` +
+        `（无 visualAsset，awaiting 状态不产假成片）；请先完成生成履约并回填，或移除 generation 规格`,
+    });
+  }
+  const references = collectReferencedAssets(state, scenes);
+  if (!references.ok) return references;
+  const assets = await bus.assets(id);
+  if (!assets.ok) return assets;
+  const assetByHash = new Map(assets.value.map((a) => [a.hash, a]));
+  const describe = (r: AssetReference): string => `${r.hash}（场景 ${r.sceneId}/${r.role}）`;
+  const unregistered = references.value.filter((r) => !assetByHash.has(r.hash));
+  if (unregistered.length > 0) {
+    return err({
+      kind: "validation",
+      message:
+        `拒绝渲染：引用素材未登记出处: ${unregistered.map(describe).join("; ")}；` +
+        `请先登记素材（出处/许可/权利状态）或移除引用`,
+    });
+  }
+  const blobMissing: AssetReference[] = [];
+  for (const hash of new Set(references.value.map((r) => r.hash))) {
+    try {
+      await access(store.blobPath(hash));
+    } catch {
+      blobMissing.push(...references.value.filter((r) => r.hash === hash));
+    }
+  }
+  if (blobMissing.length > 0) {
+    return err({
+      kind: "not-found",
+      message:
+        `拒绝渲染：引用素材 blob 缺失: ${blobMissing.map(describe).join("; ")}；` +
+        `请重新导入/交付该素材后再渲染`,
+    });
+  }
+  if (rightsRequirement === "commercial-confirmed") {
+    const bad = references.value.filter(
+      (r) => assetByHash.get(r.hash)?.provenance.rights !== "commercial-confirmed",
+    );
+    if (bad.length > 0) {
+      return err({
+        kind: "capability",
+        message:
+          `拒绝渲染（rightsRequirement=commercial-confirmed）：引用素材权利未确认: ` +
+          bad
+            .map((r) => `${describe(r)} rights=${assetByHash.get(r.hash)?.provenance.rights}`)
+            .join("; ") +
+          `；请换用权利已确认素材、确认权利后重新登记，或以 rightsRequirement=any 渲染（非商用）`,
+      });
+    }
+  }
+  const spec = projectVariant(state, variant);
+  if (!spec.ok) return spec;
+  const tolerance = ticksPerFrame(spec.value.canvas.frameRate);
+  for (const scene of scenes) {
+    if (!scene.narrationAsset) continue;
+    const seconds = await probeDurationSeconds(store.blobPath(scene.narrationAsset));
+    if (!seconds.ok) return seconds;
+    const audioTicks = Math.ceil(seconds.value * 120000);
+    if (audioTicks > scene.durationTicks + tolerance) {
+      return err({
+        kind: "conflict",
+        message:
+          `拒绝渲染：场景 ${scene.id} 配音时长 ${audioTicks} ticks 超场景时长 ` +
+          `${scene.durationTicks} ticks（一帧容差 ${tolerance}）；` +
+          `请延长场景时长、裁剪配音或重配音后再渲染`,
+      });
+    }
+  }
+  return ok(references.value);
 }
 
 export async function renderProject(
@@ -240,6 +449,9 @@ export async function renderProject(
   if (!spec.ok) return spec;
   const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
+  const gate = await checkRenderGate(store, bus, id, state, variant, rightsRequirement);
+  if (!gate.ok) return gate;
+  const referencedCount = new Set(gate.value.map((r) => r.hash)).size;
 
   const lock = projectRuntimeLock(state);
   if (!lock.ok) return lock;
@@ -256,10 +468,20 @@ export async function renderProject(
     const registered = registry.register(entry.contract);
     if (!registered.ok) return registered;
   }
+  if (timeline.value.clips.length > MAX_SCENES_PER_RENDER) {
+    return err({
+      kind: "capability",
+      message:
+        `场景数 ${timeline.value.clips.length} 超单次渲染上限 ${MAX_SCENES_PER_RENDER}` +
+        `（动作上限 ${MAX_PLAN_ACTIONS} = 场景 + concat + qa）；` +
+        `出路：拆分项目分段渲染，或合并短场景后再渲`,
+    });
+  }
   const request = {
     mediaKind: "code-scene" as const,
     width: spec.value.canvas.width,
     height: spec.value.canvas.height,
+    durationTicks: timeline.value.totalDuration,
     rightsRequirement,
     licenseRequirement,
   };
@@ -294,12 +516,20 @@ export async function renderProject(
     if (!context.ok) return context;
   }
 
-  const plan = planProject(state, { providerId: chosen.id, loudnessTarget, variant });
+  const ffmpeg = await ffmpegVersion();
+  if (!ffmpeg.ok) return ffmpeg;
+  const plan = planProject(state, {
+    providerId: chosen.id,
+    // 可行集版本指纹汇总：任一通道升级都失效镜头缓存（降级执行者也在内）。
+    providerFingerprint: feasible.map((p) => `${p.id}@${p.version}`).join(","),
+    ffmpegVersion: ffmpeg.value,
+    loudnessTarget,
+    variant,
+  });
   if (!plan.ok) return plan;
-  const workDir = join(store.root, "work", id, variant ?? "base");
+  // workDir 按 job 隔离（cli 层随机段）：同项目并行渲染互不串扰文件。
+  const workDir = join(store.root, "work", id, variant ?? "base", randomUUID());
   await mkdir(workDir, { recursive: true });
-  const assets = await bus.assets(id);
-  if (!assets.ok) return assets;
   const layout = layoutFor(spec.value.canvas, spec.value.subtitle);
 
   let ledgerSeq = 0;
@@ -311,8 +541,8 @@ export async function renderProject(
     readonly actual: CostVector;
     readonly outcome: "succeeded" | "failed" | "cached";
     readonly detail?: string;
-  }): Promise<void> => {
-    await store.appendLedger(id, {
+  }): Promise<Result<void>> =>
+    store.appendLedger(id, {
       id: `ledger-${hashJson({
         project: id,
         kind: entry.actionKind,
@@ -335,11 +565,13 @@ export async function renderProject(
       recordedAtMs: Date.now(),
       ...(entry.detail ? { detail: entry.detail } : {}),
     });
-  };
 
   const handlers: Record<string, ActionHandler> = {
     "render-scene": async (action, ctx) => {
-      const payload = action.payload as unknown as ScenePayload;
+      const payload = parseScenePayload(action.payload);
+      if (!payload) {
+        return err({ kind: "validation", message: `render-scene 载荷形状不合法: ${action.id}` });
+      }
       const scene = payload.scene;
       const started = Date.now();
       let silentBytes: Uint8Array;
@@ -366,7 +598,7 @@ export async function renderProject(
           ctx.signal,
         );
         if (!rendered.ok) {
-          await recordLedger({
+          const recorded = await recordLedger({
             actionKind: "render-scene",
             providerId: actualProviderId,
             sceneId: scene.id,
@@ -375,6 +607,12 @@ export async function renderProject(
             outcome: "failed",
             detail: rendered.error.message,
           });
+          if (!recorded.ok) {
+            return err({
+              kind: "io",
+              message: `账本记录失败: ${recorded.error.message}（原始渲染失败: ${rendered.error.message}）`,
+            });
+          }
           return rendered;
         }
         silentBytes = rendered.value;
@@ -406,19 +644,22 @@ export async function renderProject(
           },
         );
         if (!outcome.ok) {
-          await recordLedger({
+          const recorded = await recordLedger({
             actionKind: "render-scene",
-            providerId: chosen.id,
+            // 实际尝试过的通道汇总，不报协商首选冒充执行者。
+            providerId: [...new Set(outcome.attempts.map((a) => a.providerId))].join(",") || chosen.id,
             sceneId: scene.id,
-            estimate: chosen.estimateCost({
+            estimate: estimateCostSafe(chosen, {
+              mediaKind: "code-scene", sceneId: scene.id,
               durationTicks: scene.durationTicks,
               width: payload.canvas.width,
               height: payload.canvas.height,
-            }),
+            }).cost,
             actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
             outcome: "failed",
             detail: JSON.stringify(outcome.attempts),
           });
+          if (!recorded.ok) return recorded;
           return err({
             kind: "provider",
             message: `全部 Provider 失败: ${JSON.stringify(outcome.attempts)}`,
@@ -462,38 +703,40 @@ export async function renderProject(
       const hash = await store.putBlob(await readFile(muxedPath));
       if (!hash.ok) return hash;
       const estimateProvider = codeSceneRenderers[actualProviderId]?.contract ?? chosen;
-      await recordLedger({
+      const recorded = await recordLedger({
         actionKind: "render-scene",
         providerId: actualProviderId,
         sceneId: scene.id,
         estimate:
           actualProviderId === "ffmpeg-visual"
             ? { currencyMinor: 0, quotaUnits: 0, wallClockMs: 1000 }
-            : estimateProvider.estimateCost({
+            : estimateCostSafe(estimateProvider, {
+                mediaKind: "code-scene", sceneId: scene.id,
                 durationTicks: scene.durationTicks,
                 width: payload.canvas.width,
                 height: payload.canvas.height,
-              }),
+              }).cost,
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
       });
+      if (!recorded.ok) return recorded;
+      // 缓存值记录实际 providerId：缓存命中时如实上报执行者。
       return ok({ blob: hash.value, sceneId: scene.id, providerId: actualProviderId });
     },
     concat: async (action, ctx) => {
       const started = Date.now();
       const inputs: string[] = [];
       for (const dep of action.dependsOn) {
-        const result = ctx.results.get(dep) as { blob: string };
-        const hash = parseAssetHash(result.blob);
+        const hash = parseAssetHash(blobField(ctx.results.get(dep)));
         if (!hash.ok) return hash;
         inputs.push(store.blobPath(hash.value));
       }
       const rawPath = join(workDir, "concat-raw.mp4");
       const outPath = join(workDir, "concat.mp4");
-      const payload = action.payload as unknown as {
-        totalDurationTicks: number;
-        loudness: LoudnessTarget;
-      };
+      const payload = parseConcatPayload(action.payload);
+      if (!payload) {
+        return err({ kind: "validation", message: "concat 载荷形状不合法" });
+      }
       const seconds = (payload.totalDurationTicks / 120000).toFixed(6);
       const filter =
         inputs.map((_, i) => `[${i}:v][${i}:a]`).join("") +
@@ -528,59 +771,62 @@ export async function renderProject(
       if (!normalized.ok) return normalized;
       const hash = await store.putBlob(await readFile(outPath));
       if (!hash.ok) return hash;
-      await recordLedger({
+      const recorded = await recordLedger({
         actionKind: "concat",
         providerId: "ffmpeg",
         estimate: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 7000 },
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
       });
+      if (!recorded.ok) return recorded;
       return ok({
         blob: hash.value,
         loudnessBefore: {
           integratedLufsX100: measured.value.integratedLufsX100,
           truePeakDbX100: measured.value.truePeakDbX100,
+          silent: measured.value.silent,
         },
       });
     },
     qa: async (_action, ctx) => {
       const started = Date.now();
-      const concat = ctx.results.get("concat" as Action["id"]) as { blob: string };
-      const hash = parseAssetHash(concat.blob);
+      const hash = parseAssetHash(blobField(ctx.results.get("concat" as Action["id"])));
       if (!hash.ok) return hash;
       const file = store.blobPath(hash.value);
       const measurements = await measureProject(bus, id, file, loudnessTarget, variant, state);
       if (!measurements.ok) return measurements;
       const verdicts = judgeAll(measurements.value);
-      await recordLedger({
+      const recorded = await recordLedger({
         actionKind: "qa",
         providerId: "ffmpeg",
         estimate: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 1000 },
         actual: { currencyMinor: 0, quotaUnits: 0, wallClockMs: Date.now() - started },
         outcome: "succeeded",
       });
+      if (!recorded.ok) return recorded;
       return ok({
         pass: verdicts.every((v) => v.pass),
         verdicts: verdicts.map((v) => ({ ...v })),
         loudness: {
           integratedLufsX100: measurements.value.integratedLufsX100,
           truePeakDbX100: measurements.value.truePeakDbX100,
+          silent: measurements.value.silent,
           targetLufsX100: loudnessTarget.integratedLufsX100,
           targetTruePeakMaxDbX100: loudnessTarget.truePeakMaxDbX100,
         },
-        assets: assets.value.length,
+        assets: referencedCount,
+        referencedAssets: referencedCount,
         scenes: timeline.value.clips.length,
         variant,
-        providerId: chosen.id,
         canvas: { width: spec.value.canvas.width, height: spec.value.canvas.height },
         layout: { ...layout },
-      } as unknown as JsonValue);
+      });
     },
   };
 
   const report = await runPlan(plan.value, handlers, store, {
     concurrency: 2,
-    maxActions: 100,
+    maxActions: MAX_PLAN_ACTIONS,
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.onProgress
       ? {
@@ -590,27 +836,74 @@ export async function renderProject(
       : {}),
   });
   if (!report.ok) return report;
+  // 逐场景实际执行 Provider（执行/缓存命中同一来源：动作结果值）。
+  const sceneProviders: { sceneId: string; providerId: string }[] = [];
+  for (const clip of timeline.value.clips) {
+    const result = report.value.results.get(`render:${clip.scene.id}` as Action["id"]);
+    const resultProviderId = isRecord(result) ? result["providerId"] : undefined;
+    if (typeof resultProviderId !== "string" || resultProviderId === "") {
+      return err({
+        kind: "validation",
+        message: `场景 ${clip.scene.id} 渲染结果缺实际 providerId（旧缓存？请清缓存后重渲）`,
+      });
+    }
+    sceneProviders.push({ sceneId: clip.scene.id, providerId: resultProviderId });
+  }
+  const providerSummary = [...new Set(sceneProviders.map((s) => s.providerId))].join(",");
   for (const actionId of report.value.cached) {
     const action = plan.value.actions.find((a) => a.id === actionId);
-    await recordLedger({
+    const cachedRaw = report.value.results.get(actionId);
+    const cachedResult = isRecord(cachedRaw) ? cachedRaw : undefined;
+    const recorded = await recordLedger({
       actionKind: action?.kind ?? "unknown",
-      providerId: chosen.id,
+      // 缓存账本记实际执行者：render-scene 取缓存值，concat/qa 为 ffmpeg。
+      providerId:
+        action?.kind === "render-scene" && typeof cachedResult?.["providerId"] === "string"
+          ? cachedResult["providerId"]
+          : "ffmpeg",
+      ...(typeof cachedResult?.["sceneId"] === "string"
+        ? { sceneId: cachedResult["sceneId"] }
+        : {}),
       estimate: zeroCost,
       actual: zeroCost,
       outcome: "cached",
       detail: `cache hit ${actionId}`,
     });
+    if (!recorded.ok) return recorded;
   }
-  const concat = report.value.results.get("concat" as Action["id"]) as { blob: string };
-  const concatHash = parseAssetHash(concat.blob);
+  const concatHash = parseAssetHash(
+    blobField(report.value.results.get("concat" as Action["id"])),
+  );
   if (!concatHash.ok) return concatHash;
   const finalBytes = await store.readBlob(concatHash.value);
   if (!finalBytes.ok) return finalBytes;
   await mkdir(dirname(outputPath), { recursive: true });
   await writeFile(outputPath, finalBytes.value);
-  const qaResult = report.value.results.get("qa" as Action["id"]) as unknown as {
-    pass: boolean;
-    verdicts: QaVerdict[];
+  const qaRaw = report.value.results.get("qa" as Action["id"]);
+  if (!isRecord(qaRaw) || typeof qaRaw["pass"] !== "boolean" || !Array.isArray(qaRaw["verdicts"])) {
+    return err({ kind: "validation", message: "qa 动作结果形状不合法（缓存损坏？重渲）" });
+  }
+  const verdicts: QaVerdict[] = [];
+  for (const v of qaRaw["verdicts"]) {
+    if (
+      !isRecord(v) ||
+      typeof v["checkId"] !== "string" || typeof v["pass"] !== "boolean" ||
+      typeof v["detail"] !== "string" || typeof v["measured"] !== "string" ||
+      typeof v["threshold"] !== "string"
+    ) {
+      return err({ kind: "validation", message: "qa verdict 形状不合法（缓存损坏？重渲）" });
+    }
+    verdicts.push({
+      checkId: v["checkId"], pass: v["pass"], detail: v["detail"],
+      measured: v["measured"], threshold: v["threshold"],
+    });
+  }
+  const qaActionResult = { ...qaRaw, pass: qaRaw["pass"], verdicts };
+  // QA 报告 provider 用实际执行汇总（缓存 qa 结果不携带协商首选）。
+  const qaResult = {
+    ...qaActionResult,
+    providerId: providerSummary,
+    sceneProviders,
   };
   const qaPath = `${outputPath}.qa.json`;
   await writeFile(qaPath, JSON.stringify(qaResult, null, 2));
@@ -635,13 +928,14 @@ export async function renderProject(
     qaPath,
     contactSheetPath,
     qaPass: qaResult.pass,
-    qaVerdicts: qaResult as unknown as JsonValue,
+    qaVerdicts: JSON.parse(JSON.stringify(qaResult)) as JsonValue,
     verdicts: qaResult.verdicts,
     executed: report.value.executed,
     cached: report.value.cached,
     finalHash: hashBytes(finalBytes.value),
     durationTicks: timeline.value.totalDuration,
-    providerId: chosen.id,
+    providerId: providerSummary,
+    sceneProviders,
     variant,
   });
 }

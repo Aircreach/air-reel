@@ -18,7 +18,7 @@ test("工具面：timeline/transcript 读投影 + edit_propose 部分接受", as
       outputPath: join(root, outputName), qaPass: true,
       qaVerdicts: { pass: true, verdicts: [] }, executed: ["concat", "qa"], cached: [],
       finalHash: "c".repeat(64), durationTicks: 1080000,
-      providerId: "hyperframes", variant: options.variant ?? null,
+      providerId: "hyperframes", sceneProviders: [], variant: options.variant ?? null,
     }),
   });
   const call = async (name: string, input: unknown) => {

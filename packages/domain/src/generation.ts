@@ -13,7 +13,7 @@ import {
   type JsonValue,
   type Result,
 } from "@aircreach/air-reel-core";
-import type { CostVector, Provenance } from "./asset.js";
+import { isAssetRights, type CostVector, type Provenance } from "./asset.js";
 import type { ProjectState } from "./command.js";
 import { projectScenes, type Scene } from "./projection.js";
 
@@ -168,6 +168,54 @@ export function generationActionKeys(
     );
   }
   return ok(keys);
+}
+
+/** 场景实际引用素材的一条引用（渲染权利门/QA 出处项的判定集来源）。 */
+export interface AssetReference {
+  readonly hash: AssetHash;
+  readonly sceneId: string;
+  readonly role: "visual" | "narration" | "keyframe" | "character-reference";
+}
+
+/**
+ * 收集场景实际引用素材集：visualAsset / narrationAsset / keyframeAsset
+ * + 被引用角色的参考素材。登记表里有但场景没引用的素材不进判定集
+ * （不误杀），场景引用但未登记的素材在此如实出现、由渲染门拒绝。
+ * 角色引用不存在直接报错，不静默跳过。
+ */
+export function collectReferencedAssets(
+  state: ProjectState,
+  scenes: readonly Scene[],
+): Result<readonly AssetReference[]> {
+  const characters = projectCharacters(state);
+  if (!characters.ok) return characters;
+  const byId = new Map(characters.value.map((c) => [c.id, c]));
+  const out: AssetReference[] = [];
+  const seen = new Set<string>();
+  const push = (hash: AssetHash, sceneId: string, role: AssetReference["role"]): void => {
+    const key = `${sceneId}:${role}:${hash}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ hash, sceneId, role });
+  };
+  for (const scene of scenes) {
+    if (scene.visualAsset) push(scene.visualAsset, scene.id, "visual");
+    if (scene.narrationAsset) push(scene.narrationAsset, scene.id, "narration");
+    if (scene.keyframeAsset) push(scene.keyframeAsset, scene.id, "keyframe");
+    for (const characterId of scene.generation?.characterIds ?? []) {
+      const character = byId.get(characterId);
+      if (!character) {
+        return err({
+          kind: "not-found",
+          message: `角色不存在: ${characterId}（场景 ${scene.id} 引用）`,
+        });
+      }
+      for (const ref of character.referenceAssets) {
+        push(ref, scene.id, "character-reference");
+      }
+    }
+  }
+  return ok(out);
 }
 
 /** 已审批关键帧意见（`keyframes` 意见，经提案审批+应用后才出现）。 */
@@ -486,7 +534,11 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
       const assetHash = parseAssetHash(d["assetHash"]);
       if (!assetHash.ok) return assetHash;
       const provenance = d["provenance"] as Provenance;
-      if (!provenance.source || !provenance.license || !isCost(provenance.cost)) {
+      if (
+        typeof provenance.source !== "string" || provenance.source.trim() === "" ||
+        typeof provenance.license !== "string" || provenance.license.trim() === "" ||
+        !isAssetRights(provenance.rights) || !isCost(provenance.cost)
+      ) {
         return bad("delivery.provenance");
       }
       return ok({

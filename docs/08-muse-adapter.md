@@ -7,8 +7,14 @@
 ## 组成
 1. **Skill（SOP）**：阶段顺序、审批门、QA 必查项、交付格式。知识在 skill，不在平台。
    skill 与平台版本绑定声明，漂移时适配层先报错不静默跑。
-2. **MCP 语义工具**：写：`plan` / `propose_edit` / `render` / `publish` / `cancel`；
-   读：`status` / `preview_frames` / `qa_report` / `cost_report`。
+2. **MCP 语义工具**（与 HTTP 共用 platform/tools.ts 同一份定义，
+   工具名以实际为准）：写：`create_project` / `propose` / `edit_propose` /
+   `approve` / `apply` / `reject` / `render` / `cancel` /
+   `generation_request` / `fulfillment_deliver` / `fulfillment_reject` /
+   `fulfillment_cancel` / `keyframe_propose`；读：`status` / `preview` /
+   `timeline` / `transcript` / `fulfillments` / `qa` / `cost_report` /
+   `proposal_diff`。`publish` 不是现有工具：发布流水线未做（预留，
+   触发=第一次真实发布，docs/02），适配层不许假装可发布。
    每个写工具带幂等键 + 前置 revision，重复调用不重复花钱。
    底层全部翻译成平台命令与动作，平台不为 Muse 开后门。
 3. **原生生成 = 聊天中介型 Provider**：Provider 契约含履约方式维度
@@ -30,6 +36,8 @@
 货币 / 生成配额 / 墙钟三维分开记，策略对象负责折算，平台不预设汇率。
 
 ## Muse 的特殊约束（适配层消化，不污染平台）
-- 不能播放视频 → QA 返回抽帧联系表与转写，`preview_frames` 是一等工具。
+- 不能播放视频 → QA 返回抽帧联系表（`.contact.jpg`）与转写，
+  `preview`/`transcript`/`qa` 读工具是一等公民。
 - 生成配额有限 → 成本向量如实声明，协商自动降级或排队。
-- 无 GPU、CPU 有限 → 渲染走动作图调度，必要时远程 worker。
+- 无 GPU、CPU 有限 → 渲染走动作图调度（service 并发上限 2 排队）；
+  远程 worker 未做，需要时先立项（docs/05）。

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   classifyRemotionError,
   remotionProvider,
+  renderScene,
   sceneProps,
 } from "./index.js";
 
@@ -60,9 +64,38 @@ test("错误分类：许可不可重试、浏览器可重试", () => {
 });
 
 test("estimateCost：按时长与像素缩放，货币零", () => {
-  const base = remotionProvider.estimateCost({ durationTicks: 120000, width: 1280, height: 720 });
-  const vertical = remotionProvider.estimateCost({ durationTicks: 120000, width: 720, height: 1280 });
+  const base = remotionProvider.estimateCost({ mediaKind: "code-scene", durationTicks: 120000, width: 1280, height: 720 });
+  const vertical = remotionProvider.estimateCost({ mediaKind: "code-scene", durationTicks: 120000, width: 720, height: 1280 });
   assert.ok(base.wallClockMs > 0);
   assert.equal(base.currencyMinor, 0);
   assert.ok(Math.abs(vertical.wallClockMs - base.wallClockMs) < base.wallClockMs);
+});
+
+test("TMPDIR 串行锁：并行渲染排队改 env，结束后恢复原值", async () => {
+  const root = await mkdtemp(join(tmpdir(), "air-reel-remotion-"));
+  const previous = process.env["TMPDIR"];
+  process.env["TMPDIR"] = "/original-tmp";
+  try {
+    const input = {
+      sceneId: "s1", title: "t", subtitle: "s", durationTicks: 120000,
+      width: 320, height: 240, fpsNum: 30, fpsDen: 1,
+      layout: {
+        titleFontPx: 76, titlePaddingPx: 79, barWidthPx: 480, gapPx: 28,
+        subtitleFontPx: 34, subtitleBottomPx: 52, subtitleSidePx: 79,
+      },
+    };
+    const controller = new AbortController();
+    controller.abort();
+    const [a, b] = await Promise.all([
+      renderScene(input, { workDir: join(root, "a"), signal: controller.signal }),
+      renderScene(input, { workDir: join(root, "b"), signal: controller.signal }),
+    ]);
+    assert.equal(a.ok, false);
+    assert.equal(b.ok, false);
+    assert.equal(process.env["TMPDIR"], "/original-tmp");
+  } finally {
+    if (previous === undefined) delete process.env["TMPDIR"];
+    else process.env["TMPDIR"] = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 });

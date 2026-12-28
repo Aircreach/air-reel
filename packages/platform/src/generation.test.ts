@@ -12,6 +12,7 @@ import { findTool } from "./tools.js";
 
 const fakeChat = defineProvider({
   id: "fake-chat-gen",
+  version: "test-1",
   caps: {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
@@ -114,13 +115,13 @@ test("生成履约全链路：关键帧门→交付幂等→提案审批→放�
     const img = Buffer.from("fake-png-bytes").toString("base64");
     const delivered = await call("fulfillment_deliver", {
       projectId: "demo", fulfillmentId: kf.id, bytesBase64: img,
-      mediaType: "image/png", license: "test-license", deliveredBy: "tester",
+      mediaType: "image/png", license: "test-license", rights: "unconfirmed", deliveredBy: "tester",
       idempotencyKey: "d-kf-1", expectedRevision: 1,
     });
     assert.ok(delivered.ok);
     const deliveredAgain = await call("fulfillment_deliver", {
       projectId: "demo", fulfillmentId: kf.id, bytesBase64: img,
-      mediaType: "image/png", license: "test-license", deliveredBy: "tester",
+      mediaType: "image/png", license: "test-license", rights: "unconfirmed", deliveredBy: "tester",
       idempotencyKey: "d-kf-1", expectedRevision: 1,
     });
     assert.ok(deliveredAgain.ok);
@@ -181,7 +182,7 @@ test("生成履约全链路：关键帧门→交付幂等→提案审批→放�
     // 终态不可再交付
     assert.equal((await call("fulfillment_deliver", {
       projectId: "demo", fulfillmentId: visual.id, bytesBase64: img,
-      mediaType: "video/mp4", license: "x", deliveredBy: "tester",
+      mediaType: "video/mp4", license: "x", rights: "unconfirmed", deliveredBy: "tester",
       idempotencyKey: "d-late", expectedRevision: 2,
     })).ok, false);
 

@@ -13,6 +13,7 @@ import {
 
 const fakeChat = defineProvider({
   id: "fake-chat-gen",
+  version: "test-1",
   caps: {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
@@ -25,6 +26,7 @@ const fakeChat = defineProvider({
 });
 const fakeAuto = defineProvider({
   id: "fake-auto-gen",
+  version: "test-1",
   caps: {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-confirmed",
@@ -39,7 +41,7 @@ const fakeAuto = defineProvider({
     value: {
       bytes: new TextEncoder().encode(`auto:${request.sceneId}:${request.stage}`),
       mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
-      license: "test-license",
+      license: "test-license", rights: "commercial-confirmed" as const,
       cost: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 900 },
     },
   }),
@@ -69,8 +71,9 @@ const ports = (root: string, extra: Partial<GeneratedPorts>): GeneratedPorts => 
   narration: {
     contract: defineProvider({
       id: "fake-tts",
+      version: "test-1",
       caps: {
-        mediaKinds: ["narration"], maxWidth: 0, maxHeight: 0,
+        mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
         rights: "commercial-confirmed",
         license: { class: "permissive", note: "test" },
       },
@@ -86,7 +89,7 @@ const ports = (root: string, extra: Partial<GeneratedPorts>): GeneratedPorts => 
       attempts: 1,
       cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
       provenance: {
-        source: "fake-tts", license: "test", generator: "fake-tts",
+        source: "fake-tts", license: "test", rights: "commercial-confirmed" as const, generator: "fake-tts",
         cost: { currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 },
       },
     }),
@@ -96,7 +99,7 @@ const ports = (root: string, extra: Partial<GeneratedPorts>): GeneratedPorts => 
     qaVerdicts: { pass: true, verdicts: [] },
     executed: ["render:s1", "render:s2", "render:s3", "concat", "qa"], cached: [],
     finalHash: "d".repeat(64), durationTicks: 1800000,
-    providerId: "hyperframes", variant: options.variant,
+    providerId: "hyperframes", sceneProviders: [], variant: options.variant,
   }),
   probeDurationSeconds: async () => ok(4),
   generationProviders: [fakeChat],
@@ -137,11 +140,11 @@ test("生成混排端到端（假驱动聊天中介）：关键帧审批→混�
         return ok({
           bytes: new TextEncoder().encode(`gen:${request.sceneId}:${request.stage}`),
           mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
-          license: "test-license", deliveredBy: "fake-driver",
+          license: "test-license", rights: "unconfirmed" as const, deliveredBy: "fake-driver",
           cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 500 },
         });
       },
-    }), { author: "air", approver: "air" });
+    }), { author: "air", approver: "reviewer" });
     assert.ok(report.ok, report.ok ? '' : report.error.message);
     assert.equal(report.value.status, "completed");
     if (report.value.status !== "completed") return;
@@ -180,7 +183,7 @@ test("无驱动聊天中介挂起 awaiting，外部交付后 resume 完成；自
     const store = new FileStore(root);
     const bus = new CommandBus(store);
     const awaiting = await runGeneratedRecipe(
-      store, bus, script("demo2"), ports(root, {}), { author: "air", approver: "air" });
+      store, bus, script("demo2"), ports(root, {}), { author: "air", approver: "reviewer" });
     assert.ok(awaiting.ok, awaiting.ok ? '' : awaiting.error.message);
     assert.equal(awaiting.value.status, "awaiting-fulfillment");
     if (awaiting.value.status !== "awaiting-fulfillment") return;
@@ -193,9 +196,9 @@ test("无驱动聊天中介挂起 awaiting，外部交付后 resume 完成；自
       fulfillmentDriver: async (request) => ok({
         bytes: new TextEncoder().encode(`gen:${request.sceneId}:${request.stage}`),
         mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
-        license: "test-license", deliveredBy: "fake-driver",
+        license: "test-license", rights: "unconfirmed" as const, deliveredBy: "fake-driver",
       }),
-    }), { projectId: projectId.value, author: "air", approver: "air" });
+    }), { projectId: projectId.value, author: "air", approver: "reviewer" });
     assert.ok(resumed.ok, resumed.ok ? '' : resumed.error.message);
     assert.equal(resumed.value.status, "completed");
     const records = await store.readFulfillments(projectId.value);
@@ -208,7 +211,7 @@ test("无驱动聊天中介挂起 awaiting，外部交付后 resume 完成；自
     const auto = await runGeneratedRecipe(
       store2, bus2, script("demo3"),
       ports(root, { generationProviders: [fakeAuto] }),
-      { author: "air", approver: "air" });
+      { author: "air", approver: "reviewer" });
     assert.ok(auto.ok, auto.ok ? '' : auto.error.message);
     assert.equal(auto.value.status, "completed");
   } finally {

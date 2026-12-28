@@ -2,11 +2,12 @@
 // 配方是组合不是新原语（docs/02）：只用 bus 命令、engine 协商、
 // platform store/账本；TTS 与渲染执行以端口注入，组合根组装具体
 // Provider，配方不认识任何 Provider 包。被 cli 与 studio 共同消费。
-import { readFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   err,
   frameRate,
+  isIdString,
   hashJson,
   ok,
   parseLayerId,
@@ -20,7 +21,9 @@ import {
   type Tick,
 } from "@aircreach/air-reel-core";
 import {
+  isAssetRights,
   stateHash,
+  type AssetRights,
   type Command,
   type CostVector,
   type Layer,
@@ -29,8 +32,10 @@ import {
   type Provenance,
 } from "@aircreach/air-reel-domain";
 import {
+  MAX_SCENES_PER_RENDER,
   ProviderRegistry,
   cheapestPolicy,
+  estimateCostSafe,
   executeWithFallback,
   type LicenseRequirement,
   type ProviderContract,
@@ -38,6 +43,7 @@ import {
 } from "@aircreach/air-reel-engine";
 import {
   PluginHost,
+  validateOutputName,
   type CommandBus,
   type FileStore,
   type RenderOutcome,
@@ -48,6 +54,8 @@ export interface ExplainerVisual {
   readonly kind: "image" | "video";
   readonly source: string;
   readonly license: string;
+  /** 脚本声明的权利状态；缺省 unknown（本地导入不猜测权利）。 */
+  readonly rights?: AssetRights;
   readonly generator?: string;
   readonly prompt?: string;
 }
@@ -120,6 +128,17 @@ export function parseExplainerScript(raw: unknown): Result<ExplainerScript> {
   if (!Array.isArray(raw["scenes"]) || raw["scenes"].length === 0) {
     return err({ kind: "validation", message: "script.scenes 必须是非空数组" });
   }
+  // 规模预检（解析期、配音花费前）：渲染动作上限 = 场景 + concat + qa，
+  // 超限在烧配音配额前拒绝并给出路，不等渲染期才爆。
+  if (raw["scenes"].length > MAX_SCENES_PER_RENDER) {
+    return err({
+      kind: "validation",
+      message:
+        `script.scenes ${raw["scenes"].length} 个超单次渲染上限 ${MAX_SCENES_PER_RENDER} 个场景` +
+        `（动作上限 ${MAX_SCENES_PER_RENDER + 2} = 场景 + concat + qa）；` +
+        `出路：拆成多个脚本/项目分段渲染，或合并短场景后再跑（尚未产生配音花费）`,
+    });
+  }
   const scenes: ExplainerScene[] = [];
   for (const [i, item] of raw["scenes"].entries()) {
     if (!isRecord(item)) {
@@ -130,6 +149,13 @@ export function parseExplainerScript(raw: unknown): Result<ExplainerScript> {
       const value = reqString(item, key);
       if (!value.ok) return err({ kind: "validation", message: `scenes[${i}].${key} 不合法` });
       fields[key] = value.value;
+    }
+    // scene id 与投影层同一 ID 规则，脚本解析期就拒绝并指出改法。
+    if (!isIdString(fields["id"])) {
+      return err({
+        kind: "validation",
+        message: `scenes[${i}].id 不合法: ${fields["id"]}（须为字母数字开头、仅含字母数字 . _ -，最长 128）`,
+      });
     }
     let visual: ExplainerVisual | undefined;
     if (item["visual"] !== undefined) {
@@ -149,11 +175,18 @@ export function parseExplainerScript(raw: unknown): Result<ExplainerScript> {
       if (v["kind"] !== "image" && v["kind"] !== "video") {
         return err({ kind: "validation", message: `scenes[${i}].visual.kind 必须是 image|video` });
       }
+      if (v["rights"] !== undefined && !isAssetRights(v["rights"])) {
+        return err({
+          kind: "validation",
+          message: `scenes[${i}].visual.rights 不合法（须为 commercial-confirmed|unconfirmed|unknown）`,
+        });
+      }
       visual = {
         file: file.value,
         kind: v["kind"],
         source: source.value,
         license: license.value,
+        ...(v["rights"] !== undefined ? { rights: v["rights"] as AssetRights } : {}),
         ...(typeof v["generator"] === "string" ? { generator: v["generator"] } : {}),
         ...(typeof v["prompt"] === "string" ? { prompt: v["prompt"] } : {}),
       };
@@ -344,6 +377,57 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   ".mov": "video/quicktime",
 };
 
+/**
+ * 配方文件引用限制：visual.file / 角色参考文件只许 baseDir 内的相对
+ * 路径。先校验扩展名再读文件；realpath 包含校验拒绝对路径、../ 穿越
+ * 与 symlink 逃逸（链接指向 baseDir 外即拒绝）。
+ */
+export async function readContainedRecipeFile(
+  baseDir: string,
+  file: string,
+  mediaTypes: Readonly<Record<string, string>>,
+): Promise<Result<{ readonly bytes: Uint8Array; readonly mediaType: string }>> {
+  const mediaType = mediaTypes[extname(file).toLowerCase()];
+  if (!mediaType) {
+    return err({ kind: "validation", message: `素材扩展名不支持: ${file}` });
+  }
+  if (isAbsolute(file)) {
+    return err({
+      kind: "validation",
+      message: `素材文件必须是 baseDir 内相对路径，拒绝绝对路径: ${file}`,
+    });
+  }
+  let baseReal: string;
+  try {
+    baseReal = await realpath(baseDir);
+  } catch (e) {
+    return err({
+      kind: "not-found",
+      message: `配方 baseDir 不存在: ${baseDir}（${e instanceof Error ? e.message : String(e)}）`,
+    });
+  }
+  let targetReal: string;
+  try {
+    targetReal = await realpath(join(baseReal, file));
+  } catch {
+    return err({ kind: "not-found", message: `素材文件不存在: ${file}（baseDir=${baseDir}）` });
+  }
+  if (!targetReal.startsWith(baseReal + sep)) {
+    return err({
+      kind: "validation",
+      message: `素材文件逃逸 baseDir（../ 穿越或 symlink 指向外部），拒绝: ${file}`,
+    });
+  }
+  try {
+    return ok({ bytes: await readFile(targetReal), mediaType });
+  } catch (e) {
+    return err({
+      kind: "io",
+      message: `素材文件读取失败: ${file}（${e instanceof Error ? e.message : String(e)}）`,
+    });
+  }
+}
+
 export interface RunExplainerOptions {
   /** 脚本文件所在目录（视觉素材相对路径基准）；内存脚本可省略。 */
   readonly baseDir?: string;
@@ -407,10 +491,16 @@ export async function runExplainerRecipe(
       }
       const index = cursor++;
       const scene = script.scenes[index] as ExplainerScene;
-      const estimate = ports.narration.contract.estimateCost({ text: scene.narration });
+      const estimateResult = estimateCostSafe(ports.narration.contract, {
+        mediaKind: "narration", text: scene.narration, sceneId: scene.id,
+      });
+      const estimate = estimateResult.cost;
       const started = now();
       const outcome = await executeWithFallback(
-        { mediaKind: "narration", width: 0, height: 0, rightsRequirement, licenseRequirement },
+        {
+          mediaKind: "narration", width: 0, height: 0, text: scene.narration,
+          rightsRequirement, licenseRequirement,
+        },
         registry.list(),
         cheapestPolicy,
         async (provider) => {
@@ -424,7 +514,7 @@ export async function runExplainerRecipe(
         },
       );
       if (!outcome.ok) {
-        await store.appendLedger(meta.id, {
+        const appended = await store.appendLedger(meta.id, {
           id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
           actionKind: "narration",
           providerId: ports.narration.contract.id,
@@ -436,6 +526,10 @@ export async function runExplainerRecipe(
           recordedAtMs: now(),
           detail: JSON.stringify(outcome.attempts),
         });
+        if (!appended.ok) {
+          synthError = appended;
+          return;
+        }
         synthError = err({
           kind: "provider",
           message:
@@ -445,7 +539,7 @@ export async function runExplainerRecipe(
         return;
       }
       syntheses[index] = outcome.result.value;
-      await store.appendLedger(meta.id, {
+      const appended = await store.appendLedger(meta.id, {
         id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
         actionKind: "narration",
         providerId: outcome.result.providerId,
@@ -455,7 +549,9 @@ export async function runExplainerRecipe(
         estimateSource: "provider-estimate",
         outcome: "succeeded",
         recordedAtMs: now(),
+        ...(estimateResult.failure ? { detail: estimateResult.failure } : {}),
       });
+      if (!appended.ok) synthError = appended;
     }
   };
   await Promise.all([worker(), worker(), worker()]);
@@ -501,13 +597,11 @@ export async function runExplainerRecipe(
       entry["narrationWords"] = synthesis.wordBoundaries.map((w) => ({ ...w }));
     }
     if (scene.visual) {
-      const bytes = await readFile(join(baseDir, scene.visual.file));
+      const loaded = await readContainedRecipeFile(baseDir, scene.visual.file, MEDIA_TYPES);
+      if (!loaded.ok) return loaded;
+      const { bytes, mediaType } = loaded.value;
       const visualHash = await store.putBlob(bytes);
       if (!visualHash.ok) return visualHash;
-      const mediaType = MEDIA_TYPES[extname(scene.visual.file).toLowerCase()];
-      if (!mediaType) {
-        return err({ kind: "validation", message: `视觉素材扩展名不支持: ${scene.visual.file}` });
-      }
       const visualRegistered = await bus.registerAsset(meta.id, {
         hash: visualHash.value,
         mediaType,
@@ -515,6 +609,7 @@ export async function runExplainerRecipe(
         provenance: {
           source: scene.visual.source,
           license: scene.visual.license,
+          rights: scene.visual.rights ?? "unknown",
           ...(scene.visual.generator ? { generator: scene.visual.generator } : {}),
           ...(scene.visual.prompt ? { prompt: scene.visual.prompt } : {}),
           cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
@@ -602,7 +697,9 @@ export async function runExplainerRecipe(
   if (!state.ok) return state;
 
   stage("render", "动作图渲染 + QA");
-  const outputName = options.outputName ?? "explainer.mp4";
+  const outputNameResult = validateOutputName(options.outputName ?? "explainer.mp4");
+  if (!outputNameResult.ok) return outputNameResult;
+  const outputName = outputNameResult.value;
   const variantNames: readonly (string | null)[] =
     options.renderVariants === false
       ? [null]

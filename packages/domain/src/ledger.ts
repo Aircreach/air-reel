@@ -185,6 +185,35 @@ export function estimateRange(
   };
 }
 
+/**
+ * 最近一次渲染的 render-scene 预估合计（下次渲染区间基数）。
+ * 批次边界以 qa 条目划定（每次完整渲染以 qa 收尾，缓存 qa 同理）：
+ * 取最后一段（上一 qa 之后、最后 qa 之前）的 render-scene 预估；
+ * 最后 qa 之后还有非缓存 render-scene（渲染中途失败未到 qa）则取那批。
+ * 只取最近一次，不把全部历史累加成虚高基数。
+ */
+export function lastRenderSceneEstimate(entries: readonly LedgerEntry[]): CostVector {
+  const sumRenderScenes = (segment: readonly LedgerEntry[]): CostVector =>
+    segment
+      .filter((e) => e.actionKind === "render-scene")
+      .reduce((acc, e) => addCost(acc, e.estimate), zeroCost);
+  let lastQa = -1;
+  let prevQa = -1;
+  for (const [i, entry] of entries.entries()) {
+    // 缓存 qa 不作批次边界：全缓存渲染的预估基数仍是上次真渲染那批。
+    if (entry.actionKind === "qa" && entry.outcome !== "cached") {
+      prevQa = lastQa;
+      lastQa = i;
+    }
+  }
+  if (lastQa === -1) return sumRenderScenes(entries);
+  const tail = entries.slice(lastQa + 1);
+  if (tail.some((e) => e.actionKind === "render-scene" && e.outcome !== "cached")) {
+    return sumRenderScenes(tail);
+  }
+  return sumRenderScenes(entries.slice(prevQa + 1, lastQa));
+}
+
 export interface BudgetVerdict {
   readonly overBudget: boolean;
   readonly exceededDimensions: readonly ("currencyMinor" | "quotaUnits" | "wallClockMs")[];

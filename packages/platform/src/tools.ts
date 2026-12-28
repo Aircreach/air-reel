@@ -15,7 +15,9 @@ import {
 } from "@aircreach/air-reel-core";
 import {
   commandSchema,
+  isAssetRights,
   parseEditIntent,
+  validateCanvasDimensions,
   type Command,
   type EditIntent,
   type ProjectMeta,
@@ -179,6 +181,16 @@ const writeFields = {
 } as const satisfies FieldSpecs;
 
 const str = (input: ParsedInput, name: string): string => input[name] as string;
+
+/**
+ * 输出文件名唯一校验（工具面 render 与 CLI recipe/gen-* 共用）：
+ * 单段 *.mp4 文件名，拒路径穿越/分隔符/隐藏文件。
+ */
+export function validateOutputName(outputName: string): Result<string> {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(outputName) && !outputName.includes("..")
+    ? ok(outputName)
+    : err({ kind: "validation", message: `outputName 不合法（须为单段 *.mp4 文件名）: ${outputName}` });
+}
 const int = (input: ParsedInput, name: string): number => input[name] as number;
 
 export const toolDefs: readonly ToolDef[] = [
@@ -280,9 +292,8 @@ export const toolDefs: readonly ToolDef[] = [
       if (!rate.ok) return rate;
       const width = int(input, "width");
       const height = int(input, "height");
-      if (width === 0 || height === 0) {
-        return err({ kind: "validation", message: "画布尺寸必须为正" });
-      }
+      const dims = validateCanvasDimensions(width, height);
+      if (!dims.ok) return dims;
       const meta: ProjectMeta = {
         id: id.value,
         title: str(input, "title"),
@@ -474,10 +485,10 @@ export const toolDefs: readonly ToolDef[] = [
     async (service, input) => {
       const id = parseProjectId(str(input, "projectId"));
       if (!id.ok) return id;
-      const outputName = (input["outputName"] as string | undefined) ?? "render.mp4";
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(outputName) || outputName.includes("..")) {
-        return err({ kind: "validation", message: `outputName 不合法: ${outputName}` });
-      }
+      const outputNameResult = validateOutputName(
+        (input["outputName"] as string | undefined) ?? "render.mp4");
+      if (!outputNameResult.ok) return outputNameResult;
+      const outputName = outputNameResult.value;
       const licenseRequirement = input["licenseRequirement"] as string | undefined;
       if (
         licenseRequirement !== undefined &&
@@ -618,6 +629,10 @@ export const toolDefs: readonly ToolDef[] = [
       assetHash: { type: "string", required: false, description: "已登记素材哈希（与 bytesBase64 二选一）" },
       mediaType: { type: "string", required: false, description: "字节交付的媒体类型，如 image/png" },
       license: { type: "string", required: true, description: "产出物许可声明（出处即数据）" },
+      rights: {
+        type: "string", required: true,
+        description: "产出权利状态 commercial-confirmed|unconfirmed|unknown（必填，如实标注）",
+      },
       deliveredBy: { type: "string", required: true, description: "交付者标识" },
       costCurrencyMinor: { type: "integer", required: false, description: "实际货币成本（最小单位，默认=预估）" },
       costQuotaUnits: { type: "integer", required: false, description: "实际配额（图片张数/视频段数，默认=预估）" },
@@ -627,8 +642,19 @@ export const toolDefs: readonly ToolDef[] = [
     async (service, input) => {
       const id = parseProjectId(str(input, "projectId"));
       if (!id.ok) return id;
-      const hasCost = ["costCurrencyMinor", "costQuotaUnits", "costWallClockMs"]
-        .some((k) => input[k] !== undefined);
+      const rights = str(input, "rights");
+      if (!isAssetRights(rights)) {
+        return err({
+          kind: "validation",
+          message: `rights 不合法: ${rights}（须为 commercial-confirmed|unconfirmed|unknown）`,
+        });
+      }
+      // 实际成本逐维可选：只传给出的维度，缺省维由 service 回填预估，
+      // 不在此把缺省维写成 0 冒充实测。
+      const cost: { currencyMinor?: number; quotaUnits?: number; wallClockMs?: number } = {};
+      if (input["costCurrencyMinor"] !== undefined) cost.currencyMinor = int(input, "costCurrencyMinor");
+      if (input["costQuotaUnits"] !== undefined) cost.quotaUnits = int(input, "costQuotaUnits");
+      if (input["costWallClockMs"] !== undefined) cost.wallClockMs = int(input, "costWallClockMs");
       return service.deliverFulfillment(
         id.value,
         str(input, "fulfillmentId"),
@@ -640,16 +666,9 @@ export const toolDefs: readonly ToolDef[] = [
           ...((input["mediaType"] as string | undefined)
             ? { mediaType: input["mediaType"] as string } : {}),
           license: str(input, "license"),
+          rights,
           deliveredBy: str(input, "deliveredBy"),
-          ...(hasCost
-            ? {
-                cost: {
-                  currencyMinor: (input["costCurrencyMinor"] as number | undefined) ?? 0,
-                  quotaUnits: (input["costQuotaUnits"] as number | undefined) ?? 0,
-                  wallClockMs: (input["costWallClockMs"] as number | undefined) ?? 0,
-                },
-              }
-            : {}),
+          ...(Object.keys(cost).length > 0 ? { cost } : {}),
         },
         str(input, "idempotencyKey"),
         int(input, "expectedRevision"),

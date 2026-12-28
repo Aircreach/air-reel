@@ -199,6 +199,77 @@ export function parseBoundaries(metadataText: string): readonly WordBoundary[] {
   return boundaries;
 }
 
+
+/**
+ * MP3 字节完整性校验（合成后、交付前）：逐帧走查 MPEG Audio Layer III
+ * 帧头与帧长，截断尾帧/空音频/非 MP3 一律拒绝。端点流式返回中途
+ * 断开会留下半截音频，不校验会把截断配音当成功进成片。
+ * 支持 ID3v2 头与 ID3v1 尾标签；帧间不许有垃圾字节。
+ */
+export function validateMp3Audio(audio: Uint8Array): Result<{ readonly frames: number }> {
+  const fail = (message: string): Result<{ readonly frames: number }> =>
+    err({ kind: "provider", message: `edge-tts 音频不完整: ${message}` });
+  if (audio.length === 0) return fail("空音频");
+  let offset = 0;
+  // ID3v2: "ID3" + ver(2) + flags(1) + synchsafe size(4)
+  if (audio.length >= 10 && audio[0] === 0x49 && audio[1] === 0x44 && audio[2] === 0x33) {
+    const size =
+      ((audio[6] as number) << 21) | ((audio[7] as number) << 14) |
+      ((audio[8] as number) << 7) | (audio[9] as number);
+    offset = 10 + size + (((audio[5] as number) & 0x10) !== 0 ? 10 : 0);
+    if (offset >= audio.length) return fail("只有 ID3 头无音频帧");
+  }
+  const bitratesV1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+  const bitratesV2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+  const sampleRates: Record<number, readonly number[]> = {
+    3: [44100, 48000, 32000], // MPEG1
+    2: [22050, 24000, 16000], // MPEG2
+    0: [11025, 12000, 8000], // MPEG2.5
+  };
+  let frames = 0;
+  while (offset < audio.length) {
+    // ID3v1 尾标签 128 字节 "TAG..."
+    if (
+      audio.length - offset === 128 &&
+      audio[offset] === 0x54 && audio[offset + 1] === 0x41 && audio[offset + 2] === 0x47
+    ) {
+      offset = audio.length;
+      break;
+    }
+    if (audio.length - offset < 4) return fail(`尾部残缺 ${audio.length - offset} 字节（截断）`);
+    const b0 = audio[offset] as number;
+    const b1 = audio[offset + 1] as number;
+    const b2 = audio[offset + 2] as number;
+    if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) {
+      return fail(`第 ${frames + 1} 帧帧头同步字不合法（非 MP3 或帧间垃圾）`);
+    }
+    const versionBits = (b1 >> 3) & 0x03;
+    const layerBits = (b1 >> 1) & 0x03;
+    if (versionBits === 1 || layerBits !== 1) {
+      return fail("不是 MPEG Layer III 帧");
+    }
+    const bitrateIndex = (b2 >> 4) & 0x0f;
+    const sampleRateIndex = (b2 >> 2) & 0x03;
+    const padding = (b2 >> 1) & 0x01;
+    if (bitrateIndex === 0 || bitrateIndex === 15 || sampleRateIndex === 3) {
+      return fail("帧头比特率/采样率索引不合法");
+    }
+    const bitrateKbps = (versionBits === 3 ? bitratesV1 : bitratesV2)[bitrateIndex] as number;
+    const sampleRate = (sampleRates[versionBits] as readonly number[])[sampleRateIndex] as number;
+    // Layer III 帧长：MPEG1 系数 144，MPEG2/2.5 系数 72。
+    const coefficient = versionBits === 3 ? 144 : 72;
+    const frameLength = Math.floor((coefficient * bitrateKbps * 1000) / sampleRate) + padding;
+    if (frameLength < 4) return fail("帧长计算不合法");
+    if (offset + frameLength > audio.length) {
+      return fail(`第 ${frames + 1} 帧截断（需 ${frameLength} 字节，剩 ${audio.length - offset}）`);
+    }
+    offset += frameLength;
+    frames++;
+  }
+  if (frames === 0) return fail("无完整 MP3 帧");
+  return ok({ frames });
+}
+
 export interface EdgeTtsOptions {
   readonly transport?: EdgeTtsTransport;
   readonly voice?: string;
@@ -308,6 +379,10 @@ export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProv
           rate,
           signal: controller.signal,
         });
+        const audioOk = validateMp3Audio(outcome.audio);
+        if (!audioOk.ok) {
+          throw new EdgeTtsError("unknown", audioOk.error.message, true);
+        }
         const wallClockMs = Math.max(0, now() - started);
         return ok({
           audio: outcome.audio,
@@ -343,10 +418,12 @@ export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProv
 
   const contract: ProviderContract = defineProvider({
     id: EDGE_TTS_PROVIDER_ID,
+    version: "msedge-tts-2.1.1",
     caps: {
       mediaKinds: ["narration"],
-      maxWidth: 0,
-      maxHeight: 0,
+      // 无画布通道：契约要求正有限，声明 1 占位（协商请求宽高为 0）。
+      maxWidth: 1,
+      maxHeight: 1,
       // 商用权利未获微软明示——显式声明，商用协商硬过滤（docs/04）。
       rights: "commercial-unconfirmed",
       // 工具许可与产出权利分维（ADR-012）：客户端 MIT，端点非官方。
@@ -356,12 +433,7 @@ export function createEdgeTtsProvider(options: EdgeTtsOptions = {}): EdgeTtsProv
     determinism: "generative",
     fulfillment: "automatic-api",
     estimateCost: (request) => {
-      const record =
-        typeof request === "object" && request !== null && !Array.isArray(request)
-          ? (request as Record<string, unknown>)
-          : {};
-      const text = record["text"];
-      const chars = typeof text === "string" ? [...text].length : 40;
+      const chars = request.text !== undefined ? [...request.text].length : 40;
       return { currencyMinor: 0, quotaUnits: chars, wallClockMs: 1500 + chars * 60 };
     },
     healthCheck: async (): Promise<HealthStatus> => {
@@ -398,6 +470,7 @@ export function edgeTtsProvenance(
 ): {
   readonly source: string;
   readonly license: string;
+  readonly rights: "unconfirmed";
   readonly generator: string;
   readonly prompt: string;
   readonly params: Readonly<Record<string, string>>;
@@ -406,6 +479,7 @@ export function edgeTtsProvenance(
   return {
     source: "Microsoft Edge Read Aloud endpoint via msedge-tts 2.1.1（非官方客户端）",
     license: "生成音频商用权利未获微软明示（commercial-unconfirmed），仅个人/内部用途",
+    rights: "unconfirmed",
     generator: "edge-tts",
     prompt: text,
     params: {

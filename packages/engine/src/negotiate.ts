@@ -1,7 +1,14 @@
 // negotiate：caps 协商与可行性过滤（机制）；评分是可注入策略（docs/02）。
 // 禁止硬编码某个 Provider、把策略写死。
 import type { CostVector } from "@aircreach/air-reel-domain";
-import type { ProviderContract, RenderRequest } from "./contract.js";
+import {
+  estimateCostSafe,
+  healthCheckSafe,
+  mapErrorSafe,
+  type CostEstimateRequest,
+  type ProviderContract,
+  type RenderRequest,
+} from "./contract.js";
 
 export interface NegotiationPolicy {
   readonly name: string;
@@ -73,9 +80,39 @@ export function negotiate(
       feasible.push(provider);
     }
   }
-  const sorted = [...feasible].sort(
-    (a, b) => policy.score(a.estimateCost({}), a) - policy.score(b.estimateCost({}), b),
-  );
+  // estimateCost 传真实请求摘要（画布/时长/文本），不再空对象；
+  // 估价抛错/非法向量者移入 rejected 留痕，不击穿协商、不静默当零价。
+  const summary: CostEstimateRequest = {
+    mediaKind: request.mediaKind,
+    width: request.width,
+    height: request.height,
+    ...(request.durationTicks !== undefined ? { durationTicks: request.durationTicks } : {}),
+    ...(request.text !== undefined ? { text: request.text } : {}),
+  };
+  const scored: { provider: ProviderContract; score: number }[] = [];
+  for (const provider of feasible) {
+    const estimate = estimateCostSafe(provider, summary);
+    if (estimate.failure) {
+      rejected.push({ provider, reason: estimate.failure });
+      continue;
+    }
+    let score: number;
+    try {
+      score = policy.score(estimate.cost, provider);
+    } catch (e) {
+      rejected.push({
+        provider,
+        reason: `协商策略 ${policy.name} 评分抛错: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      continue;
+    }
+    if (!Number.isFinite(score)) {
+      rejected.push({ provider, reason: `协商策略 ${policy.name} 评分非有限数: ${score}` });
+      continue;
+    }
+    scored.push({ provider, score });
+  }
+  const sorted = scored.sort((a, b) => a.score - b.score).map((s) => s.provider);
   return { chosen: sorted[0] ?? null, feasible: sorted, rejected };
 }
 
@@ -107,12 +144,28 @@ export async function executeWithFallback<T>(
 > {
   const { feasible } = negotiate(request, providers, policy);
   const attempts: FallbackAttempt[] = [];
-  for (const provider of feasible) {
-    const health = await provider.healthCheck();
+  // 健康排序惩罚：degraded 不优先于 healthy（同级保持协商序）；
+  // healthCheck 抛错归 down 留痕。先全量探活再执行，排序才成立。
+  const probed: {
+    provider: ProviderContract;
+    health: Awaited<ReturnType<typeof healthCheckSafe>>;
+    order: number;
+  }[] = [];
+  for (const [order, provider] of feasible.entries()) {
+    probed.push({ provider, health: await healthCheckSafe(provider), order });
+  }
+  const healthRank = (kind: string): number => (kind === "healthy" ? 0 : kind === "degraded" ? 1 : 2);
+  probed.sort(
+    (a, b) => healthRank(a.health.kind) - healthRank(b.health.kind) || a.order - b.order,
+  );
+  // down 者先全量留痕（哪怕健康者一次成功，被跳过通道也可审计）。
+  for (const { provider, health } of [...probed].sort((a, b) => a.order - b.order)) {
     if (health.kind === "down") {
       attempts.push({ providerId: provider.id, outcome: "unhealthy", detail: health.detail });
-      continue;
     }
+  }
+  for (const { provider, health } of probed) {
+    if (health.kind === "down") continue;
     let outcome: Awaited<ReturnType<typeof run>>;
     try {
       outcome = await run(provider);
@@ -121,13 +174,17 @@ export async function executeWithFallback<T>(
       outcome = { ok: false, error: e };
     }
     if (outcome.ok) {
-      attempts.push({ providerId: provider.id, outcome: "success", detail: health.kind });
+      attempts.push({
+        providerId: provider.id,
+        outcome: "success",
+        detail: health.kind === "degraded" ? `degraded: ${health.detail}` : health.kind,
+      });
       return { ok: true, result: { value: outcome.value, providerId: provider.id, attempts } };
     }
     attempts.push({
       providerId: provider.id,
       outcome: "failed",
-      detail: provider.mapError(outcome.error).message,
+      detail: mapErrorSafe(provider, outcome.error).message,
     });
   }
   return { ok: false, attempts };

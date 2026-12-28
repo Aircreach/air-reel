@@ -26,7 +26,7 @@ async function setup() {
         cached: [],
         finalHash: "b".repeat(64),
         durationTicks: 600000,
-        providerId: options.providerId ?? "hyperframes",
+        providerId: options.providerId ?? "hyperframes", sceneProviders: [],
         variant: options.variant ?? null,
       });
     },

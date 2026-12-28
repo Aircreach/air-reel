@@ -166,7 +166,7 @@ test("素材出处：生成参数 params 往返解析", () => {
     mediaType: "audio/mpeg",
     byteLength: 123,
     provenance: {
-      source: "edge-tts", license: "commercial-unconfirmed", generator: "edge-tts",
+      source: "edge-tts", license: "commercial-unconfirmed", rights: "unconfirmed", generator: "edge-tts",
       prompt: "你好", params: { voice: "zh-CN-XiaoxiaoNeural", rate: "+0%" },
       cost: { currencyMinor: 0, quotaUnits: 2, wallClockMs: 100 },
     },

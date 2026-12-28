@@ -21,6 +21,37 @@ export interface Canvas {
   readonly height: number;
   readonly frameRate: FrameRate;
 }
+
+/** 画布上限 8K UHD：防误填天文尺寸把渲染资源打爆（边界执法）。 */
+export const MAX_CANVAS_WIDTH = 7680;
+export const MAX_CANVAS_HEIGHT = 4320;
+
+/**
+ * 画布尺寸唯一校验：正偶数整数（yuv420p 色度子采样要求偶数边长，
+ * 奇数边长在编码期才爆，入口拒绝并给出路）且不超 8K 上限。
+ * create_project / CLI init / meta 落盘读回 / 变体意见共用一份。
+ */
+export function validateCanvasDimensions(
+  width: number,
+  height: number,
+): Result<{ readonly width: number; readonly height: number }> {
+  if (
+    !Number.isInteger(width) || !Number.isInteger(height) ||
+    width <= 0 || height <= 0 || width % 2 !== 0 || height % 2 !== 0
+  ) {
+    return err({
+      kind: "validation",
+      message: `画布尺寸必须是正偶数整数: ${String(width)}x${String(height)}`,
+    });
+  }
+  if (width > MAX_CANVAS_WIDTH || height > MAX_CANVAS_HEIGHT) {
+    return err({
+      kind: "validation",
+      message: `画布尺寸超 8K 上限 ${MAX_CANVAS_WIDTH}x${MAX_CANVAS_HEIGHT}: ${width}x${height}`,
+    });
+  }
+  return ok({ width, height });
+}
 export interface ProjectMeta {
   readonly id: ProjectId;
   readonly title: string;
@@ -118,9 +149,8 @@ export const projectMetaSchema: Schema<ProjectMeta> = sMap(
     if (!seed.ok) return seed;
     const rate = frameRate(raw.canvas.frameRate.num, raw.canvas.frameRate.den);
     if (!rate.ok) return rate;
-    if (raw.canvas.width <= 0 || raw.canvas.height <= 0) {
-      return err({ kind: "validation", message: "画布尺寸必须为正" });
-    }
+    const dims = validateCanvasDimensions(raw.canvas.width, raw.canvas.height);
+    if (!dims.ok) return dims;
     return ok({
       id: id.value,
       title: raw.title,

@@ -56,6 +56,7 @@ async function setup() {
         finalHash: "c".repeat(64),
         durationTicks: 600000,
         providerId: "hyperframes",
+        sceneProviders: [],
         variant: null,
       });
     },

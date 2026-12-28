@@ -7,7 +7,7 @@
 // 安全区用千分比整数：意见值是规范 JSON（整数），浮点进不了意见层。
 import { err, ok, type JsonValue, type Result } from "@aircreach/air-reel-core";
 import type { ProjectState } from "./command.js";
-import { resolveOpinions, type Canvas } from "./project.js";
+import { resolveOpinions, validateCanvasDimensions, type Canvas } from "./project.js";
 
 /** 字幕安全区意见：距底/距侧/字号，均为画布高的千分比（side 为画布宽）。 */
 export interface SubtitleSafeArea {
@@ -63,18 +63,11 @@ function parseCanvas(
   const r = asRecord(raw);
   const width = r?.["width"];
   const height = r?.["height"];
-  if (
-    typeof width !== "number" ||
-    typeof height !== "number" ||
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 16 ||
-    height < 16 ||
-    width > 7680 ||
-    height > 4320
-  ) {
-    return err({ kind: "validation", message: `${where} 须含合法 width/height 整数` });
+  if (typeof width !== "number" || typeof height !== "number" || width < 16 || height < 16) {
+    return err({ kind: "validation", message: `${where} 须含合法 width/height 整数（>=16）` });
   }
+  const dims = validateCanvasDimensions(width, height);
+  if (!dims.ok) return err({ kind: "validation", message: `${where} ${dims.error.message}` });
   // 帧率是时间模型的一部分，变体只改画布尺寸不改帧率（同源派生）。
   return ok({ width, height, frameRate: fallback.frameRate });
 }
@@ -145,6 +138,11 @@ export function projectBudget(state: ProjectState): Result<Budget | null> {
   const r = asRecord(raw);
   if (!r) return err({ kind: "validation", message: "budget 意见必须是对象" });
   const dims = ["currencyMinor", "quotaUnits", "wallClockMs"] as const;
+  for (const key of Object.keys(r)) {
+    if (!(dims as readonly string[]).includes(key)) {
+      return err({ kind: "validation", message: `budget 未知字段: ${key}` });
+    }
+  }
   const out = { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 };
   for (const dim of dims) {
     const v = r[dim];

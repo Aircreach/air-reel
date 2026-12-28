@@ -33,8 +33,19 @@ export interface ActionPlan {
 
 const actionId = (raw: string): ActionId => raw as ActionId;
 
+/** 单次渲染动作上限（场景 + concat + qa）：规模预检单一事实源。 */
+export const MAX_PLAN_ACTIONS = 100;
+export const MAX_SCENES_PER_RENDER = MAX_PLAN_ACTIONS - 2;
+
 export interface PlanOptions {
   readonly providerId: string;
+  /**
+   * 可行 Provider 版本指纹（id@version 汇总）：进场景缓存键，
+   * Provider 升级即失效旧镜头缓存（降级通道版本变化同样失效）。
+   */
+  readonly providerFingerprint: string;
+  /** FFmpeg 版本指纹：进 concat/qa 与视觉镜头缓存键。 */
+  readonly ffmpegVersion: string;
   /** 响度目标进 concat/qa 载荷：改目标只失效 concat+qa，不重渲镜头。 */
   readonly loudnessTarget: LoudnessTarget;
   /** 多规格派生：变体名（意见层声明），省略 = 基础规格。 */
@@ -42,7 +53,7 @@ export interface PlanOptions {
 }
 
 export function planProject(state: ProjectState, options: PlanOptions): Result<ActionPlan> {
-  const { providerId, loudnessTarget } = options;
+  const { providerId, providerFingerprint, ffmpegVersion, loudnessTarget } = options;
   const variant = options.variant ?? null;
   const timeline = projectTimeline(state, variant);
   if (!timeline.ok) return timeline;
@@ -73,6 +84,8 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
       subtitleSafeArea: { ...spec.value.subtitle },
       // 视觉镜头由 FFmpeg 解释、代码镜头由协商 Provider 解释，载荷如实标注。
       providerId: clip.scene.visualAsset ? "ffmpeg-visual" : providerId,
+      // 解释器版本指纹：视觉镜头认 ffmpeg，代码镜头认 Provider 汇总指纹。
+      interpreterVersion: clip.scene.visualAsset ? ffmpegVersion : providerFingerprint,
       seed: state.meta.seed,
     };
     return {
@@ -95,6 +108,7 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
     canvas,
     variant,
     loudness,
+    ffmpegVersion,
   };
   actions.push({
     id: actionId("concat"),
@@ -103,7 +117,7 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
     cacheKey: hashJson(concatPayload),
     payload: concatPayload,
   });
-  const qaPayload: JsonValue = { concatKey: hashJson(concatPayload), canvas, loudness };
+  const qaPayload: JsonValue = { concatKey: hashJson(concatPayload), canvas, loudness, ffmpegVersion };
   actions.push({
     id: actionId("qa"),
     kind: "qa",

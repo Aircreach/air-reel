@@ -57,6 +57,7 @@ const compositionEntry = (): string =>
 
 export const remotionProvider: ProviderContract = defineProvider({
   id: REMOTION_PROVIDER_ID,
+  version: `remotion-${REMOTION_VERSION}`,
   caps: {
     mediaKinds: ["code-scene"],
     maxWidth: 3840,
@@ -74,13 +75,9 @@ export const remotionProvider: ProviderContract = defineProvider({
   // 成本估计：二期双通道实测稳态约 3.4 秒墙钟/秒成片（720p30）；
   // 首次渲染另含 bundle/浏览器启动，账本偏差如实呈现。
   estimateCost: (request) => {
-    const record =
-      typeof request === "object" && request !== null && !Array.isArray(request)
-        ? (request as Record<string, unknown>)
-        : {};
-    const durationTicks = typeof record["durationTicks"] === "number" ? record["durationTicks"] : 120000;
-    const width = typeof record["width"] === "number" ? record["width"] : 1280;
-    const height = typeof record["height"] === "number" ? record["height"] : 720;
+    const durationTicks = request.durationTicks ?? 120000;
+    const width = request.width ?? 1280;
+    const height = request.height ?? 720;
     const seconds = durationTicks / 120000;
     const pixelRatio = (width * height) / (1280 * 720);
     return {
@@ -170,8 +167,29 @@ async function ensureBundleInner(bundleDir: string): Promise<string> {
   return serveUrl;
 }
 
+// TMPDIR 串行锁：@remotion/bundler/renderer 无 TMPDIR 注入选项
+// （envVariables 只进 composition，不影响子进程/Chrome 临时目录），
+// 库只认 process.env.TMPDIR——故改全局 env 的整段用串行锁保护，
+// 并行镜头在此排队而非互相覆盖 TMPDIR。锁内恢复原值。
+let tmpdirChain: Promise<void> = Promise.resolve();
+function withTmpdirLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = tmpdirChain.then(fn, fn);
+  tmpdirChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 /** 真渲染一个代码镜头，返回 MP4 字节（无声，配音 mux 在管线统一处理）。 */
 export async function renderScene(
+  input: CodeSceneInput,
+  options: RenderSceneOptions,
+): Promise<Result<Uint8Array>> {
+  return withTmpdirLock(() => renderSceneLocked(input, options));
+}
+
+async function renderSceneLocked(
   input: CodeSceneInput,
   options: RenderSceneOptions,
 ): Promise<Result<Uint8Array>> {

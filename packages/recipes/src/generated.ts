@@ -6,7 +6,7 @@
 // 返回 awaiting-fulfillment，外部经工具面交付+审批后 resume 继续，
 // 不假装自动、不阻塞进程等聊天。
 import { readFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   err,
   frameRate,
@@ -25,8 +25,11 @@ import {
 import {
   checkKeyframeGate,
   composeGenerationPrompt,
+  isAssetRights,
+  type AssetRights,
   listVariants,
   projectCharacters,
+  proposalHash,
   projectScenes,
   sceneToOpinionJson,
   stateHash,
@@ -36,10 +39,12 @@ import {
   type GenerationRequest,
   type Layer,
   type ProjectMeta,
+  type Proposal,
 } from "@aircreach/air-reel-domain";
-import type { ProviderContract } from "@aircreach/air-reel-engine";
+import { estimateCostSafe, mapErrorSafe, type ProviderContract } from "@aircreach/air-reel-engine";
 import {
   AirReelService,
+  validateOutputName,
   type CommandBus,
   type FileStore,
 } from "@aircreach/air-reel-platform";
@@ -49,7 +54,7 @@ import type {
   ExplainerScript,
   ExplainerVariant,
 } from "./explainer.js";
-import { parseExplainerScript } from "./explainer.js";
+import { parseExplainerScript, readContainedRecipeFile } from "./explainer.js";
 
 export interface GeneratedCharacter {
   readonly id: string;
@@ -58,6 +63,8 @@ export interface GeneratedCharacter {
     readonly file: string;
     readonly source: string;
     readonly license: string;
+    /** 脚本声明的权利状态；缺省 unknown（本地导入不猜测权利）。 */
+    readonly rights?: AssetRights;
   }[];
   readonly promptTemplate: string;
   readonly negativePrompt: string;
@@ -140,17 +147,19 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
         for (const ref of item["referenceFiles"]) {
           if (
             !isRecord(ref) || typeof ref["file"] !== "string" ||
-            typeof ref["source"] !== "string" || typeof ref["license"] !== "string"
+            typeof ref["source"] !== "string" || typeof ref["license"] !== "string" ||
+            (ref["rights"] !== undefined && !isAssetRights(ref["rights"]))
           ) {
             return err({
               kind: "validation",
-              message: `characters[${i}].referenceFiles 须含 file/source/license（出处即数据）`,
+              message: `characters[${i}].referenceFiles 须含 file/source/license（出处即数据），rights 须为 commercial-confirmed|unconfirmed|unknown`,
             });
           }
           referenceFiles.push({
             file: ref["file"] as string,
             source: ref["source"] as string,
             license: ref["license"] as string,
+            ...(ref["rights"] !== undefined ? { rights: ref["rights"] as AssetRights } : {}),
           });
         }
       }
@@ -187,6 +196,8 @@ export type FulfillmentDriver = (request: GenerationRequest) => Promise<
     readonly bytes: Uint8Array;
     readonly mediaType: string;
     readonly license: string;
+    /** 产出权利状态必填：交付登记如实标注。 */
+    readonly rights: AssetRights;
     readonly deliveredBy: string;
     readonly cost?: CostVector;
   }>
@@ -198,6 +209,19 @@ export interface GeneratedPorts extends ExplainerPorts {
 }
 
 export type GeneratedReport =
+  | {
+      readonly status: "awaiting-approval";
+      readonly project: string;
+      readonly revision: number;
+      readonly pending: readonly {
+        readonly proposalId: string;
+        readonly proposalHash: string;
+        readonly sceneId: string;
+        readonly fulfillmentId: string;
+        readonly author: string;
+      }[];
+      readonly detail: string;
+    }
   | {
       readonly status: "awaiting-fulfillment";
       readonly project: string;
@@ -239,8 +263,13 @@ export interface RunGeneratedOptions {
   readonly outputName?: string;
   readonly renderVariants?: boolean;
   readonly author?: string;
-  /** 关键帧审批人（绑定哈希+审批人+时间）；缺省 author。 */
+  /**
+   * 关键帧代批审批人：显式传入且与 author 不同才代批；缺省不代批，
+   * 停在 awaiting-approval 等外部审批后 resume。
+   */
   readonly approver?: string;
+  /** 显式自批标志：true 时以 approver（缺省 author）代批并留痕。 */
+  readonly autoApprove?: boolean;
   readonly generationProviderId?: string;
   readonly signal?: AbortSignal;
   readonly onStage?: (stage: string, detail: string) => void;
@@ -309,17 +338,16 @@ export async function runGeneratedRecipe(
     for (const character of script.characters) {
       const refs: string[] = [];
       for (const ref of character.referenceFiles ?? []) {
-        const bytes = await readFile(join(baseDir, ref.file));
+        const loaded = await readContainedRecipeFile(baseDir, ref.file, MEDIA_TYPES);
+        if (!loaded.ok) return loaded;
+        const { bytes, mediaType } = loaded.value;
         const hash = await store.putBlob(bytes);
         if (!hash.ok) return hash;
-        const mediaType = MEDIA_TYPES[extname(ref.file).toLowerCase()];
-        if (!mediaType) {
-          return err({ kind: "validation", message: `角色参考素材扩展名不支持: ${ref.file}` });
-        }
         const registered = await bus.registerAsset(meta.id, {
           hash: hash.value, mediaType, byteLength: bytes.length,
           provenance: {
             source: ref.source, license: ref.license,
+            rights: ref.rights ?? "unknown",
             cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
           },
         });
@@ -345,11 +373,14 @@ export async function runGeneratedRecipe(
     if (options.signal?.aborted) {
       return err({ kind: "capability", message: "配方运行已取消" });
     }
-    const estimate = ports.narration.contract.estimateCost({ text: scene.narration });
+    const estimateResult = estimateCostSafe(ports.narration.contract, {
+      mediaKind: "narration", text: scene.narration, sceneId: scene.id,
+    });
+    const estimate = estimateResult.cost;
     const started = now();
     const synthesis = await ports.narration.synthesize(scene.narration);
     if (!synthesis.ok) return synthesis;
-    await store.appendLedger(meta.id, {
+    const appended = await store.appendLedger(meta.id, {
       id: `ledger-${hashJson({ project: meta.id, scene: scene.id, kind: "narration", at: started }).slice(0, 16)}`,
       actionKind: "narration",
       providerId: ports.narration.contract.id,
@@ -359,7 +390,9 @@ export async function runGeneratedRecipe(
       estimateSource: "provider-estimate",
       outcome: "succeeded",
       recordedAtMs: now(),
+      ...(estimateResult.failure ? { detail: estimateResult.failure } : {}),
     });
+    if (!appended.ok) return appended;
     const narrationHash = await store.putBlob(synthesis.value.audio);
     if (!narrationHash.ok) return narrationHash;
     const registered = await bus.registerAsset(meta.id, {
@@ -387,17 +420,16 @@ export async function runGeneratedRecipe(
       entry["narrationWords"] = synthesis.value.wordBoundaries.map((w) => ({ ...w }));
     }
     if (scene.visual) {
-      const bytes = await readFile(join(baseDir, scene.visual.file));
+      const loaded = await readContainedRecipeFile(baseDir, scene.visual.file, MEDIA_TYPES);
+      if (!loaded.ok) return loaded;
+      const { bytes, mediaType } = loaded.value;
       const visualHash = await store.putBlob(bytes);
       if (!visualHash.ok) return visualHash;
-      const mediaType = MEDIA_TYPES[extname(scene.visual.file).toLowerCase()];
-      if (!mediaType) {
-        return err({ kind: "validation", message: `视觉素材扩展名不支持: ${scene.visual.file}` });
-      }
       const visualRegistered = await bus.registerAsset(meta.id, {
         hash: visualHash.value, mediaType, byteLength: bytes.length,
         provenance: {
           source: scene.visual.source, license: scene.visual.license,
+          rights: scene.visual.rights ?? "unknown",
           ...(scene.visual.generator ? { generator: scene.visual.generator } : {}),
           ...(scene.visual.prompt ? { prompt: scene.visual.prompt } : {}),
           cost: { currencyMinor: 0, quotaUnits: 0, wallClockMs: 0 },
@@ -447,7 +479,8 @@ export async function runGeneratedRecipe(
     outputName: options.outputName ?? "generated.mp4",
     renderVariants: options.renderVariants ?? true,
     author,
-    approver: options.approver ?? author,
+    ...(options.approver !== undefined ? { approver: options.approver } : {}),
+    ...(options.autoApprove !== undefined ? { autoApprove: options.autoApprove } : {}),
     ...((options.generationProviderId ?? script.generationProviderId)
       ? { generationProviderId: (options.generationProviderId ?? script.generationProviderId) as string }
       : {}),
@@ -464,7 +497,10 @@ export interface ContinueGeneratedOptions {
   readonly outputName?: string;
   readonly renderVariants?: boolean;
   readonly author?: string;
+  /** 代批审批人（须与 author 不同）；缺省停在 awaiting-approval。 */
   readonly approver?: string;
+  /** 显式自批标志：true 时以 approver（缺省 author）代批并留痕。 */
+  readonly autoApprove?: boolean;
   readonly generationProviderId?: string;
   readonly rightsRequirement?: "any" | "commercial-confirmed";
   readonly licenseRequirement?: "any" | "permissive-only";
@@ -484,6 +520,11 @@ export async function continueGeneratedRecipe(
   options: ContinueGeneratedOptions,
 ): Promise<Result<GeneratedReport>> {
   const author = options.author ?? "recipe";
+  // 代批语义：显式 approver 且与 author 不同，或显式 autoApprove，
+  // 才代批；否则关键帧提案停在 awaiting-approval 等外部审批。
+  const canAutoApprove =
+    options.autoApprove === true ||
+    (options.approver !== undefined && options.approver !== author);
   const approver = options.approver ?? author;
   const projectId = options.projectId;
   const service = new AirReelService(store, bus, {
@@ -508,20 +549,29 @@ export async function continueGeneratedRecipe(
     const provider = ports.generationProviders.find((p) => p.id === record.request.providerId);
     let delivery: {
       bytes: Uint8Array; mediaType: string; license: string;
-      deliveredBy: string; cost?: CostVector;
+      rights: AssetRights; deliveredBy: string; cost?: CostVector;
     } | null = null;
     if (provider?.generate) {
-      const outcome = await provider.generate(record.request);
+      let outcome: Awaited<ReturnType<NonNullable<typeof provider.generate>>>;
+      try {
+        outcome = await provider.generate(record.request);
+      } catch (e) {
+        return err({
+          kind: "provider",
+          message: `生成 Provider ${provider.id} 抛错: ${mapErrorSafe(provider, e).message}`,
+        });
+      }
       if (!outcome.ok) {
         return err({
           kind: "provider",
-          message: `生成 Provider ${provider.id} 失败: ${provider.mapError(outcome.error).message}`,
+          message: `生成 Provider ${provider.id} 失败: ${mapErrorSafe(provider, outcome.error).message}`,
         });
       }
       delivery = {
         bytes: outcome.value.bytes,
         mediaType: outcome.value.mediaType,
         license: outcome.value.license,
+        rights: outcome.value.rights,
         deliveredBy: provider.id,
         cost: outcome.value.cost,
       };
@@ -541,6 +591,7 @@ export async function continueGeneratedRecipe(
         bytesBase64: Buffer.from(delivery.bytes).toString("base64"),
         mediaType: delivery.mediaType,
         license: delivery.license,
+        rights: delivery.rights,
         deliveredBy: delivery.deliveredBy,
         ...(delivery.cost ? { cost: delivery.cost } : {}),
       },
@@ -570,7 +621,9 @@ export async function continueGeneratedRecipe(
     sceneId: string,
     stage: "keyframe" | "visual",
   ): Promise<Result<FulfillmentRecord | "awaiting">> => {
-    const records = await service.sweepFulfillments(projectId);
+    const swept = await service.sweepFulfillments(projectId);
+    if (!swept.ok) return swept;
+    const records = swept.value;
     const prior = records.filter(
       (r) => r.request.sceneId === sceneId && r.request.stage === stage,
     );
@@ -668,9 +721,10 @@ export async function continueGeneratedRecipe(
         const keyframe = await requestAndFulfill(scene.id, "keyframe");
         if (!keyframe.ok) return keyframe;
         if (keyframe.value === "awaiting") {
-          const records = await service.sweepFulfillments(projectId);
+          const swept = await service.sweepFulfillments(projectId);
+          if (!swept.ok) return swept;
           return awaitingReport(
-            records.filter((r) => r.status === "requested"),
+            swept.value.filter((r) => r.status === "requested"),
             "关键帧待聊天中介履约：经 fulfillment_deliver 交付后 resume（审批仍走提案）",
           );
         }
@@ -678,28 +732,93 @@ export async function continueGeneratedRecipe(
           return err({ kind: "conflict", message: `关键帧履约单状态 ${keyframe.value.status}` });
         }
         // 提案 → 审批（哈希+审批人+时间）→ 应用，未批不放行。
-        let rev = await revision();
-        if (!rev.ok) return rev;
-        const proposed = await service.keyframePropose(
-          projectId, keyframe.value.request.id, author,
-          `keyframe-propose-${keyframe.value.request.id}`, rev.value,
-        );
-        if (!proposed.ok) return proposed;
-        const proposal = (proposed.value as {
-          proposal: { id: string; hash: string };
-        }).proposal;
-        rev = await revision();
-        if (!rev.ok) return rev;
-        const approved = await service.approve(
-          projectId, proposal.id as never, proposal.hash,
-          `keyframe-approve-${keyframe.value.request.id}`, rev.value, approver,
-        );
-        if (!approved.ok) return approved;
-        rev = await revision();
+        // 默认不自批：无显式代批资格时停在 awaiting-approval，外部
+        // approve 后 resume 直接应用已批提案（不重复提案/审批）。
+        const fulfillmentId = keyframe.value.request.id;
+        const findProposal = async (): Promise<Result<Proposal | undefined>> => {
+          const proposals = await bus.proposals(projectId);
+          if (!proposals.ok) return proposals;
+          return ok(proposals.value.find((p) =>
+            p.commands.some((c) => {
+              if (c.body.kind !== "add-layer") return false;
+              const keyframes = c.body.layer.opinions["keyframes"];
+              if (!isRecord(keyframes)) return false;
+              const entry = keyframes[scene.id];
+              return isRecord(entry) && entry["requestId"] === fulfillmentId;
+            })));
+        };
+        let proposalResult = await findProposal();
+        if (!proposalResult.ok) return proposalResult;
+        if (!proposalResult.value) {
+          const rev = await revision();
+          if (!rev.ok) return rev;
+          const proposed = await service.keyframePropose(
+            projectId, fulfillmentId, author,
+            `keyframe-propose-${fulfillmentId}`, rev.value,
+          );
+          if (!proposed.ok) return proposed;
+          proposalResult = await findProposal();
+          if (!proposalResult.ok) return proposalResult;
+        }
+        const proposal = proposalResult.value;
+        if (!proposal) {
+          return err({ kind: "not-found", message: "关键帧提案落盘后消失" });
+        }
+        if (proposal.status === "rejected" || proposal.status === "invalidated") {
+          return err({
+            kind: "conflict",
+            message:
+              `关键帧提案 ${proposal.id} 已${proposal.status === "rejected" ? "被拒绝" : "失效"}：` +
+              `请改提示词后重新请求关键帧，或处理提案后 resume`,
+          });
+        }
+        if (proposal.status === "applied") {
+          return err({
+            kind: "conflict",
+            message:
+              `关键帧提案 ${proposal.id} 已应用但关键帧门未通过（提示词/角色已变化）：` +
+              `请重新请求关键帧并审批，或改回原提示词`,
+          });
+        }
+        if (proposal.status === "proposed") {
+          if (!canAutoApprove) {
+            const rev = await revision();
+            if (!rev.ok) return rev;
+            return ok({
+              status: "awaiting-approval",
+              project: projectId,
+              revision: rev.value,
+              pending: [{
+                proposalId: proposal.id,
+                proposalHash: proposalHash(proposal),
+                sceneId: scene.id,
+                fulfillmentId,
+                author: proposal.author,
+              }],
+              detail:
+                `关键帧提案 ${proposal.id} 待审批：外部 approve 后 resume 放行；` +
+                `或显式传入与作者不同的 approver / autoApprove 代批`,
+            });
+          }
+          options.onStage?.(
+            "keyframe-approve",
+            `场景 ${scene.id} 关键帧代批（approver=${approver}` +
+              `${options.autoApprove === true ? ", autoApprove" : ""}）`,
+          );
+          const rev = await revision();
+          if (!rev.ok) return rev;
+          const approved = await service.approve(
+            projectId, proposal.id, proposalHash(proposal),
+            `keyframe-approve-${fulfillmentId}-${approver}`, rev.value, approver,
+          );
+          if (!approved.ok) return approved;
+        }
+        // approved / partially-applied（外部已批或刚代批）：应用放行。
+        const rev = await revision();
         if (!rev.ok) return rev;
         const applied = await service.apply(
-          projectId, proposal.id as never, null,
-          `keyframe-apply-${keyframe.value.request.id}`, rev.value,
+          projectId, proposal.id, null,
+          `keyframe-apply-${fulfillmentId}`, rev.value,
         );
         if (!applied.ok) return applied;
         keyframeAsset = keyframe.value.delivery.assetHash;
@@ -711,9 +830,10 @@ export async function continueGeneratedRecipe(
     const visual = await requestAndFulfill(scene.id, "visual");
     if (!visual.ok) return visual;
     if (visual.value === "awaiting") {
-      const records = await service.sweepFulfillments(projectId);
+      const swept = await service.sweepFulfillments(projectId);
+      if (!swept.ok) return swept;
       return awaitingReport(
-        records.filter((r) => r.status === "requested"),
+        swept.value.filter((r) => r.status === "requested"),
         "生成镜头待聊天中介履约：经 fulfillment_deliver 交付后 resume",
       );
     }
@@ -756,7 +876,9 @@ export async function continueGeneratedRecipe(
   const variantNames: readonly (string | null)[] = options.renderVariants === false
     ? [null]
     : [null, ...listVariants(state.value)];
-  const outputName = options.outputName ?? "generated.mp4";
+  const outputNameResult = validateOutputName(options.outputName ?? "generated.mp4");
+  if (!outputNameResult.ok) return outputNameResult;
+  const outputName = outputNameResult.value;
   const renders: Extract<GeneratedReport, { status: "completed" }>["renders"][number][] = [];
   for (const variant of variantNames) {
     if (options.signal?.aborted) {
