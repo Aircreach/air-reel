@@ -20,26 +20,20 @@
   },
   "bible": {
     "id": "tokyo-flash-night",
-    "version": 1,
+    "version": 2,
     "title": "东京闪景·夜圣经",
     "characters": [
       {
         "id": "mio",
         "name": "澪",
-        "promptTemplate": "优雅的东方少女澪，黑色长直发，珍珠耳钉，清秀面容，{prompt}",
-        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印",
+        "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
+        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服",
         "referenceAssets": [],
         "outfits": [
           {
-            "id": "cream-knit",
-            "name": "米白针织长裙",
-            "promptTemplate": "米白针织长裙，{prompt}",
-            "referenceAssets": []
-          },
-          {
-            "id": "black-satin",
-            "name": "黑色缎面连衣裙",
-            "promptTemplate": "黑色缎面连衣裙，{prompt}",
+            "id": "victorian-brown",
+            "name": "古典维多利亚深棕长裙套装",
+            "promptTemplate": "古典维多利亚深棕长裙套装，白蕾丝领巾与深色蝴蝶结，束腰马甲黄铜扣，长袖蕾丝袖口，长裙下摆露出白蕾丝衬裙，精致 ornate 头饰，{prompt}",
             "referenceAssets": []
           }
         ]
@@ -47,38 +41,38 @@
     ],
     "locations": [
       {
-        "id": "rooftop-dusk",
-        "name": "黄昏天台",
-        "promptTemplate": "东京黄昏天台，城市天际线，暖金色余晖，{prompt}",
-        "negativePrompt": "白天正午，室内",
+        "id": "dim-interior",
+        "name": "暗调室内聚光",
+        "promptTemplate": "暗调优雅室内，暖灰墙面，深木踢脚线，单束顶光聚光，低调光深阴影，{prompt}",
+        "negativePrompt": "明亮白天，大面积天光，现代办公室",
         "referenceAssets": []
       },
       {
         "id": "neon-alley",
-        "name": "霓虹街巷",
-        "promptTemplate": "东京霓虹街巷夜景，青蓝与暖黄灯光，{prompt}",
-        "negativePrompt": "白天，乡村",
+        "name": "东京霓虹夜巷",
+        "promptTemplate": "东京深夜霓虹街巷，雨后湿地面倒影，深蓝夜色与暖黄灯笼光，低调光，{prompt}",
+        "negativePrompt": "白天，黄昏天光，明亮天空",
         "referenceAssets": []
       },
       {
         "id": "rain-crossing",
         "name": "雨后十字路口",
-        "promptTemplate": "雨后东京十字路口，湿润路面倒影，人流虚化，{prompt}",
-        "negativePrompt": "晴天干地",
+        "promptTemplate": "东京雨后深夜十字路口，湿润路面霓虹倒影，人流虚化，深蓝夜色低调光，{prompt}",
+        "negativePrompt": "晴天干地，白天",
         "referenceAssets": []
       },
       {
         "id": "tokyo-tower",
         "name": "东京塔下",
-        "promptTemplate": "夜幕下东京塔，暖橙色塔身灯光，{prompt}",
-        "negativePrompt": "白天",
+        "promptTemplate": "深夜东京塔下，暖橙色塔身灯光，深蓝夜幕，低调光，{prompt}",
+        "negativePrompt": "白天，黄昏",
         "referenceAssets": []
       }
     ],
     "props": [],
     "style": {
-      "prompt": "真人写实，电影感夜色，青蓝加暖黄，浅景深，优雅轻盈的原创舞蹈，{prompt}",
-      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度",
+      "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，优雅轻盈的原创舞蹈，{prompt}",
+      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风",
       "referenceAssets": []
     }
   },
@@ -92,13 +86,13 @@
           "title": "夜之舞",
           "scenes": [
             {
-              "id": "scene-rooftop",
-              "title": "黄昏天台",
-              "locationId": "rooftop-dusk",
+              "id": "scene-interior",
+              "title": "暗调室内聚光",
+              "locationId": "dim-interior",
               "shots": [
                 {
                   "id": "shot1",
-                  "title": "天台回眸",
+                  "title": "聚光回眸",
                   "framing": "wide",
                   "angle": "eye-level",
                   "camera": {
@@ -106,18 +100,18 @@
                     "speed": "slow",
                     "amplitudePermille": 400
                   },
-                  "action": "背对镜头望向黄昏城市，音乐起时缓缓转身回眸",
+                  "action": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "cream-knit",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央背对镜头"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "背对镜头望向黄昏城市，音乐起时缓缓转身回眸",
+                    "prompt": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -125,13 +119,13 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "背对镜头望向黄昏城市，音乐起时缓缓转身回眸"
+                      "text": "暗调室内聚光下背对镜头，音乐起时缓缓转身回眸，长裙裙摆轻垂"
                     }
                   ]
                 },
                 {
                   "id": "shot2",
-                  "title": "天台踏步",
+                  "title": "室内踏步",
                   "framing": "medium",
                   "angle": "eye-level",
                   "camera": {
@@ -140,18 +134,18 @@
                     "amplitudePermille": 500,
                     "direction": "right"
                   },
-                  "action": "沿天台边缘轻盈踏步，裙摆与发丝随风飘动",
+                  "action": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "cream-knit",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央侧身行进"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "沿天台边缘轻盈踏步，裙摆与发丝随风飘动",
+                    "prompt": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -159,7 +153,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "沿天台边缘轻盈踏步，裙摆与发丝随风飘动"
+                      "text": "沿暖灰墙面轻盈踏步，长裙与白蕾丝衬裙随步伐轻摆"
                     }
                   ],
                   "continuity": "same-scene"
@@ -174,18 +168,18 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "手部优雅划弧，指尖随节拍轻点，珍珠耳钉微光",
+                  "action": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "cream-knit",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央上半身"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "手部优雅划弧，指尖随节拍轻点，珍珠耳钉微光",
+                    "prompt": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -193,7 +187,7 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "手部优雅划弧，指尖随节拍轻点，珍珠耳钉微光"
+                      "text": "手部优雅划弧，指尖随节拍轻点，白蕾丝领巾与头饰微光"
                     }
                   ],
                   "continuity": "same-scene"
@@ -208,18 +202,18 @@
                     "speed": "slow",
                     "amplitudePermille": 600
                   },
-                  "action": "优雅转圈，裙摆展开后收势定格微笑",
+                  "action": "优雅转圈，深棕长裙裙摆展开后收势定格微笑",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "cream-knit",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "优雅转圈，裙摆展开后收势定格微笑",
+                    "prompt": "优雅转圈，深棕长裙裙摆展开后收势定格微笑",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -227,7 +221,75 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "优雅转圈，裙摆展开后收势定格微笑"
+                      "text": "优雅转圈，深棕长裙裙摆展开后收势定格微笑"
+                    }
+                  ],
+                  "continuity": "same-scene"
+                },
+                {
+                  "id": "shot5",
+                  "title": "裙摆轻旋",
+                  "framing": "wide",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "push-in",
+                    "speed": "normal",
+                    "amplitudePermille": 500
+                  },
+                  "action": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央走向镜头"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "text": "提裙轻旋半圈，白蕾丝衬裙在聚光边缘若隐若现"
+                    }
+                  ],
+                  "continuity": "same-scene"
+                },
+                {
+                  "id": "shot6",
+                  "title": "聚光卡点",
+                  "framing": "medium",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "push-in",
+                    "speed": "slow",
+                    "amplitudePermille": 400
+                  },
+                  "action": "聚光下抬手、侧身、回眸三连卡点动作",
+                  "cast": [
+                    {
+                      "characterId": "mio",
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面中央"
+                    }
+                  ],
+                  "propIds": [],
+                  "visual": {
+                    "kind": "generation",
+                    "prompt": "聚光下抬手、侧身、回眸三连卡点动作",
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "anchors": [],
+                  "beats": [
+                    {
+                      "kind": "action",
+                      "text": "聚光下抬手、侧身、回眸三连卡点动作"
                     }
                   ],
                   "continuity": "same-scene"
@@ -236,31 +298,32 @@
             },
             {
               "id": "scene-alley",
-              "title": "霓虹街巷",
+              "title": "东京霓虹夜巷",
               "locationId": "neon-alley",
               "shots": [
                 {
-                  "id": "shot5",
-                  "title": "霓虹前行",
-                  "framing": "wide",
-                  "angle": "eye-level",
+                  "id": "shot7",
+                  "title": "夜巷前行",
+                  "framing": "medium-wide",
+                  "angle": "low",
                   "camera": {
-                    "move": "push-in",
+                    "move": "track",
                     "speed": "normal",
-                    "amplitudePermille": 500
+                    "amplitudePermille": 500,
+                    "direction": "right"
                   },
-                  "action": "换黑色缎面连衣裙，踩着节拍沿霓虹街巷前行",
+                  "action": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "black-satin",
-                      "blocking": "画面中央走向镜头"
+                      "outfitId": "victorian-brown",
+                      "blocking": "画面下半部行进"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "换黑色缎面连衣裙，踩着节拍沿霓虹街巷前行",
+                    "prompt": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -268,44 +331,10 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "换黑色缎面连衣裙，踩着节拍沿霓虹街巷前行"
+                      "text": "踩着节拍沿东京霓虹夜巷前行，湿地面倒影映着长裙"
                     }
                   ],
                   "continuity": "cut"
-                },
-                {
-                  "id": "shot6",
-                  "title": "街灯卡点",
-                  "framing": "medium",
-                  "angle": "eye-level",
-                  "camera": {
-                    "move": "push-in",
-                    "speed": "slow",
-                    "amplitudePermille": 400
-                  },
-                  "action": "街灯下抬手、侧身、回眸三连卡点动作",
-                  "cast": [
-                    {
-                      "characterId": "mio",
-                      "outfitId": "black-satin",
-                      "blocking": "画面中央"
-                    }
-                  ],
-                  "propIds": [],
-                  "visual": {
-                    "kind": "generation",
-                    "prompt": "街灯下抬手、侧身、回眸三连卡点动作",
-                    "mediaKind": "video",
-                    "keyframe": true
-                  },
-                  "anchors": [],
-                  "beats": [
-                    {
-                      "kind": "action",
-                      "text": "街灯下抬手、侧身、回眸三连卡点动作"
-                    }
-                  ],
-                  "continuity": "same-scene"
                 }
               ]
             },
@@ -315,43 +344,8 @@
               "locationId": "rain-crossing",
               "shots": [
                 {
-                  "id": "shot7",
-                  "title": "倒影脚步",
-                  "framing": "medium-wide",
-                  "angle": "low",
-                  "camera": {
-                    "move": "track",
-                    "speed": "normal",
-                    "amplitudePermille": 500,
-                    "direction": "right"
-                  },
-                  "action": "低机位跟拍雨后路面倒影中的脚步与裙摆",
-                  "cast": [
-                    {
-                      "characterId": "mio",
-                      "outfitId": "black-satin",
-                      "blocking": "画面下半部行进"
-                    }
-                  ],
-                  "propIds": [],
-                  "visual": {
-                    "kind": "generation",
-                    "prompt": "低机位跟拍雨后路面倒影中的脚步与裙摆",
-                    "mediaKind": "video",
-                    "keyframe": true
-                  },
-                  "anchors": [],
-                  "beats": [
-                    {
-                      "kind": "action",
-                      "text": "低机位跟拍雨后路面倒影中的脚步与裙摆"
-                    }
-                  ],
-                  "continuity": "cut"
-                },
-                {
                   "id": "shot8",
-                  "title": "人流静立",
+                  "title": "倒影静立",
                   "framing": "medium-close-up",
                   "angle": "eye-level",
                   "camera": {
@@ -359,18 +353,18 @@
                     "speed": "slow",
                     "amplitudePermille": 300
                   },
-                  "action": "十字路口人流虚化背景中静立微笑，呼吸感停顿",
+                  "action": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "black-satin",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "十字路口人流虚化背景中静立微笑，呼吸感停顿",
+                    "prompt": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -378,10 +372,10 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "十字路口人流虚化背景中静立微笑，呼吸感停顿"
+                      "text": "雨后十字路口人流虚化背景中静立微笑，呼吸感停顿"
                     }
                   ],
-                  "continuity": "same-scene"
+                  "continuity": "cut"
                 }
               ]
             },
@@ -400,18 +394,18 @@
                     "speed": "slow",
                     "amplitudePermille": 600
                   },
-                  "action": "东京塔下展开双臂转圈，塔身灯光渐亮",
+                  "action": "东京塔下展开双臂转圈，塔身暖光映照长裙",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "black-satin",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "东京塔下展开双臂转圈，塔身灯光渐亮",
+                    "prompt": "东京塔下展开双臂转圈，塔身暖光映照长裙",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -419,11 +413,18 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "东京塔下展开双臂转圈，塔身灯光渐亮"
+                      "text": "东京塔下展开双臂转圈，塔身暖光映照长裙"
                     }
                   ],
                   "continuity": "cut"
-                },
+                }
+              ]
+            },
+            {
+              "id": "scene-interior-close",
+              "title": "暗调室内定格",
+              "locationId": "dim-interior",
+              "shots": [
                 {
                   "id": "shot10",
                   "title": "定格回眸",
@@ -434,18 +435,18 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "定格回眸微笑，夜色灯光柔和落在面庞",
+                  "action": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
                   "cast": [
                     {
                       "characterId": "mio",
-                      "outfitId": "black-satin",
+                      "outfitId": "victorian-brown",
                       "blocking": "画面中央面部特写"
                     }
                   ],
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "定格回眸微笑，夜色灯光柔和落在面庞",
+                    "prompt": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -453,11 +454,11 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "定格回眸微笑，夜色灯光柔和落在面庞",
+                      "text": "回到暗调室内聚光，定格回眸微笑，顶光柔和落在面庞与头饰",
                       "subtitle": "東京の夜に、踊る"
                     }
                   ],
-                  "continuity": "same-scene"
+                  "continuity": "cut"
                 }
               ]
             }
