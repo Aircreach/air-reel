@@ -110,7 +110,21 @@ export function planProject(state: ProjectState, options: PlanOptions): Result<A
   const concatPayload: JsonValue = {
     totalDurationTicks: timeline.value.totalDuration,
     // 音乐轨进 concat 载荷：换轨/改偏移只失效 concat+qa（ADR-019）。
-    ...(musicTrack.value ? { musicTrack: { ...musicTrack.value } } : {}),
+    ...(musicTrack.value
+      ? {
+          musicTrack: {
+            assetHash: musicTrack.value.assetHash,
+            bpm: musicTrack.value.bpm,
+            offsetTicks: musicTrack.value.offsetTicks,
+            gainPermille: musicTrack.value.gainPermille,
+            ...(musicTrack.value.beatMap
+              ? {
+                  beatMap: JSON.parse(JSON.stringify(musicTrack.value.beatMap)) as JsonValue,
+                }
+              : {}),
+          },
+        }
+      : {}),
     scenes: timeline.value.clips.map((c) => c.scene.id),
     sceneKeys: actions.map((a) => a.cacheKey),
     canvas,

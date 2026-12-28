@@ -185,71 +185,20 @@ export class AirReelService {
   fulfillments(id: ProjectId, status?: string | null): Promise<Result<JsonValue>> {
     return this.generation.fulfillments(id, status);
   }
-  requestGeneration(
-    id: ProjectId,
-    input: {
-      readonly sceneId: string;
-      readonly stage: GenerationStage;
-      readonly providerId?: string;
-      readonly variant?: string | null;
-      readonly ttlMs?: number;
-      readonly rightsRequirement?: "any" | "commercial-confirmed";
-      readonly licenseRequirement?: "any" | "permissive-only";
-      readonly fulfillments?: readonly ("automatic-api" | "chat-mediated" | "manual-upload")[];
-    },
-    idempotencyKey: string,
-    expectedRevision: number,
-  ): Promise<Result<JsonValue>> {
-    return this.generation.requestGeneration(id, input, idempotencyKey, expectedRevision);
+  requestGeneration(id: ProjectId, input: Parameters<GenerationModule["requestGeneration"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.requestGeneration(id, input, key, revision);
   }
-  deliverFulfillment(
-    id: ProjectId,
-    fulfillmentId: string,
-    input: {
-      readonly bytesBase64?: string;
-      readonly assetHash?: string;
-      readonly mediaType?: string;
-      readonly license: string;
-      /** 产出权利状态必填：登记如实标注，平台不猜测。 */
-      readonly rights: AssetRights;
-      readonly deliveredBy: string;
-      /** 实际成本逐维可选：缺省维回填请求单预估（不写 0 冒充实测）。 */
-      readonly cost?: Partial<CostVector>;
-      readonly params?: Readonly<Record<string, string>>;
-    },
-    idempotencyKey: string,
-    expectedRevision: number,
-  ): Promise<Result<JsonValue>> {
-    return this.generation.deliverFulfillment(id, fulfillmentId, input, idempotencyKey, expectedRevision);
+  deliverFulfillment(id: ProjectId, fulfillmentId: string, input: Parameters<GenerationModule["deliverFulfillment"]>[2], key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.deliverFulfillment(id, fulfillmentId, input, key, revision);
   }
-  rejectFulfillment(
-    id: ProjectId,
-    fulfillmentId: string,
-    reason: string,
-    rejectedBy: string,
-    idempotencyKey: string,
-    expectedRevision: number,
-  ): Promise<Result<JsonValue>> {
-    return this.generation.rejectFulfillment(id, fulfillmentId, reason, rejectedBy, idempotencyKey, expectedRevision);
+  rejectFulfillment(id: ProjectId, fulfillmentId: string, reason: string, rejectedBy: string, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.rejectFulfillment(id, fulfillmentId, reason, rejectedBy, key, revision);
   }
-  cancelFulfillment(
-    id: ProjectId,
-    fulfillmentId: string,
-    reason: string,
-    cancelledBy: string,
-    idempotencyKey: string,
-    expectedRevision: number,
-  ): Promise<Result<JsonValue>> {
-    return this.generation.cancelFulfillment(id, fulfillmentId, reason, cancelledBy, idempotencyKey, expectedRevision);
+  cancelFulfillment(id: ProjectId, fulfillmentId: string, reason: string, cancelledBy: string, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.cancelFulfillment(id, fulfillmentId, reason, cancelledBy, key, revision);
   }
-  keyframePropose(
-    id: ProjectId,
-    fulfillmentId: string,
-    author: string,
-    idempotencyKey: string,
-    expectedRevision: number,
-  ): Promise<Result<JsonValue>> {
-    return this.generation.keyframePropose(id, fulfillmentId, author, idempotencyKey, expectedRevision);
+  keyframePropose(id: ProjectId, firstFulfillmentId: string, lastFulfillmentId: string, author: string, key: string, revision: number): Promise<Result<JsonValue>> {
+    return this.generation.keyframePropose(id, firstFulfillmentId, lastFulfillmentId, author, key, revision);
   }
   // ---- 长视频业务（longform，docs/10）----
   biblePut(id: ProjectId, bible: unknown, key: string, revision: number): Promise<Result<JsonValue>> {
@@ -273,8 +222,11 @@ export class AirReelService {
   takeRecord(id: ProjectId, input: Parameters<LongformModule["takeRecord"]>[1], key: string, revision: number): Promise<Result<JsonValue>> {
     return this.longform.takeRecord(id, input, key, revision);
   }
-  takeSelect(id: ProjectId, shotId: string, takeId: string, key: string, revision: number, author?: string): Promise<Result<JsonValue>> {
-    return this.longform.takeSelect(id, shotId, takeId, key, revision, author);
+  takeSelect(
+    id: ProjectId, shotId: string, takeId: string, key: string, revision: number,
+    author?: string, reviewer?: string, warningReason?: string,
+  ): Promise<Result<JsonValue>> {
+    return this.longform.takeSelect(id, shotId, takeId, key, revision, author, reviewer, warningReason);
   }
   continuityList(id: ProjectId, shotId?: string): Promise<Result<JsonValue>> {
     return this.longform.continuityList(id, shotId);

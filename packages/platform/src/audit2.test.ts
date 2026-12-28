@@ -21,6 +21,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
+      firstLastFrame: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 700 }),
@@ -80,7 +81,8 @@ const requestVisual = async (s: Setup, key: string) => {
 };
 
 test("交付：rights 必填、实际成本缺省维回填预估、超预算拒绝零副作用、幂等不重判", async () => {
-  const s = await setup({ generationProviders: [fakeChat] }, { budget: { quotaUnits: 2 } });
+  const s = await setup({ generationProviders: [fakeChat] },
+    { budget: { quotaUnits: 2 }, generationPlan: { takesPerShot: 1 } });
   try {
     const fulfillmentId = await requestVisual(s, "req-1");
     const bytesBase64 = Buffer.from("img-bytes").toString("base64");

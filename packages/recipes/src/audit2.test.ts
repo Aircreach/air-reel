@@ -22,6 +22,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
+    firstLastFrame: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
@@ -38,6 +39,7 @@ const narrationProvider = (
     mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
     rights: "commercial-confirmed",
     license: { class: "permissive", note: "test" },
+    firstLastFrame: false,
   },
   capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
@@ -73,7 +75,7 @@ const ports = (root: string, extra: Partial<GeneratedPorts> = {}): GeneratedPort
   probeDurationSeconds: async () => ok(4),
   generationProviders: [fakeChat],
   fulfillmentDriver: async (request) => ok({
-    bytes: new TextEncoder().encode(`gen:${request.sceneId}:${request.stage}`),
+    bytes: new TextEncoder().encode(`gen:${request.sceneId}:${request.stage}:${request.anchorRole ?? request.candidateIndex}`),
     mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
     license: "test-license", rights: "unconfirmed" as const, deliveredBy: "fake-driver",
     cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 500 },
@@ -81,6 +83,39 @@ const ports = (root: string, extra: Partial<GeneratedPorts> = {}): GeneratedPort
   now: () => 2_000_000,
   ...extra,
 });
+
+
+// QA 动态五项全过 + 挑片（ADR-024：配方不代 QA/不代选，测试扮演评审）
+const qaAndSelectAll = async (
+  service: AirReelService, projectId: never, revision: number,
+): Promise<void> => {
+  const list = await service.takeList(projectId);
+  assert.ok(list.ok, list.ok ? "" : list.error.message);
+  const sets = (list.value as { takeSets: {
+    shotId: string; selectedTakeId: string | null;
+    takes: { id: string; assetHash: string }[];
+  }[] }).takeSets;
+  for (const set of sets) {
+    if (set.selectedTakeId !== null) continue;
+    const take = set.takes[0];
+    assert.ok(take, set.shotId);
+    const check = await service.continuityRecord(projectId, {
+      checkId: `chk-${set.shotId}-${take.id}`, shotId: set.shotId,
+      takeId: take.id, referenceRole: "style",
+      referenceAsset: take.assetHash, frameAsset: take.assetHash,
+      verdict: "pass",
+      qualityItems: ["action-density", "beat-accent", "upper-body",
+        "cloth-physics", "motion-apex-keyframe"]
+        .map((item) => `${item}:pass`),
+      reviewerKind: "human", reviewerId: "reviewer", note: "动态项全过",
+    } as never, `chk-${set.shotId}`, revision);
+    assert.ok(check.ok, check.ok ? "" : check.error.message);
+    const selected = await service.takeSelect(
+      projectId, set.shotId, take.id, `sel-${set.shotId}`, revision,
+      undefined, "reviewer");
+    assert.ok(selected.ok, selected.ok ? "" : selected.error.message);
+  }
+};
 
 const script = (projectId: string): GeneratedScript => ({
   projectId, title: "生成混排", seed: "seed-1", budget: { quotaUnits: 100 },
@@ -112,8 +147,8 @@ test("关键帧默认不自批：awaiting-approval → 外部审批 → resume �
     const records = await store.readFulfillments(id.value);
     assert.ok(records.ok);
     assert.deepEqual(
-      records.value.map((r) => `${r.request.stage}:${r.status}`),
-      ["keyframe:fulfilled"],
+      records.value.map((r) => `${r.request.stage}:${r.request.anchorRole}:${r.status}`),
+      ["keyframe:first-frame:fulfilled", "keyframe:last-frame:fulfilled"],
     );
     // 外部审批（与作者不同的人）后 resume，无 approver 也放行已批提案
     const service = new AirReelService(store, bus, { now: () => 2_000_000 });
@@ -125,7 +160,13 @@ test("关键帧默认不自批：awaiting-approval → 外部审批 → resume �
     const resumed = await continueGeneratedRecipe(
       store, bus, ports(root), { projectId: id.value, author: "air" });
     assert.ok(resumed.ok, resumed.ok ? "" : resumed.error.message);
-    assert.equal(resumed.value.status, "completed");
+    // 候选交付后挂起挑片：QA+选片后 resume 才完成
+    assert.equal(resumed.value.status, "awaiting-selection");
+    await qaAndSelectAll(service, id.value as never, resumed.value.revision);
+    const done = await continueGeneratedRecipe(
+      store, bus, ports(root), { projectId: id.value, author: "air" });
+    assert.ok(done.ok, done.ok ? "" : done.error.message);
+    assert.equal(done.value.status, "completed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -146,7 +187,14 @@ test("关键帧代批语义：approver 与作者同名不代批，显式 autoApp
       store, bus, ports(root),
       { projectId: id.value, author: "air", autoApprove: true });
     assert.ok(resumed.ok, resumed.ok ? "" : resumed.error.message);
-    assert.equal(resumed.value.status, "completed");
+    assert.equal(resumed.value.status, "awaiting-selection");
+    const service = new AirReelService(store, bus, { now: () => 2_000_000 });
+    await qaAndSelectAll(service, id.value as never, resumed.value.revision);
+    const done = await continueGeneratedRecipe(
+      store, bus, ports(root),
+      { projectId: id.value, author: "air", autoApprove: true });
+    assert.ok(done.ok, done.ok ? "" : done.error.message);
+    assert.equal(done.value.status, "completed");
     // 审批留痕：approver=air（自批显式标志下）
     const proposals = await bus.proposals(id.value);
     assert.ok(proposals.ok);

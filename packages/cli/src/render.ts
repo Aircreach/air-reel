@@ -21,8 +21,11 @@ import {
   collectReferencedAssets,
   foldLog,
   isAssetRights,
+  flattenScript,
   projectMusicClock,
   projectMusicTrack,
+  projectScriptIrOpinion,
+  selectedTake,
   projectRuntimeLock,
   projectScenes,
   projectSubtitles,
@@ -378,6 +381,48 @@ export async function checkRenderGate(
         `拒绝渲染：场景 ${unfulfilled.map((s) => s.id).join(", ")} 有 generation 意图但未履约` +
         `（无 visualAsset，awaiting 状态不产假成片）；请先完成生成履约并回填，或移除 generation 规格`,
     });
+  }
+  // 未挑片门（ADR-024）：已有候选集但未选中拒绝；scriptIr 生成镜
+  // 须有选中 take 且场景 visualAsset 与选中素材一致（手工回填
+  // 单抽素材冒充成品在此拒绝）。
+  const takeSets = await store.readTakeSets(id);
+  if (!takeSets.ok) return takeSets;
+  const unselected = takeSets.value.filter(
+    (set) => set.takes.length > 0 && set.selectedTakeId === null,
+  );
+  if (unselected.length > 0) {
+    return err({
+      kind: "conflict",
+      message:
+        `拒绝渲染：镜头 ${unselected.map((s) => s.shotId).join(", ")} 未挑片` +
+        `（候选 ${unselected.map((s) => s.takes.length).join("/")} 条，selectedTakeId=null）；` +
+        `请 continuity_record 判定后 take_select 选中再渲染，不静默用首条冒充成品`,
+    });
+  }
+  const script = projectScriptIrOpinion(state);
+  if (!script.ok) return script;
+  if (script.value) {
+    const mismatched: string[] = [];
+    for (const flat of flattenScript(script.value)) {
+      if (flat.shot.visual.kind !== "generation") continue;
+      const set = takeSets.value.find((s) => s.shotId === flat.shot.id);
+      const selected = set ? selectedTake(set) : null;
+      const members = scenes.filter(
+        (scene) => scene.id === flat.shot.id || scene.generation?.groupId === flat.shot.id,
+      );
+      if (members.length === 0) continue;
+      if (!selected || members.some((m) => m.visualAsset !== selected.assetHash)) {
+        mismatched.push(flat.shot.id);
+      }
+    }
+    if (mismatched.length > 0) {
+      return err({
+        kind: "conflict",
+        message:
+          `拒绝渲染：生成镜 ${mismatched.join(", ")} 无选中 take 或场景素材与选中 take 不一致；` +
+          `请经多候选生成+QA+take_select 挑片回填后渲染（ADR-024）`,
+      });
+    }
   }
   const references = collectReferencedAssets(state, scenes);
   if (!references.ok) return references;

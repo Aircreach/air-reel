@@ -41,8 +41,10 @@
   投影（`characters`：参考素材哈希/提示词模板/负面约束/可选音色
   voice+rate——音色不进角色指纹，改音色不失效画面生成）、生成组
   （`generation.groupId`：同组场景共享一次履约与关键帧审批，组内
-  规格必须一致、请求时长=组总时长，漫剧一镜头多句对白用）、关键帧审批
-  意见投影（`keyframes`）与放行判定、生成动作缓存键（角色意见只失效
+  规格必须一致、请求时长=组总时长，漫剧一镜头多句对白用）、关键帧
+  双锚审批意见投影（`keyframes[shot]={first,last}`，ADR-025）与
+  放行判定、结构化订单字段（cues/quality/anchors/预算/幂等键/
+  candidateIndex，ADR-026）、生成动作缓存键（角色意见只失效
   引用它的生成动作）。确定性分级 generative：结果冻结为内容寻址素材
   靠哈希引用，不承诺重跑一致。禁止：写死任何具体生成服务、墙钟
   （时刻由调用方注入）、把履约状态写进意见层冒充项目真相。
@@ -51,23 +53,31 @@
   改音色不失效画面）。注册表落盘在 platform/store，项目以意见
   `seriesBible{id,version,hash}` 钉版引用。禁止：圣经内嵌素材字节、
   版本偷换（同版异内容冲突）。
-- `script-ir`：剧本 IR（集→幕→场→镜→节拍，场=连续性单位、镜=
+- `script-ir`：剧本 IR（集→幕→场→镜→节拍 + 主时钟 clock +
+  verificationShotId/takesPerShot 声明，ADR-024，
+  场=连续性单位、镜=
   生成/审批最小单位）、ShotSpec（景别/机位/运镜枚举+参数/站位）、
   提示词方言编译纯函数、锚点图（首/尾/中间锚 + 连续性边，跨场景
   首尾帧 morph 误用解析期拒绝，接续/续集锚点来源判别联合）、
   圣经引用校验与失效/依赖范围。禁止：配方私有第二份结构真相、
   运镜自由文本。
-- `takes`：生成候选集（多履约聚合、选中进时间轴、换选失效沿
-  tail-head 链）与连续性 QA 记录（人工先行、视觉 reviewer 接口
-  预留、drift 触发重抽）。生产状态不进意见层。禁止：删废片不记账、
-  假装自动视觉判定。
+- `takes`：生成候选集（多履约聚合、交付自动记 take、首条不
+  自动选中、挑片门与带警告选 selection 记录、选中进时间轴、
+  换选失效沿 tail-head/match-action 链、验证镜放行判定）与
+  连续性 QA 记录（takeId 绑定、逐项 verdict 一致性、人工先行、
+  视觉 reviewer 接口预留、drift 触发重抽）。生产状态不进意见
+  层。禁止：删废片不记账、假装自动视觉判定、未挑片冒充成品。
 - `music-clock`：音乐节拍主时钟（bpm×拍数→tick 精确换算、帧对齐
-  校验、项目意见 musicClock/musicTrack 投影；ADR-019）。音乐轨是
+  校验、项目意见 musicClock/musicTrack 投影；ADR-019）与
+  beat map（乐句/重音/呼吸拍结构化声明 + cue 对齐校验，
+  ADR-027；平台只验对齐不做音频分析）。音乐轨是
   登记素材引用，出处/权利同管线。禁止：浮点秒定镜长、无轨静默渲染。
-- `quality`：视频生成质感检查表十项单一事实源（动作词表/表情
-  基调/全身构图/人物占比/运镜纪律/光线色温/服装发型锚点/手部/
-  背景/顶点切点，ADR-021）：ShotQuality 规格解析、标准负面词表、
-  QA 逐项判定口径。禁止：质感靠形容词自觉、负面词各镜手写漂移。
+- `quality`：视频生成质感检查表十五项单一事实源（静态十项 +
+  动态五项 action-density/beat-accent/upper-body/cloth-physics/
+  motion-apex-keyframe，ADR-021/023）与 ActionCue 动作节拍点：
+  ShotQuality（tempo 节奏语义）解析、cues 序列编译、标准负面词
+  表、QA 逐项判定与动态覆盖口径、景别警告带。禁止：质感靠
+  形容词自觉、负面词各镜手写漂移、负面词禁活力。
 - `ledger`：成本账本模型（预估/实际三维向量、偏差、区间估计、预算判定），
   纯函数零 IO；落盘在 platform/store。禁止：预设汇率折算三维向量。
 
@@ -106,10 +116,12 @@
   RecipePort 执行（platform 不认识配方包，组合根组装；新项目配方
   expectedRevision=0、幂等记录落盘后同键同脚本返回原报告，
   项目已存在且无幂等命中冲突拒绝不覆盖）；生成履约：
-  generation_request 发请求单（关键帧未批不放行视频生成、超预算显式
-  拒绝）、fulfillment_deliver 回填冻结素材+出处+账本（幂等交付不
-  重复记账）、fulfillment_reject/cancel、keyframe_propose 把已交付
-  关键帧做成提案待审批）。审批记录绑定提案哈希+审批人+时间。写工具一律带幂等键 +
+  generation_request 发结构化请求单（双锚关键帧未成对批不放行
+  visual、验证镜未过不放行整批、预算按 takesPerShot 预留超限
+  显式拒绝）、fulfillment_deliver 结构化回报回填冻结素材+出处+
+  账本并自动记 take（幂等交付不重复记账）、fulfillment_reject/
+  cancel、keyframe_propose 把已交付首尾双锚关键帧成对做成提案
+  待审批）。审批记录绑定提案哈希+审批人+时间。写工具一律带幂等键 +
   前置 revision；渲染经注入的 RenderPort 执行（平台不认识具体 Provider），
   任务登记可取消并带进度。render 可带 variant / providerId / proposalId
   （提案预览渲染：模拟折叠后渲染，不落日志）；项目意见层锁定的 runtime
@@ -165,7 +177,7 @@ rights 拒绝）→ tick 精确选段（帧网格对齐、越界拒绝）→ 每
 对齐分段或无字幕模式（诚实标注，不做 ASR）→ 标题代码镜头可选
 → QA；源素材单 blob 共享，改一段只失效该 variant 动作子图。
 聊天中介通道无
-驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动；关键帧默认不自批，返回 awaiting-approval 待外部审批后 resume（显式异名 approver 或 autoApprove 才代批）。
+驱动注入时返回 awaiting-fulfillment 待外部交付后 resume，不假装自动；关键帧默认不自批，返回 awaiting-approval 待外部审批后 resume（显式异名 approver 或 autoApprove 才代批）；验证镜 QA 未全过停 awaiting-verification、逐镜未挑片停 awaiting-selection，外部 QA+take_select 后 resume（ADR-024）。
 被 cli 与 studio 消费；TTS/渲染以端口注入（组合根组装），配方只组合
 公开能力（bus/engine 协商/账本），不加新原语、不认识具体 Provider 包。
 禁止：配方内藏第二份项目模型、绕过命令日志直接改状态。
@@ -181,7 +193,7 @@ source-available-restricted 显式声明，permissive-only 协商可过滤；
 焦点/空字幕不烧录，caps.license.class=copyleft
 如实声明本机 GPL 构建；探针/响度测量/拼接归一化等收尾工具函数
 同包导出，cli 不再内藏 ffmpeg 实现）。
-统一契约（唯一接入面，ADR-016）：caps（含权利状态 rights 与许可类别 license）、能力需求、成本向量
+统一契约（唯一接入面，ADR-016）：caps（含权利状态 rights、许可类别 license 与首尾帧能力 firstLastFrame，ADR-025）、能力需求、成本向量
 （货币/配额/墙钟）、确定性等级、履约方式（自动API/聊天中介/人工上传）、
 健康检查、错误分类映射、重试语义（Provider 内，分类错误标 retryable）、
 唯一执行口 `execute(判别联合请求)`（code-scene/narration/generation/

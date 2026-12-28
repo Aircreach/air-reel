@@ -65,7 +65,7 @@
 - **上身加 épaulement（肩头呼应）**：重心左移时右肩微沉、头向右轻倾，视线先落裙摆再抬向镜头；眼神调度排进节拍（低垂 2 拍—抬眼 1 拍—移开 1 拍），害羞感靠眼神节奏而不是一直低头。
 - **所有换挡用呼吸过渡**：放裙不松手即走，而是双手沿裙身缓缓下滑、裙摆在两拍内自然落下，手臂顺势打开成低位弧线（肘弯、掌心向下），把「放裙」本身做成一个动作。
 - **转身用脚尖 pivot + spotting（定点转头）**：提裙起旋、裙摆先行展开、头最后转过来找镜头，收尾给正面定格（或侧身回眸定格），情绪有落点。
-- **构图**：人物占画面高度约 85%（与平台 quality 规格 `subjectHeightPermille=850` 一致），全身入镜但不浪费留白，裙摆与脚步细节可见。
+- **构图**：人物占画面高度约 65%（ADR-023 修正：原 85% 太满、裙摆展开无留白；平台 quality 规格 `subjectHeightPermille=650`，舞蹈全身镜推荐 600–700‰），全身入镜且留白让裙摆展开，脚步细节可见。
 
 ## 5. 改进版动作链：10 镜 × 6 秒 match-action 分镜（已被 36 秒 6 镜 3 场景版取代，见 script.json）
 
@@ -98,6 +98,6 @@
 
 负面词（在现有 quality 检查表基础上针对本舞追加）：
 
-- `bouncing, hopping, hip sway, body wave, hand gestures, shrug, diagonal arm pose, straight stiff arms, gripping bunches of fabric, uneven skirt lift, flat-footed steps, locked knees, seductive gaze, look-back over shoulder, slow-motion lyricism, hair touching, text, watermark`
+- `hip sway, body wave, straight stiff arms, gripping bunches of fabric, uneven skirt lift, flat-footed steps, locked knees, seductive gaze, look-back over shoulder, slow-motion lyricism, hair touching, text, watermark`（ADR-023 瘦身：bouncing/hand gestures 等禁活力词已删，活力由 action cues 节拍表正面定义）
 
-注意：现有脚本（圣经 v3）里「轻盈弹跳宅舞 + 胸前手势舞」的动作词表与本研究结论冲突，脚本升版时应整体替换为本节词表，`quality.movement` 的 name/description 同步改；tone 已按 ADR-022 零兼容改名 `elegant-demure`（优雅含蓄），负面词含弹跳/手势舞。
+注意：脚本已按本研究升版（圣经 v5，ADR-022/023）：动作词表进每镜 action cues 节拍表（accent/flow/hold + body 参与），tone=`elegant-demure`（优雅含蓄），负面词只禁魅惑/扭胯/慢动作抒情等真雷区。

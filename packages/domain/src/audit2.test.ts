@@ -99,6 +99,7 @@ test("引用素材集：visual/narration/keyframe/角色参考全收集，未引
   const visual = hash("visual");
   const narration = hash("narration");
   const keyframe = hash("keyframe");
+  const lastKeyframe = hash("last-keyframe");
   const ref = hash("ref");
   const unusedRef = hash("unused");
   const state = foldLog(meta(), [layerCmd(0, {
@@ -109,7 +110,7 @@ test("引用素材集：visual/narration/keyframe/角色参考全收集，未引
     scenes: [{
       id: "s1", title: "一", subtitle: "字幕", narration: "旁白", durationTicks: 600000,
       visualAsset: visual, visualKind: "image", narrationAsset: narration,
-      keyframeAsset: keyframe,
+      keyframeAsset: keyframe, lastKeyframeAsset: lastKeyframe,
       generation: { prompt: "p", kind: "image", characterIds: ["hero"], keyframe: true },
     }],
   })]);
@@ -122,6 +123,7 @@ test("引用素材集：visual/narration/keyframe/角色参考全收集，未引
     refs.value.map((r) => `${r.role}:${r.hash}`).sort(),
     [
       `character-reference:${ref}`, `keyframe:${keyframe}`,
+      `last-keyframe:${lastKeyframe}`,
       `narration:${narration}`, `visual:${visual}`,
     ].sort(),
   );

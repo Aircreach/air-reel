@@ -1,5 +1,8 @@
-// music-clock：音乐节拍主时钟（docs/10.6，ADR-019）。无对白片的
-// 时长来源：BPM 网格定镜长，tick 整数精确换算。领域零 IO 纯函数。
+// music-clock：音乐节拍主时钟（docs/10.6，ADR-019）+ beat map
+// 音乐结构（docs/11.8，ADR-027）。无对白片的时长来源：BPM
+// 网格定镜长，tick 整数精确换算；beat map 是音乐分析的结构化
+// 声明（乐句/重音/呼吸拍），cue 对齐校验在此，平台不做音频
+// 分析本身。领域零 IO 纯函数。
 // 【炫技标注】主时钟判别联合消灭"塞假旁白凑时长"的非法状态；
 // 拍→tick 非整数/非帧对齐解析期拒绝，节拍对齐从自觉变可验。
 import {
@@ -11,8 +14,29 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import type { ProjectState } from "./command.js";
+import type { ActionCue } from "./quality.js";
 
 export const TICKS_PER_SECOND = 120000;
+
+/**
+ * 音乐结构 beat map（ADR-027）：音乐轨分析派生的乐句/重音/
+ * 呼吸停顿，全局时间轴拍坐标（0 起，offset 非 0 时分析方换算
+ * 后声明）。cue 对齐乐句与重音而非均匀网格：accent 入拍∈
+ * accentBeats、hold 入拍∈breathBeats、cue 整段落同一乐句
+ * （跨乐句显式声明 crossPhrase）。
+ */
+export interface BeatMapPhrase {
+  readonly startBeat: number;
+  readonly beats: number;
+  /** 重音拍（全局拍，乐句内升序不重复）。 */
+  readonly accentBeats: readonly number[];
+  /** 呼吸停顿拍（全局拍，乐句内升序不重复）。 */
+  readonly breathBeats: readonly number[];
+}
+export interface BeatMap {
+  readonly bpm: number;
+  readonly phrases: readonly BeatMapPhrase[];
+}
 
 export interface MusicClock {
   readonly kind: "music";
@@ -22,12 +46,16 @@ export interface MusicClock {
   readonly beatsPerShot: number;
   /** 音乐生成提示词（聊天履约/导入时的人读规格；不进时长判定）。 */
   readonly musicPrompt?: string;
+  /** 音乐结构（分析产物）；缺省回退均匀网格并标注（ADR-027）。 */
+  readonly beatMap?: BeatMap;
 }
 export type MasterClock = { readonly kind: "narration" } | MusicClock;
 
 export interface MusicTrack {
   readonly assetHash: AssetHash;
   readonly bpm: number;
+  /** 交付轨的音乐结构分析（可选）；声明时校验 bpm 与脚本 cues 对齐。 */
+  readonly beatMap?: BeatMap;
   /** 轨内对齐偏移 tick（从轨的此点开始贴时间轴 0）。 */
   readonly offsetTicks: number;
   /** 混音增益千分比 0..1000。 */
@@ -50,6 +78,108 @@ export function ticksPerBeat(bpm: number): Result<number> {
     );
   }
   return ok(numerator / bpm);
+}
+
+/** BeatMap 跨边界解析：乐句升序不重叠、重音/呼吸拍在乐句内
+ * 升序不重复、bpm 合法（与主时钟一致性由调用方校验）。 */
+export function parseBeatMap(raw: unknown, where = "beatMap"): Result<BeatMap> {
+  if (!isRecord(raw)) return bad(`${where} 必须是对象 {bpm, phrases[]}`);
+  const bpm = raw["bpm"];
+  if (typeof bpm !== "number" || !ticksPerBeat(bpm).ok) {
+    return bad(`${where}.bpm 不合法: ${String(bpm)}`);
+  }
+  if (!Array.isArray(raw["phrases"]) || raw["phrases"].length === 0) {
+    return bad(`${where}.phrases 必须是非空数组（乐句边界）`);
+  }
+  const phrases: BeatMapPhrase[] = [];
+  for (const [i, item] of raw["phrases"].entries()) {
+    const pWhere = `${where}.phrases[${i}]`;
+    if (!isRecord(item)) return bad(`${pWhere} 必须是对象`);
+    const startBeat = item["startBeat"];
+    const beats = item["beats"];
+    if (typeof startBeat !== "number" || !Number.isInteger(startBeat) || startBeat < 0) {
+      return bad(`${pWhere}.startBeat 必须是非负整数（全局拍）`);
+    }
+    if (typeof beats !== "number" || !Number.isInteger(beats) || beats < 1) {
+      return bad(`${pWhere}.beats 必须是正整数（乐句拍数）`);
+    }
+    const parseBeats = (value: unknown, field: string): Result<readonly number[]> => {
+      if (!Array.isArray(value) ||
+          !value.every((b) => typeof b === "number" && Number.isInteger(b))) {
+        return bad(`${pWhere}.${field} 必须是整数拍数组（全局拍）`);
+      }
+      const list = value as number[];
+      for (const [j, beat] of list.entries()) {
+        if (beat < startBeat || beat >= startBeat + beats) {
+          return bad(`${pWhere}.${field}[${j}]=${beat} 不在乐句 ${startBeat}–${startBeat + beats - 1} 内`);
+        }
+        if (j > 0 && beat <= (list[j - 1] as number)) {
+          return bad(`${pWhere}.${field} 必须升序不重复`);
+        }
+      }
+      return ok(list);
+    };
+    const accentBeats = parseBeats(item["accentBeats"], "accentBeats");
+    if (!accentBeats.ok) return accentBeats;
+    const breathBeats = parseBeats(item["breathBeats"], "breathBeats");
+    if (!breathBeats.ok) return breathBeats;
+    const prev = phrases[phrases.length - 1];
+    if (prev && startBeat < prev.startBeat + prev.beats) {
+      return bad(
+        `${pWhere}.startBeat=${startBeat} 与前乐句 ${prev.startBeat}–${prev.startBeat + prev.beats - 1} 重叠/乱序（乐句升序不重叠）`,
+      );
+    }
+    phrases.push({ startBeat, beats, accentBeats: accentBeats.value, breathBeats: breathBeats.value });
+  }
+  return ok({ bpm, phrases });
+}
+
+/**
+ * cue 与 beat map 对齐校验（ADR-027）：全局入拍 =
+ * 镜序×beatsPerShot + atBeat。accent 入拍须∈重音拍、hold
+ * 入拍须∈呼吸拍、cue 整段落同一乐句（跨乐句/落乐句外须
+ * crossPhrase 显式声明，声明了却未跨同样拒绝）。
+ */
+export function validateCuesAgainstBeatMap(
+  beatMap: BeatMap,
+  shotIndex: number,
+  beatsPerShot: number,
+  cues: readonly ActionCue[],
+  where: string,
+): Result<void> {
+  const accentSet = new Set(beatMap.phrases.flatMap((p) => p.accentBeats));
+  const breathSet = new Set(beatMap.phrases.flatMap((p) => p.breathBeats));
+  for (const cue of cues) {
+    const globalStart = shotIndex * beatsPerShot + cue.atBeat;
+    const globalEnd = globalStart + cue.beats;
+    if (cue.accent === "accent" && !accentSet.has(globalStart)) {
+      return bad(
+        `${where} accent cue「${cue.name}」全局入拍 ${globalStart} 不在 beatMap 重音拍 ` +
+        `[${[...accentSet].join(",")}]（动作重音对齐音乐重音，ADR-027）`,
+      );
+    }
+    if (cue.accent === "hold" && !breathSet.has(globalStart)) {
+      return bad(
+        `${where} hold cue「${cue.name}」全局入拍 ${globalStart} 不在 beatMap 呼吸停顿拍 ` +
+        `[${[...breathSet].join(",")}]（停顿落在音乐呼吸处，ADR-027）`,
+      );
+    }
+    const withinPhrase = beatMap.phrases.some(
+      (p) => globalStart >= p.startBeat && globalEnd <= p.startBeat + p.beats,
+    );
+    if (!withinPhrase && cue.crossPhrase !== true) {
+      return bad(
+        `${where} cue「${cue.name}」全局拍跨 ${globalStart}–${globalEnd - 1} 跨乐句边界/落乐句外，` +
+        `须显式声明 crossPhrase:true 或改 cue 对齐乐句（ADR-027）`,
+      );
+    }
+    if (withinPhrase && cue.crossPhrase === true) {
+      return bad(
+        `${where} cue「${cue.name}」声明 crossPhrase 但整段落在同一乐句内（声明须真实，删声明或改 cue）`,
+      );
+    }
+  }
+  return ok(undefined);
 }
 
 /** 每镜时长 tick：拍数×拍长，且须落在帧网格（渲染帧数整数）。 */
@@ -92,9 +222,19 @@ export function parseMasterClock(raw: unknown): Result<MasterClock> {
   if (musicPrompt !== undefined && (typeof musicPrompt !== "string" || musicPrompt === "")) {
     return bad("script.clock.musicPrompt 必须是非空字符串");
   }
+  let beatMap: BeatMap | undefined;
+  if (raw["beatMap"] !== undefined) {
+    const parsed = parseBeatMap(raw["beatMap"], "script.clock.beatMap");
+    if (!parsed.ok) return parsed;
+    if (parsed.value.bpm !== bpm) {
+      return bad(`script.clock.beatMap.bpm=${parsed.value.bpm} 与主时钟 bpm=${bpm} 不一致`);
+    }
+    beatMap = parsed.value;
+  }
   return ok({
     kind: "music", bpm, beatsPerShot,
     ...(musicPrompt !== undefined ? { musicPrompt } : {}),
+    ...(beatMap ? { beatMap } : {}),
   });
 }
 
@@ -129,5 +269,17 @@ export function projectMusicTrack(state: ProjectState): Result<MusicTrack | null
   ) {
     return bad("musicTrack.gainPermille 必须是 0..1000 整数");
   }
-  return ok({ assetHash: hash.value, bpm, offsetTicks, gainPermille });
+  let beatMap: BeatMap | undefined;
+  if (raw["beatMap"] !== undefined) {
+    const parsed = parseBeatMap(raw["beatMap"], "musicTrack.beatMap");
+    if (!parsed.ok) return parsed;
+    if (parsed.value.bpm !== bpm) {
+      return bad(`musicTrack.beatMap.bpm=${parsed.value.bpm} 与轨 bpm=${bpm} 不一致`);
+    }
+    beatMap = parsed.value;
+  }
+  return ok({
+    assetHash: hash.value, bpm, offsetTicks, gainPermille,
+    ...(beatMap ? { beatMap } : {}),
+  });
 }

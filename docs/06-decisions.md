@@ -305,3 +305,197 @@
   旧值解析期拒绝，不留别名。
 - 后果：东京闪景圣经升 v4、脚本改 6 镜提裙动作链；引用旧
   tone 的脚本/测试同步改名。
+
+## ADR-023 动作节拍表 + 动态质检（批次①）
+- 状态：已接受（Air 2026-12-28 批准 docs/11 全做；本 ADR 落
+  11.1 动作节拍表 + 11.2 动态质检，11.3–11.6 后续批次）
+- 背景：《东京闪景·夜》36 秒版生成像「提裙小心走路」不像舞蹈。
+  审计（docs/11.0）：Beat.action 自由文本无拍位/重音/停顿，
+  quality.movement 单动作摊满 10 拍只能匀速慢动作；quality
+  十项全静态查不出「像走路」；850‰ 人物太满；elegant-demure
+  负面词禁弹跳/手势舞后正面只剩走路；SPEED_ZH slow=缓慢
+  推波助澜。骨架（意见层/圣经/IR/锚点/音乐时钟/takes）不推翻。
+- 决策：零兼容改到底——
+  1. Beat.action 自由文本删除，升结构化 ActionCue{atBeat,
+     beats,name,accent:accent|flow|hold,body:(feet|skirt|arms|
+     shoulders|head|gaze)[],direction,description}（定义在
+     domain/quality 避免与 script-ir 循环依赖）。主时钟 clock
+     进 ScriptIr（缺省 narration）；music 时 cues 升序不重叠、
+     不超 beatsPerShot，舞蹈镜（music+generation）≥2 cue、
+     ≥1 accent、body 并集含 feet 外至少一项，解析期拒绝；
+     narration 放宽升序不重叠（atBeat 顺序位）。
+  2. quality.movement/MovementSpec/SPEED_ZH 删除并入 cues；
+     speed 改 tempo:crisp|flowing|held 节奏语义；
+     qualityPromptText(quality,cues) 编译 cues 序列+节奏词
+     （on the beat / accent and hold）+上身参与+衣摆物理，
+     删 slow=缓慢。
+  3. cutBeat 对齐 accent cue：match-action/occlusion-wipe 入点
+     cue（atBeat=0）须 accent；music 时 cutBeat.beat 须等于
+     镜序×beatsPerShot 入点全局拍序。
+  4. QUALITY_ITEMS 增动态五项 action-density/beat-accent/
+     upper-body/cloth-physics/motion-apex-keyframe（kind 派生
+     单一事实源）；continuity QA 生成镜须覆盖全部动态项、
+     缺项拒绝（查不到本镜按生成镜口径）；关键帧镜编译注入
+     动作顶点帧、负面禁静态摆拍。
+  5. 景别：舞蹈全身镜 subjectHeightPermille 推荐 600–700，
+     警告带 <500 或 >800 编译 warnings + QA 标注，不硬拒
+     （Air 定：警告不硬拒，特写镜合法）。
+  6. elegant-demure 负面词瘦身：删弹跳/跳跃/手势舞禁活力词，
+     保留魅惑/扭胯/慢动作抒情等真雷区；活力由 cues 正面定义。
+  7. 全仓调用方同步：四配方（生成配方场景增 actionCues 作者
+     面、music 生成场景经 IR 入口复验舞蹈镜校验；漫剧时钟
+     并入 script.clock）、examples 重写（东京闪景 36 秒 6 镜
+     3 场景 cues 带重音上身参与、650‰、圣经升 v5、evidence
+     重生成）、测试为新行为背书。批次②字段（verificationShotId
+     等）不预留。
+- 备选：提示词里手写节拍表文本（否决：不可校验、漂移无从
+  发现，正是本次失败模式）；景别警告带硬拒（否决：特写镜
+  合法，Air 定警告标注）；tempo 放 cue 级（否决：accent 已
+  表达单点节奏，tempo 是整镜语义）；clock 留在配方层校验
+  （否决：舞蹈镜判定需 clock+visual 同处解析期，IR 是单一
+  结构真相）。
+- 后果：旧脚本（action 文本/quality.movement）解析期明拒并
+  给出路；music 生成镜无 cues 不再能蒙混过关；QA 只查静态
+  项交差被拒。东京闪景按新模型重编待重跑验证（批次②流程）。
+- 复审：批次②验证镜/多候选落地后，用东京闪景重跑结果核对
+  cues 密度下限（≥2）与景别推荐带是否需收紧。
+
+## ADR-024 验证镜先行 + 多候选 takes 挑片流程（批次②）
+- 状态：已接受（Air 2026-12-28 批准 docs/11 全做；本 ADR
+  落 11.3）
+- 背景：takes 模型与工具在，但生成闭环单抽交付、首条自动
+  选中（recordTake `selectedTakeId ?? take.id`），无验证镜
+  先行与挑片门；社区成品率约 1/4（docs/10.2），单抽必垮，
+  整批齐发则整批陪葬。
+- 决策：零兼容——
+  1. ScriptIr 增 verificationShotId（music/舞蹈必填、其余
+     可选，须存在且为 generation 镜）与 takesPerShot
+     （默认 3，1–10）；生成/漫剧脚本顶层同名字段进 IR，
+     项目意见 scriptIr+generationPlan 落盘供 resume/渲染门。
+  2. 闭环顺序：整批关键帧成对审批 → 只发验证镜 visual
+     多候选 → QA 动态项全过+挑片才放行其余镜（service
+     冲突拒绝非验证镜 visual，配方 awaiting-verification）
+     → 逐镜多候选 QA+挑片（awaiting-selection）→ 回填渲染。
+  3. visual 单 candidateIndex 区分候选；交付自动
+     recordTake（成本已在交付账本不重复记）；首条自动选中
+     删除，selectedTakeId 初始 null，未挑片渲染硬门拒绝。
+  4. take_select 前须有该 take 的 QA 记录（takeId 绑定、
+     动态项覆盖）；动态项未全 pass 允许带警告选，reviewer+
+     理由落 TakeSet.selection{warning}，不假装合格。
+  5. 预算门按计划量预留（visual=takesPerShot、关键帧=双
+     单），超预算发单前报计划量拒绝，不静默降候选数。
+- 备选：验证镜只写 skill SOP（否决：流程没人管正是翻车
+  原因，须状态机执法）；takesPerShot 只对 music 强制多候选
+  （否决：单抽问题与题材无关，默认 3 全生成镜适用，脚本可
+  声明 1 显式单抽）；全 fail 禁选（否决：配额现实下带警告
+  选+留痕优于卡死，Air 可见警告）。
+- 后果：生成配方不再单抽直达 completed，须外部 QA+挑片
+  后 resume；旧项目/旧 takeSet 形作废重建。东京闪景脚本补
+  verificationShotId=shot2、takesPerShot=3。
+- 复审：东京闪景验证镜重跑后核对默认 3 候选与配额节奏。
+
+## ADR-025 首尾双锚帧生成（批次③）
+- 状态：已接受（Air 2026-12-28 批准 docs/11 全做；本 ADR
+  落 11.4）
+- 背景：锚点图有首/尾锚与姿态对，生成侧只有单张关键帧；
+  静态摆拍关键帧使模型从静帧出发倾向慢动作；通道首尾帧
+  能力无声明，降级无从明示。
+- 决策：零兼容——
+  1. 关键帧每镜双单（anchorRole=first-frame|last-frame）：
+     首=entryPose/首 cue 顶点、尾=exitPose/末 cue 顶点，
+     提示词带动势+运动模糊感，负面禁静态摆拍词；成对提案
+     审批（keyframe_propose 双单 id），意见
+     keyframes[shot]={first,last}，场景 keyframeAsset/
+     lastKeyframeAsset 双锚，单张旧形删除。
+  2. visual 订单 anchors{first,last} +
+     referenceAssets[{hash,role}] 角色哈希；provider caps
+     必填 firstLastFrame:boolean（类型+注册表运行时校验，
+     全部 provider 显式声明，渲染/TTS 为 false）。
+  3. 不支持首尾帧降级首帧参考+尾姿态提示词，订单
+     anchorMode=first-only-degraded+degradationNote 明示；
+     聊天中介能力未声明两锚下发、回报须声明
+     firstLastFrameUsed。同镜首尾非转场，跨场景 morph
+     拒绝口径不变。
+- 备选：caps 缺省 false（否决：缺省掩盖决策，docs/03 禁
+  默认；必填显式声明）；不支持直接拒单（否决：降级可用且
+  明示优于整批卡死）；尾锚只进提示词不发单（否决：尾姿态
+  须图锚定才可审批核对）。
+- 后果：关键帧成本翻倍进预算预留；全部 provider/测试
+  caps 补字段；旧 keyframes 意见形作废。
+- 复审：首个真实首尾帧通道接入时核对 anchorMode 语义。
+
+## ADR-026 适配层结构化订单/回报/QA 协议（批次④）
+- 状态：已接受（Air 2026-12-28 批准 docs/11 全做；本 ADR
+  落 11.5）
+- 背景：工具面已结构化，但订单内容只有提示词文本，履约方
+  凭记忆复述 cues/锚/quality，漂移无从校验；回报实际用词
+  与生成参数无结构化口径（params 工具面未暴露）。
+- 决策：只结构化骨架——订单下发 cues 节拍表/quality 规格/
+  首尾锚哈希/预算快照/幂等键/baseRevision/candidateIndex/
+  anchorRole/verification/anchorMode；回报结构化
+  actualPrompt（进 provenance，订单哈希留痕）/成本向量/
+  params 生成参数/firstLastFrameUsed；QA 逐项 verdict
+  一致性校验补齐（总判定与逐项矛盾拒绝、takeId 绑定）。
+  自由文本只留提示词润色与 note。协议是平台工具面一部分，
+  任何消费者同面，平台不出现适配层专属工具/自然语言解析。
+- 备选：全结构化含提示词模板枚举（否决：模型方言/审美
+  不可枚举，适配层变厚）；维持自由文本订单（否决：漂移
+  不可校验，正是本次失败模式）。
+- 后果：GenerationRequest/Delivery 落盘形零兼容变更，旧
+  履约单作废；fulfillment_deliver 工具增 actualPrompt/
+  params/note/firstLastFrameUsed 字段。
+- 复审：专用 skill（11.6）落地时核对协议版本绑定口径。
+
+## ADR-027 音乐先行 beat map（批次②补充）
+- 状态：已接受（Air 2026-12-28 补充：节拍表从音乐轨分析
+  派生，cue 对齐乐句与重音而非均匀网格）
+- 背景：批次① cues 绑均匀节拍网格，舞蹈点与音乐乐句/重音/
+  呼吸无关，编舞贴合音乐靠自觉；东京闪景每镜 4–5 cue 塞满
+  无呼吸。
+- 决策：BeatMap{bpm,phrases[{startBeat,beats,accentBeats,
+  breathBeats}]} 进 clock 与 musicTrack（全局时间轴拍坐标，
+  bpm 与主时钟一致、乐句升序不重叠、重音/呼吸拍在乐句内）。
+  解析期校验：accent cue 入拍∈重音拍、hold cue 入拍∈呼吸
+  拍、cue 整段落同一乐句（跨乐句须 cue.crossPhrase 显式
+  声明且声明须真实）。无 beatMap 回退均匀网格并标注
+  （script_validate beatMap 状态 + 订单 beatMap:null）。
+  music_track_put 带 beatMap 时校验与脚本 cues 对齐。
+  东京闪景 cues 重编：3×20 拍乐句、每镜 accent+hold 两个
+  动作点、tempo 呼吸感。
+- 备选：beatMap 只挂音乐轨（否决：脚本解析期无轨可验，
+  编舞先行需要脚本侧声明）；跨乐句硬拒无声明口（否决：
+  长动作跨句合法，显式声明保留表达力）；平台做 onset
+  分析（否决：分析是适配层/外部工具职责，平台只验对齐）。
+- 后果：ActionCue 增 crossPhrase 可选字段；旧 music 脚本
+  无 beatMap 仍可解析但被标注回退；东京闪景 evidence 重生。
+- 复审：真实音乐轨分析接入时核对乐句/呼吸拍标注口径。
+
+## ADR-028 产品级专用 skill（批次⑤）
+- 状态：已接受（Air 2026-12-28 批准 docs/11 全做；本 ADR
+  落 11.6，skill 存 custom-skills 为拍板项③结论）
+- 背景：docs/08 预留 skill（SOP）为适配层组成第一项但一直
+  没写；东京闪景翻车一半是流程没人管（没验证镜、整批
+  齐发、单抽交付、QA 只查静态）。批次①–④机制已落地，
+  手册最后写，避免写空气。
+- 决策：专用 skill `airreel-production` v1.0.0 存适配层侧
+  `~/workspace/custom-skills/airreel-production/`（SKILL.md +
+  skill.yaml），不进平台仓；版本头绑定平台 v0.1.0 与
+  ADR-023–028，开工核对版本/实际工具面，漂移先报错。
+  内容：调研先行（参考片逐帧拆动作/权利边界）→音乐先行
+  （beatMap 乐句重音呼吸、每镜 2 动作点 accent 后 hold、
+  tempo held）→脚本（动作链先于时长/verificationShotId/
+  takesPerShot/景别 650‰）→双锚关键帧顶点帧审批→验证镜
+  先行（动态 QA 全过才整批）→多候选分批（配额节奏/抽帧
+  联系表/不合格不交付）→挑片（QA 齐全才 select）→音乐
+  渲染成片自检→翻车复盘回写（版本绑定/词表/检查项更新
+  流程）；含提示词词表、结构化订单/回报/QA 协议用法与
+  东京闪景复盘（优雅≠慢/纯文字编舞最弱/单抽必垮）。
+- 备选：skill 进平台仓 adapter 目录（否决：SOP 是适配层
+  知识，进仓污染薄判据且平台测试会被 SOP 绑架）；不写
+  skill 靠聊天自觉（否决：正是本次失败模式）。
+- 后果：平台代码零改动、测试不受 skill 影响（薄判据）；
+  东京闪景 store 按新模型重建项目层、圣经 v5 登记、音乐
+  轨带 beatMap 交付、验证镜 shot2 双锚关键帧单挂起待
+  履约/审批（不代批）。
+- 复审：首部按新 SOP 跑完的片子收尾时核对词表与检查项，
+  复盘回写 skill 并升版。

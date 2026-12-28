@@ -69,7 +69,10 @@ export interface Scene {
   readonly narrationStale?: boolean;
   /** 生成镜头规格（与 visualAsset 成品分开：规格是意图，素材是冻结结果）。 */
   readonly generation?: SceneGeneration;
+  /** 首帧锚素材（双锚关键帧审批应用后，ADR-025）。 */
   readonly keyframeAsset?: AssetHash;
+  /** 尾帧锚素材（与 keyframeAsset 成对）。 */
+  readonly lastKeyframeAsset?: AssetHash;
   readonly speaker?: SceneSpeaker;
   readonly sourceClip?: SceneSourceClip;
 }
@@ -196,6 +199,19 @@ export function projectScenes(
       const hash = parseAssetHash(keyframeAsset);
       if (!hash.ok) return hash;
       withAssets.keyframeAsset = hash.value;
+    }
+    const lastKeyframeAsset = r["lastKeyframeAsset"];
+    if (lastKeyframeAsset !== undefined) {
+      const hash = parseAssetHash(lastKeyframeAsset);
+      if (!hash.ok) return hash;
+      withAssets.lastKeyframeAsset = hash.value;
+    }
+    if ((withAssets.keyframeAsset === undefined) !==
+        (withAssets.lastKeyframeAsset === undefined)) {
+      return err({
+        kind: "validation",
+        message: `scenes[${i}] keyframeAsset/lastKeyframeAsset 首尾双锚必须成对出现（ADR-025）`,
+      });
     }
     const generation = r["generation"];
     if (generation !== undefined) {
@@ -547,6 +563,7 @@ export const sceneToOpinionJson = (scene: Scene): JsonValue => ({
     ? { generation: { ...scene.generation, characterIds: [...scene.generation.characterIds] } }
     : {}),
   ...(scene.keyframeAsset ? { keyframeAsset: scene.keyframeAsset } : {}),
+  ...(scene.lastKeyframeAsset ? { lastKeyframeAsset: scene.lastKeyframeAsset } : {}),
   ...(scene.speaker ? { speaker: { ...scene.speaker } } : {}),
   ...(scene.sourceClip ? { sourceClip: { ...scene.sourceClip } } : {}),
 });
@@ -605,7 +622,7 @@ function applyIntent(scenes: readonly Scene[], intent: EditIntent): Result<reado
       const cut = Math.min(subtitleChars.length,
         Math.round(subtitleChars.length * intent.atTick / scene.durationTicks));
       const { narrationAsset: _a, visualAsset: _v, visualKind: _k, narrationWords: _w, ...base } = scene;
-      const { generation: _g, keyframeAsset: _kf, ...secondBase } = base;
+      const { generation: _g, keyframeAsset: _kf, lastKeyframeAsset: _lkf, ...secondBase } = base;
       const first: Scene = {
         ...base,
         subtitle: subtitleChars.slice(0, cut).join("") || scene.subtitle,

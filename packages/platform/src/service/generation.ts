@@ -1,8 +1,10 @@
 // service/generation：生成履约面——sweepFulfillments/fulfillments/
 // requestGeneration/deliverFulfillment/rejectFulfillment/cancelFulfillment/
-// transitionFulfillment/keyframePropose（ADR-015）。请求单挂起、交付回填
-// 冻结素材+出处+账本、关键帧门与预算门；关键帧提案经构造注入的
-// propose 走 proposals（审批/应用同一通道）。
+// transitionFulfillment/keyframePropose（ADR-015/024/025/026）。
+// 结构化订单下发（cues/quality/首尾锚/预算/幂等键）、验证镜门、
+// 双锚关键帧门、按计划量预算门；交付结构化回报回填冻结素材+
+// 出处+账本并自动记 take；关键帧双锚提案经构造注入的 propose
+// 走 proposals（审批/应用同一通道）。
 // 禁止：写死任何具体生成服务（协商经 engine，注册表组合根注入）；
 // 禁止 import 兄弟模块（只经 shared 与构造注入）；幂等交付不重复记账、
 // 预算门零副作用等语义不许在别处复制第二份。
@@ -24,7 +26,9 @@ import {
   cancelRecord,
   checkKeyframeGate,
   composeGenerationPrompt,
+  emptyTakeSet,
   expireRecord,
+  findFlatShot,
   fulfillRecord,
   generationGroupDurationTicks,
   generationPromptHash,
@@ -32,20 +36,30 @@ import {
   judgeBudget,
   projectBudget,
   projectCharacters,
+  projectGenerationPlan,
   projectKeyframes,
+  projectMusicClock,
   projectScenes,
+  projectScriptIrOpinion,
   projectVariant,
+  recordTake,
   rejectRecord,
   sceneToOpinionJson,
+  shotActionCues,
   summarizeLedger,
+  verificationPassed,
+  type AnchorMode,
   type AssetRights,
   type CostVector,
   type FulfillmentRecord,
   type GenerationDelivery,
   type GenerationRequest,
   type GenerationStage,
+  type KeyframeAnchorRole,
   type Layer,
   type Proposal,
+  type RoleReferenceAsset,
+  type Take,
 } from "@aircreach/air-reel-domain";
 import {
   cheapestPolicy,
@@ -105,15 +119,23 @@ export class GenerationModule {
   }
 
   /**
-   * 发生成请求单：协商选 Provider（权利/许可/履约方式硬过滤、健康降级
-   * 留痕）、关键帧门、预算门（账本实际+待履约预估+本单预估超预算显式
-   * 拒绝）。同场景同阶段同提示词已有待履约单则返回既有单，不重复花钱。
+   * 发生成结构化请求单（ADR-024/025/026）：协商选 Provider（权利/
+   * 许可/履约方式硬过滤、健康降级留痕）、双锚关键帧门、验证镜门
+   * （非验证镜 visual 在验证镜 QA 动态项全过+挑片前冲突拒绝）、
+   * 预算门按计划量预留（visual=takesPerShot 候选、keyframe=双单，
+   * 超预算发单前报计划量拒绝）。同镜同阶段同候选位/锚角色同提示词
+   * 已有待履约单则返回既有单，不重复花钱。订单结构化携带 cues/
+   * quality/首尾锚哈希/预算快照/幂等键/revision。
    */
   async requestGeneration(
     id: ProjectId,
     input: {
       readonly sceneId: string;
       readonly stage: GenerationStage;
+      /** visual 候选位（0 起，< takesPerShot）；省略=0。 */
+      readonly candidateIndex?: number;
+      /** keyframe 双单锚角色（stage=keyframe 必填，visual 禁止）。 */
+      readonly anchorRole?: KeyframeAnchorRole;
       readonly providerId?: string;
       readonly variant?: string | null;
       readonly ttlMs?: number;
@@ -124,18 +146,39 @@ export class GenerationModule {
     idempotencyKey: string,
     expectedRevision: number,
   ): Promise<Result<JsonValue>> {
-    // ttl 校验在幂等哈希前：非整数进规范编码会抛错而非校验错误。
+    // 输入校验在幂等哈希前：非整数进规范编码会抛错而非校验错误。
     if (input.ttlMs !== undefined && (!Number.isInteger(input.ttlMs) || input.ttlMs <= 0)) {
       return err({
         kind: "validation",
         message: `ttlMs 必须是正整数毫秒: ${String(input.ttlMs)}`,
       });
     }
+    if (input.stage === "keyframe" && input.anchorRole === undefined) {
+      return err({
+        kind: "validation",
+        message: "stage=keyframe 必须带 anchorRole=first-frame|last-frame（每镜首尾双单，ADR-025）",
+      });
+    }
+    if (input.stage === "visual" && input.anchorRole !== undefined) {
+      return err({ kind: "validation", message: "stage=visual 不得带 anchorRole（锚角色只属关键帧双单）" });
+    }
+    const candidateIndex = input.stage === "visual" ? (input.candidateIndex ?? 0) : null;
+    if (candidateIndex !== null &&
+        (!Number.isInteger(candidateIndex) || candidateIndex < 0)) {
+      return err({
+        kind: "validation",
+        message: `candidateIndex 必须是非负整数候选位: ${String(input.candidateIndex)}`,
+      });
+    }
+    if (input.stage === "keyframe" && input.candidateIndex !== undefined) {
+      return err({ kind: "validation", message: "stage=keyframe 不得带 candidateIndex（候选位只属 visual 多候选）" });
+    }
     return this.ctx.idempotent(
       id,
       idempotencyKey,
       {
         tool: "generation_request", sceneId: input.sceneId, stage: input.stage,
+        candidateIndex, anchorRole: input.anchorRole ?? null,
         providerId: input.providerId ?? null, variant: input.variant ?? null,
         ttlMs: input.ttlMs ?? null,
         rightsRequirement: input.rightsRequirement ?? null,
@@ -161,15 +204,58 @@ export class GenerationModule {
             message: `场景 ${scene.id} 未声明 keyframe=true，不需要关键帧请求`,
           });
         }
+        const shotId = scene.generation.groupId ?? scene.id;
+        const plan = projectGenerationPlan(state.value);
+        if (!plan.ok) return plan;
+        if (candidateIndex !== null && candidateIndex >= plan.value.takesPerShot) {
+          return err({
+            kind: "validation",
+            message:
+              `candidateIndex ${candidateIndex} 超 takesPerShot=${plan.value.takesPerShot} ` +
+              `（镜头 ${shotId} 计划候选数；改脚本声明 takesPerShot 再发）`,
+          });
+        }
+        const script = projectScriptIrOpinion(state.value);
+        if (!script.ok) return script;
+        const musicClock = projectMusicClock(state.value);
+        if (!musicClock.ok) return musicClock;
+        const beatMap = musicClock.value?.beatMap ??
+          (script.value?.clock.kind === "music" ? script.value.clock.beatMap ?? null : null);
+        const flat = findFlatShot(script.value, shotId);
+        const cues = flat ? shotActionCues(flat.shot) : [];
+        const quality = flat?.shot.quality ?? null;
+        const verificationShotId = plan.value.verificationShotId;
+        const isVerification = input.stage === "visual" &&
+          verificationShotId !== undefined && shotId === verificationShotId;
+        // 验证镜门（ADR-024）：整批关键帧批准后先只发验证镜 visual，
+        // 其选中 take QA 动态项全过才放行其余镜。
+        if (input.stage === "visual" && verificationShotId !== undefined && !isVerification) {
+          const sets = await this.ctx.store.readTakeSets(id);
+          if (!sets.ok) return sets;
+          const checks = await this.ctx.store.readContinuityChecks(id);
+          if (!checks.ok) return checks;
+          const verificationSet = sets.value.find((s) => s.shotId === verificationShotId) ?? null;
+          if (!verificationPassed(verificationSet, checks.value)) {
+            return err({
+              kind: "conflict",
+              message:
+                `awaiting-verification：验证镜 ${verificationShotId} 未通过（须先发其 visual ` +
+                `${plan.value.takesPerShot} 候选、continuity_record 带 takeId 判定动态五项、take_select 挑片，` +
+                `选中 take QA 总判定 pass 且动态项全 pass），镜头 ${shotId} visual 不放行，不整批陪葬`,
+            });
+          }
+        }
         const characters = projectCharacters(state.value);
         if (!characters.ok) return characters;
         const composed = composeGenerationPrompt(scene, characters.value);
         if (!composed.ok) return composed;
-        let keyframeAsset: GenerationRequest["keyframeAsset"];
+        let anchors: GenerationRequest["anchors"] = null;
         if (input.stage === "visual") {
           const gate = checkKeyframeGate(state.value, scene, composed.value);
           if (!gate.ok) return gate;
-          keyframeAsset = gate.value?.assetHash;
+          if (gate.value) {
+            anchors = { first: gate.value.first.assetHash, last: gate.value.last.assetHash };
+          }
         }
         const spec = projectVariant(state.value, input.variant ?? null);
         if (!spec.ok) return spec;
@@ -186,6 +272,7 @@ export class GenerationModule {
         let providerId: string;
         let fulfillment: GenerationRequest["fulfillment"];
         let estimate: CostVector;
+        let firstLastFrameCap: boolean | null = null;
         const attempts: { providerId: string; outcome: string; detail: string }[] = [];
         if (providers.length === 0) {
           // 空注册表无 caps 可验：权利/许可/履约硬要求下拒绝，不静默挂起
@@ -274,6 +361,7 @@ export class GenerationModule {
           }
           providerId = chosen.id;
           fulfillment = chosen.fulfillment;
+          firstLastFrameCap = chosen.caps.firstLastFrame;
           const estimateResult = estimateCostSafe(chosen, {
             sceneId: scene.id, stage: input.stage, mediaKind,
             width: spec.value.canvas.width, height: spec.value.canvas.height,
@@ -287,13 +375,65 @@ export class GenerationModule {
           }
         }
         const promptHash = generationPromptHash(composed.value);
+        // 订单提示词：关键帧双单按锚角色细化顶点姿态+动势（禁静态
+        // 摆拍，ADR-025）；visual 降级时尾姿态进提示词（见下）。
+        let prompt = composed.value.prompt;
+        let negativePrompt = composed.value.negativePrompt;
+        if (input.stage === "keyframe") {
+          const first = input.anchorRole === "first-frame";
+          const pose = first ? flat?.shot.entryPose : flat?.shot.exitPose;
+          const cue = first ? cues[0] : cues[cues.length - 1];
+          const apex = pose
+            ? `${first ? "入姿态" : "出姿态"}「${pose.poseId}」：${pose.description}`
+            : cue
+              ? `${first ? "首" : "末"} cue「${cue.name}」顶点：${cue.description}`
+              : first
+                ? "动作起势顶点"
+                : "动作收势顶点";
+          prompt =
+            `${prompt}。本单为${first ? "首帧锚（first-frame）" : "尾帧锚（last-frame）"}关键帧：` +
+            `取${apex}的动作顶点帧（motion apex），裙摆发丝带明显动势与轻微运动模糊感，不是静态摆拍` +
+            (flat?.shot.continuity === "match-action" || flat?.shot.continuity === "occlusion-wipe"
+              ? "；与相邻镜同 poseId 姿态成对（场景不同、姿态一致）"
+              : "");
+          negativePrompt = [...new Set([
+            ...negativePrompt.split("，").filter((t) => t !== ""),
+            "静态摆拍", "standing still", "posing",
+          ])].join("，");
+        }
+        // 锚模式（ADR-025）：双锚齐全时按通道 caps 决定插值/降级；
+        // 聊天中介能力未声明两锚下发并要求回报 firstLastFrameUsed。
+        let anchorMode: AnchorMode = "none";
+        let degradationNote: string | null = null;
+        if (anchors) {
+          if (firstLastFrameCap === false) {
+            anchorMode = "first-only-degraded";
+            degradationNote =
+              `通道 ${providerId} caps.firstLastFrame=false，不支持首尾帧插值：` +
+              `降级为首帧锚参考 + 尾姿态提示词，尾锚哈希 ${anchors.last} 仅留痕不假装插值`;
+            const exitPose = flat?.shot.exitPose;
+            const lastCue = cues[cues.length - 1];
+            prompt =
+              `${prompt}。尾帧目标姿态（通道不支持尾帧锚，以提示词描述）：` +
+              (exitPose ? exitPose.description : lastCue ? `末 cue「${lastCue.name}」顶点：${lastCue.description}` : "动作收势顶点");
+          } else {
+            anchorMode = "first-last";
+            if (firstLastFrameCap === null) {
+              degradationNote =
+                `聊天中介通道 ${providerId} 首尾帧能力未声明：首尾双锚已下发，` +
+                `回报必须声明 firstLastFrameUsed 实际是否使用尾锚`;
+            }
+          }
+        }
         const swept = await this.sweepFulfillments(id);
         if (!swept.ok) return swept;
         const records = swept.value;
         const existing = records.find(
           (r) => r.status === "requested" && r.request.sceneId === scene.id &&
             r.request.stage === input.stage && r.request.promptHash === promptHash &&
-            r.request.providerId === providerId,
+            r.request.providerId === providerId &&
+            r.request.candidateIndex === candidateIndex &&
+            r.request.anchorRole === (input.anchorRole ?? null),
         );
         if (existing) {
           return ok({
@@ -303,9 +443,14 @@ export class GenerationModule {
             attempts,
           });
         }
-        // 预算门：账本实际 + 待履约预估 + 本单预估，任一维超预算显式拒绝。
+        // 预算门按计划量预留（ADR-024）：账本实际 + 待履约预估 +
+        // 本镜剩余计划量×本单预估（visual=takesPerShot 候选、
+        // keyframe=首尾双单），任一维超预算发单前显式拒绝并报
+        // 计划量，不静默降候选数。已发同镜同阶段同提示词的
+        // requested/fulfilled 单计入已计划量，不重复预留。
         const budget = projectBudget(state.value);
         if (!budget.ok) return budget;
+        const plannedCount = input.stage === "visual" ? plan.value.takesPerShot : 2;
         if (budget.value) {
           const ledger = await this.ctx.store.readLedger(id);
           if (!ledger.ok) return ledger;
@@ -313,39 +458,66 @@ export class GenerationModule {
           for (const r of records) {
             if (r.status === "requested") committed = addCost(committed, r.request.estimate);
           }
-          const projected = addCost(committed, estimate);
+          const issued = records.filter(
+            (r) => (r.status === "requested" || r.status === "fulfilled") &&
+              r.request.shotId === shotId && r.request.stage === input.stage &&
+              r.request.promptHash === promptHash,
+          ).length;
+          const remaining = Math.max(1, plannedCount - issued);
+          const projected = addCost(committed, {
+            currencyMinor: estimate.currencyMinor * remaining,
+            quotaUnits: estimate.quotaUnits * remaining,
+            wallClockMs: estimate.wallClockMs * remaining,
+          });
           const verdict = judgeBudget(budget.value, projected);
           if (verdict.overBudget) {
             return err({
               kind: "capability",
               message:
-                `超预算拒绝发单：维度 ${verdict.exceededDimensions.join(",")} ` +
+                `超预算拒绝发单：镜头 ${shotId} ${input.stage} 计划量 ${plannedCount}` +
+                `（${input.stage === "visual" ? `takesPerShot=${plan.value.takesPerShot} 候选` : "首尾双单"}，` +
+                `已发 ${issued}、本次预留 ${remaining} 单）维度 ${verdict.exceededDimensions.join(",")} ` +
                 `预计累计 ${JSON.stringify(projected)} > 预算 ${JSON.stringify(budget.value)}；` +
-                `请提高预算意见或减少生成请求`,
+                `请提高预算意见、降低 takesPerShot 声明或减少生成请求，不静默降候选数`,
             });
+          }
+        }
+        const referenceAssets: RoleReferenceAsset[] = composed.value.referenceAssets.map(
+          (hash) => ({ hash, role: "reference" as const }),
+        );
+        if (anchors) {
+          referenceAssets.push({ hash: anchors.first, role: "first-frame" });
+          if (anchorMode === "first-last") {
+            referenceAssets.push({ hash: anchors.last, role: "last-frame" });
           }
         }
         const now = this.ctx.now();
         const ticket: GenerationRequest = {
           id: `gen-${hashJson({ project: id, key: idempotencyKey }).slice(0, 16)}`,
           sceneId: scene.id,
+          shotId,
           stage: input.stage,
+          candidateIndex,
+          anchorRole: input.anchorRole ?? null,
+          verification: isVerification,
           mediaKind,
-          prompt: composed.value.prompt,
-          negativePrompt: composed.value.negativePrompt,
+          prompt,
+          negativePrompt,
           promptHash,
+          cues,
+          quality,
+          beatMap,
+          budget: budget.value ? { ...budget.value } : null,
+          idempotencyKey,
           durationTicks: requestDurationTicks,
           width: spec.value.canvas.width,
           height: spec.value.canvas.height,
-          referenceAssets: [
-            ...composed.value.referenceAssets,
-            ...(keyframeAsset && !composed.value.referenceAssets.includes(keyframeAsset)
-              ? [keyframeAsset]
-              : []),
-          ],
+          referenceAssets,
           characterIds: [...scene.generation.characterIds],
           characterFingerprint: composed.value.characterFingerprint,
-          ...(keyframeAsset ? { keyframeAsset } : {}),
+          anchors,
+          anchorMode,
+          degradationNote,
           seed: state.value.meta.seed,
           providerId,
           fulfillment,
@@ -368,8 +540,11 @@ export class GenerationModule {
   }
 
   /**
-   * 交付回填：结果冻结为内容寻址素材 + 出处（提示词/参数/成本）+ 账本。
-   * 幂等交付（同键同素材）返回原记录，不重复登记素材、不重复记账。
+   * 交付结构化回报回填（ADR-026）：实际提示词/成本向量/生成参数/
+   * firstLastFrameUsed 结构化，note 自由文本；结果冻结为内容
+   * 寻址素材 + 出处 + 账本，visual 交付自动记 take（ADR-024，
+   * 成本已在交付账本不重复记）。幂等交付（同键同素材）返回原
+   * 记录，不重复登记素材、不重复记账、不重复记 take。
    */
   async deliverFulfillment(
     id: ProjectId,
@@ -384,7 +559,14 @@ export class GenerationModule {
       readonly deliveredBy: string;
       /** 实际成本逐维可选：缺省维回填请求单预估（不写 0 冒充实测）。 */
       readonly cost?: Partial<CostVector>;
+      /** 生成参数（结构化回报；系统字段不许覆盖）。 */
       readonly params?: Readonly<Record<string, string>>;
+      /** 实际使用提示词（润色后用词）；省略=订单提示词未润色。 */
+      readonly actualPrompt?: string;
+      /** 是否实际使用尾帧锚；聊天中介双锚单必填如实声明。 */
+      readonly firstLastFrameUsed?: boolean;
+      /** 自由文本创作说明/自检叙述。 */
+      readonly note?: string;
     },
     idempotencyKey: string,
     expectedRevision: number,
@@ -402,6 +584,17 @@ export class GenerationModule {
       if (typeof input.deliveredBy !== "string" || input.deliveredBy.trim() === "") {
         return err({ kind: "validation", message: "deliveredBy 必须是非空白交付者标识" });
       }
+      if (input.actualPrompt !== undefined &&
+          (typeof input.actualPrompt !== "string" || input.actualPrompt.trim() === "")) {
+        return err({ kind: "validation", message: "actualPrompt 必须是非空白实际使用提示词" });
+      }
+      if (input.firstLastFrameUsed !== undefined &&
+          typeof input.firstLastFrameUsed !== "boolean") {
+        return err({ kind: "validation", message: "firstLastFrameUsed 必须是布尔" });
+      }
+      if (input.note !== undefined && typeof input.note !== "string") {
+        return err({ kind: "validation", message: "note 必须是字符串" });
+      }
       if (input.bytesBase64 !== undefined && input.assetHash !== undefined) {
         return err({
           kind: "validation",
@@ -414,7 +607,9 @@ export class GenerationModule {
         "source", "license", "rights", "cost", "generator", "prompt", "seed",
         "requestId", "sceneId", "stage", "mediaKind", "promptHash",
         "negativePrompt", "characterIds", "fulfillment", "deliveredBy",
-        "assetHash", "mediaType", "byteLength",
+        "assetHash", "mediaType", "byteLength", "actualPrompt",
+        "firstLastFrameUsed", "shotId", "candidateIndex", "anchorRole",
+        "verification", "anchorMode",
       ]);
       for (const [key, value] of Object.entries(input.params ?? {})) {
         if (reservedParams.has(key)) {
@@ -448,6 +643,9 @@ export class GenerationModule {
         deliveredBy: input.deliveredBy,
         cost: input.cost ? { ...input.cost } : null,
         params: input.params ? { ...input.params } : null,
+        actualPrompt: input.actualPrompt ?? null,
+        firstLastFrameUsed: input.firstLastFrameUsed ?? null,
+        note: input.note ?? null,
         expectedRevision,
       },
       async () => {
@@ -534,16 +732,47 @@ export class GenerationModule {
           quotaUnits: input.cost?.quotaUnits ?? record.request.estimate.quotaUnits,
           wallClockMs: input.cost?.wallClockMs ?? record.request.estimate.wallClockMs,
         };
+        // 首尾锚实际使用回报（ADR-025）：降级/无锚声称用了尾锚是
+        // 假装，拒绝；聊天中介双锚单缺回报拒绝；自动通道按
+        // anchorMode 推定。幂等重交付沿用原记录判定不重验。
+        let firstLastFrameUsed: boolean;
+        if (record.status === "fulfilled") {
+          firstLastFrameUsed = record.delivery.firstLastFrameUsed;
+        } else if (input.firstLastFrameUsed !== undefined) {
+          if (input.firstLastFrameUsed && record.request.anchorMode !== "first-last") {
+            return err({
+              kind: "validation",
+              message:
+                `firstLastFrameUsed=true 与订单 anchorMode=${record.request.anchorMode} 矛盾：` +
+                `降级/无锚订单未下发尾锚参考，不许声称使用尾帧锚`,
+            });
+          }
+          firstLastFrameUsed = input.firstLastFrameUsed;
+        } else if (record.request.anchorMode === "first-last" &&
+            record.request.fulfillment !== "automatic-api") {
+          return err({
+            kind: "validation",
+            message:
+              `履约单 ${record.request.id} 为首尾双锚订单（anchorMode=first-last），` +
+              `回报必须声明 firstLastFrameUsed 实际是否使用尾锚（ADR-025）`,
+          });
+        } else {
+          firstLastFrameUsed = record.request.anchorMode === "first-last";
+        }
+        const actualPrompt = input.actualPrompt ?? record.request.prompt;
         const delivery: GenerationDelivery = {
           assetHash,
           mediaType,
           byteLength,
+          actualPrompt,
+          firstLastFrameUsed,
+          ...(input.note !== undefined ? { note: input.note } : {}),
           provenance: {
             source: record.request.providerId,
             license: input.license,
             rights: input.rights,
             generator: record.request.providerId,
-            prompt: record.request.prompt,
+            prompt: actualPrompt,
             seed: record.request.seed,
             params: {
               ...(input.params ?? {}),
@@ -556,6 +785,12 @@ export class GenerationModule {
               negativePrompt: record.request.negativePrompt,
               characterIds: record.request.characterIds.join(","),
               fulfillment: record.request.fulfillment,
+              shotId: record.request.shotId,
+              candidateIndex: String(record.request.candidateIndex),
+              anchorRole: String(record.request.anchorRole),
+              verification: String(record.request.verification),
+              anchorMode: record.request.anchorMode,
+              firstLastFrameUsed: String(firstLastFrameUsed),
             },
             cost,
           },
@@ -630,8 +865,46 @@ export class GenerationModule {
           );
           if (!written.ok) return written;
         }
+        // visual 交付自动记 take（ADR-024）：候选聚合不再靠人工
+        // take_record 补记；takeId 由履约单派生幂等，成本已在
+        // 交付账本（generation-visual）不重复记账。幂等重交付
+        // 同样确保 take 存在（崩溃恢复）。
+        let takeSummary: JsonValue = null;
+        if (record.request.stage === "visual" && transitioned.value.status === "fulfilled") {
+          const sets = await this.ctx.store.readTakeSets(id);
+          if (!sets.ok) return sets;
+          const set = sets.value.find((s) => s.shotId === record.request.shotId) ??
+            emptyTakeSet(record.request.shotId);
+          const take: Take = {
+            id: `take-${record.request.id}`,
+            shotId: record.request.shotId,
+            requestId: record.request.id,
+            assetHash: transitioned.value.delivery.assetHash,
+            mediaKind: record.request.mediaKind === "generated-video" ? "video" : "image",
+            cost,
+            deliveredBy: input.deliveredBy,
+            deliveredAtMs: transitioned.value.delivery.deliveredAtMs,
+          };
+          const recorded = recordTake(set, take);
+          if (!recorded.ok) return recorded;
+          if (recorded.value !== set) {
+            const writtenSets = await this.ctx.store.writeTakeSets(id, [
+              ...sets.value.filter((s) => s.shotId !== record.request.shotId),
+              recorded.value,
+            ]);
+            if (!writtenSets.ok) return writtenSets;
+          }
+          takeSummary = {
+            shotId: record.request.shotId,
+            takeId: take.id,
+            candidateIndex: record.request.candidateIndex,
+            selectedTakeId: recorded.value.selectedTakeId,
+            takeCount: recorded.value.takes.length,
+          };
+        }
         return ok({
           fulfillment: fulfillmentSummary(transitioned.value),
+          take: takeSummary,
           revision: expectedRevision,
           deduplicated: alreadyFulfilled,
         });
@@ -699,13 +972,18 @@ export class GenerationModule {
   }
 
   /**
-   * 关键帧提案：已交付关键帧 → 提案（keyframes 意见 + 场景 keyframeAsset）。
-   * 审批（绑定哈希+审批人+时间）与应用走既有 approve/apply；拒绝后
-   * 改提示词重提新关键帧请求（旧单保留审计）。
+   * 关键帧双锚成对提案（ADR-025）：已交付首/尾双单 → 提案
+   * （keyframes 意见 {first,last} + 场景 keyframeAsset/
+   * lastKeyframeAsset）。两单须同镜、同提示词哈希、anchorRole
+   * 一首一尾；审批（绑定哈希+审批人+时间）与应用走既有
+   * approve/apply；拒绝后改提示词重提新双单（旧单保留审计）。
+   * match-action 相邻镜尾/首同 poseId 不同场景，审批时并排
+   * 核对姿态一致（提案 reason 标注双锚素材哈希）。
    */
   async keyframePropose(
     id: ProjectId,
-    fulfillmentId: string,
+    firstFulfillmentId: string,
+    lastFulfillmentId: string,
     author: string,
     idempotencyKey: string,
     expectedRevision: number,
@@ -715,12 +993,38 @@ export class GenerationModule {
       const swept = await this.sweepFulfillments(id);
       if (!swept.ok) return swept;
       const records = swept.value;
-      const record = records.find((r) => r.request.id === fulfillmentId);
-      if (!record) return err({ kind: "not-found", message: `履约单不存在: ${fulfillmentId}` });
-      if (record.status !== "fulfilled" || record.request.stage !== "keyframe") {
+      const first = records.find((r) => r.request.id === firstFulfillmentId);
+      if (!first) return err({ kind: "not-found", message: `履约单不存在: ${firstFulfillmentId}` });
+      const last = records.find((r) => r.request.id === lastFulfillmentId);
+      if (!last) return err({ kind: "not-found", message: `履约单不存在: ${lastFulfillmentId}` });
+      for (const [record, role] of [[first, "first-frame"], [last, "last-frame"]] as const) {
+        if (record.status !== "fulfilled" || record.request.stage !== "keyframe" ||
+            record.request.anchorRole !== role) {
+          return err({
+            kind: "conflict",
+            message:
+              `履约单 ${record.request.id} 状态 ${record.status}/${record.request.stage}/` +
+              `${String(record.request.anchorRole)}，关键帧成对提案须首单 anchorRole=first-frame、` +
+              `尾单 anchorRole=last-frame 且均已交付（ADR-025）`,
+          });
+        }
+      }
+      if (first.status !== "fulfilled" || last.status !== "fulfilled") {
+        return err({ kind: "conflict", message: "关键帧双单未均已交付" });
+      }
+      if (first.request.shotId !== last.request.shotId ||
+          first.request.sceneId !== last.request.sceneId) {
+        return err({
+          kind: "validation",
+          message:
+            `关键帧双单不同镜：首单 ${first.request.shotId}/${first.request.sceneId} ≠ ` +
+            `尾单 ${last.request.shotId}/${last.request.sceneId}，成对审批须同镜双锚`,
+        });
+      }
+      if (first.request.promptHash !== last.request.promptHash) {
         return err({
           kind: "conflict",
-          message: `履约单 ${fulfillmentId} 状态 ${record.status}/${record.request.stage}，只有已交付关键帧可提案审批`,
+          message: "关键帧双单提示词哈希不一致（提示词/角色已变化）：同口径重发双单再成对提案",
         });
       }
       const state = await this.ctx.bus.state(id);
@@ -732,17 +1036,29 @@ export class GenerationModule {
       const keyframes: Record<string, JsonValue> = {};
       for (const [sceneId, kf] of existing.value) {
         keyframes[sceneId] = {
-          assetHash: kf.assetHash, requestId: kf.requestId, promptHash: kf.promptHash,
+          first: { ...kf.first },
+          last: { ...kf.last },
         };
       }
-      keyframes[record.request.sceneId] = {
-        assetHash: record.delivery.assetHash,
-        requestId: record.request.id,
-        promptHash: record.request.promptHash,
+      keyframes[first.request.sceneId] = {
+        first: {
+          assetHash: first.delivery.assetHash,
+          requestId: first.request.id,
+          promptHash: first.request.promptHash,
+        },
+        last: {
+          assetHash: last.delivery.assetHash,
+          requestId: last.request.id,
+          promptHash: last.request.promptHash,
+        },
       };
       const nextScenes = scenes.value.map((s) =>
-        s.id === record.request.sceneId
-          ? { ...s, keyframeAsset: record.delivery.assetHash }
+        s.id === first.request.sceneId
+          ? {
+              ...s,
+              keyframeAsset: first.delivery.assetHash,
+              lastKeyframeAsset: last.delivery.assetHash,
+            }
           : s,
       );
       const suffix = hashJson({ project: id, key: idempotencyKey }).slice(0, 12);
@@ -771,7 +1087,9 @@ export class GenerationModule {
           id: commandId.value,
           expectedRevision,
           author,
-          reason: `关键帧审批：场景 ${record.request.sceneId} 素材 ${record.delivery.assetHash}`,
+          reason:
+            `关键帧双锚成对审批：镜头 ${first.request.shotId} 首锚 ${first.delivery.assetHash} ` +
+            `尾锚 ${last.delivery.assetHash}（并排核对姿态/动势）`,
           scope: "generation",
           reversibility: "reversible",
           body: { kind: "add-layer", layer },

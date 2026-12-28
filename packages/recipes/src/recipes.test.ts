@@ -77,6 +77,7 @@ test("配方端到端（假端口）：配音主时钟、变体层、账本、�
           mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
           rights: "commercial-confirmed",
           license: { class: "permissive", note: "test" },
+      firstLastFrame: false,
         },
         capabilities: ["net"],
         determinism: "generative",

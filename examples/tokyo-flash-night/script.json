@@ -16,18 +16,61 @@
     "kind": "music",
     "bpm": 100,
     "beatsPerShot": 10,
-    "musicPrompt": "原创生成式 city-pop 纯音乐，100 BPM，36 秒，优雅轻盈，funky bass 与明亮合成器，无人声，不复刻任何现有歌曲"
+    "musicPrompt": "原创生成式 city-pop 纯音乐，100 BPM，36 秒，优雅轻盈，funky bass 与明亮合成器，无人声，不复刻任何现有歌曲",
+    "beatMap": {
+      "bpm": 100,
+      "phrases": [
+        {
+          "startBeat": 0,
+          "beats": 20,
+          "accentBeats": [
+            0,
+            10
+          ],
+          "breathBeats": [
+            6,
+            16
+          ]
+        },
+        {
+          "startBeat": 20,
+          "beats": 20,
+          "accentBeats": [
+            20,
+            30
+          ],
+          "breathBeats": [
+            26,
+            36
+          ]
+        },
+        {
+          "startBeat": 40,
+          "beats": 20,
+          "accentBeats": [
+            40,
+            50
+          ],
+          "breathBeats": [
+            46,
+            56
+          ]
+        }
+      ]
+    }
   },
+  "verificationShotId": "shot2",
+  "takesPerShot": 3,
   "bible": {
     "id": "tokyo-flash-night",
-    "version": 4,
+    "version": 5,
     "title": "东京闪景·夜圣经",
     "characters": [
       {
         "id": "mio",
         "name": "澪",
         "promptTemplate": "优雅的东方少女澪，原创人物，长深色微卷发，精致面容，古典优雅气质，{prompt}",
-        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪，弹跳，手势舞，夸张大笑",
+        "negativePrompt": "换脸，发型变化，多余手指，肢体畸变，文字水印，现代夜店装，亮色日常服，魅惑表情，扭胯，身体波浪，夸张大笑",
         "referenceAssets": [],
         "outfits": [
           {
@@ -64,8 +107,8 @@
     ],
     "props": [],
     "style": {
-      "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，提裙左右晃步的大小姐舞，重心连续横向钟摆不弹跳，裙摆钟形摆动滞后身体半拍，低头浅笑偶抬眼，{prompt}",
-      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯，弹跳，手势舞",
+      "prompt": "真人写实，古典优雅，低调光电影感，暗调暖灰与深蓝夜色，浅景深，提裙左右晃步的大小姐舞，重心横向钟摆、落拍定点重音停顿，裙摆钟形摆动滞后身体半拍，肩头眼神随节拍调度，低头浅笑偶抬眼，{prompt}",
+      "negativePrompt": "动漫，卡通，文字字幕，水印，低清晰度，明亮曝光，现代夜店风，魅惑，慢动作抒情，扭胯",
       "referenceAssets": []
     }
   },
@@ -93,7 +136,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "暗调室内聚光下全身入镜固定机位，她小步走近镜头停在画面中央，低头浅笑，双手指尖轻捏长裙两侧侧缝缓缓提裙至露踝上约10cm左右等高，右脚交叉在前脚尖点地，裙摆向左荡开",
+                  "action": "暗调室内聚光下全身入镜固定机位，她小步走近停在画面中央，指尖捏长裙两侧侧缝等高提裙露踝，交叉步落拍定点，左右晃步肩头眼神随拍调度，侧点重音后提裙定格低头浅笑，裙摆滞后荡开",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -104,7 +147,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "暗调室内聚光下全身入镜固定机位，她小步走近镜头停在画面中央，低头浅笑，双手指尖轻捏长裙两侧侧缝缓缓提裙至露踝上约10cm左右等高，右脚交叉在前脚尖点地，裙摆向左荡开",
+                    "prompt": "暗调室内聚光下全身入镜固定机位，她小步走近停在画面中央，指尖捏长裙两侧侧缝等高提裙露踝，交叉步落拍定点，左右晃步肩头眼神随拍调度，侧点重音后提裙定格低头浅笑，裙摆滞后荡开",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -112,20 +155,46 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "暗调室内聚光下全身入镜固定机位，她小步走近镜头停在画面中央，低头浅笑，双手指尖轻捏长裙两侧侧缝缓缓提裙至露踝上约10cm左右等高，右脚交叉在前脚尖点地，裙摆向左荡开"
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "提裙晃步落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "gaze",
+                          "head"
+                        ],
+                        "direction": "forward",
+                        "description": "小步走近停步中央，双手指尖捏裙侧缝等高提裙至露踝上约10cm，脚尖先行交叉晃步一往返、重心横向钟摆，左脚侧点落拍定点、头轻倾裙摆荡至顶点"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "提裙呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "skirt",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "提裙姿态呼吸停顿：肩头微沉、低头浅笑偶抬眼，裙摆滞后半拍钟摆回落"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "走近提裙起势",
-                      "direction": "forward",
-                      "speed": "slow",
-                      "beats": 10,
-                      "description": "小步走近停步，双手指尖轻捏裙侧缝提裙至露踝上约10cm等高，交叉步脚尖点地，裙摆钟形荡开"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "低调光单束顶光聚光，面部柔光",
                       "colorTempK": 3800
@@ -154,7 +223,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "接提裙姿态左右晃步：脚尖先行交叉过中线、脚背绷直、脚掌滚落，重心连续横向钟摆转移不弹跳身体高度恒定，裙摆摆动滞后身体半拍，低头浅笑偶尔抬眼，最后一拍左脚侧点地裙摆右荡至顶点",
+                  "action": "接提裙姿态重音切入左右晃步：脚尖先行交叉过中线落拍定点、脚背绷直脚掌滚落，重心横向钟摆，肩部起伏眼神按拍调度，末拍侧点裙摆荡至顶点停顿",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -165,7 +234,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "接提裙姿态左右晃步：脚尖先行交叉过中线、脚背绷直、脚掌滚落，重心连续横向钟摆转移不弹跳身体高度恒定，裙摆摆动滞后身体半拍，低头浅笑偶尔抬眼，最后一拍左脚侧点地裙摆右荡至顶点",
+                    "prompt": "接提裙姿态重音切入左右晃步：脚尖先行交叉过中线落拍定点、脚背绷直脚掌滚落，重心横向钟摆，肩部起伏眼神按拍调度，末拍侧点裙摆荡至顶点停顿",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -173,20 +242,46 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "接提裙姿态左右晃步：脚尖先行交叉过中线、脚背绷直、脚掌滚落，重心连续横向钟摆转移不弹跳身体高度恒定，裙摆摆动滞后身体半拍，低头浅笑偶尔抬眼，最后一拍左脚侧点地裙摆右荡至顶点"
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "钟摆晃步落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "gaze",
+                          "head"
+                        ],
+                        "direction": "left",
+                        "description": "接提裙姿态重音切入，交叉步脚尖先行过中线、重心横向钟摆晃步一往返，左脚侧点落拍定点、裙摆向右荡开至顶点"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "裙摆顶点呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "裙摆右荡顶点呼吸停顿：双手指尖将松未松，肩头微沉眼神抬起，裙摆缓慢回落"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "提裙左右晃步",
-                      "direction": "in-place",
-                      "speed": "moderate",
-                      "beats": 10,
-                      "description": "双手提裙等高，脚尖先行交叉过中线绷脚背，重心连续横向钟摆不弹跳，裙摆滞后半拍"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "低调光单束顶光聚光，面部柔光",
                       "colorTempK": 3800
@@ -237,7 +332,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "放裙瞬间场景已切东京夜巷深蓝夜暖灯笼光湿地面倒影，她双手沿裙身下滑放裙顺势低位打开，肘微弯掌心向上摊手耸肩，头向一侧轻歪低垂浅笑，脚下交叉小步不停",
+                  "action": "放裙摊手顶点切入东京夜巷深蓝夜暖灯笼光湿地面倒影，她双手沿裙身下滑放裙顺势低位摊手耸肩，交叉小步不停，耸肩歪头重音定点后摊手停顿浅笑",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -248,7 +343,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "放裙瞬间场景已切东京夜巷深蓝夜暖灯笼光湿地面倒影，她双手沿裙身下滑放裙顺势低位打开，肘微弯掌心向上摊手耸肩，头向一侧轻歪低垂浅笑，脚下交叉小步不停",
+                    "prompt": "放裙摊手顶点切入东京夜巷深蓝夜暖灯笼光湿地面倒影，她双手沿裙身下滑放裙顺势低位摊手耸肩，交叉小步不停，耸肩歪头重音定点后摊手停顿浅笑",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -256,20 +351,45 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "放裙瞬间场景已切东京夜巷深蓝夜暖灯笼光湿地面倒影，她双手沿裙身下滑放裙顺势低位打开，肘微弯掌心向上摊手耸肩，头向一侧轻歪低垂浅笑，脚下交叉小步不停"
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "放裙摊手落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "forward",
+                        "description": "双手沿裙身下滑放裙顺势低位摊手耸肩顶点切入，脚下交叉小步、双臂低位打开掌心向上，耸肩歪头落拍定点"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "摊手呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "双臂低位摊手呼吸停顿：肩头微沉、低垂浅笑偶抬眼，裙摆自然垂落轻摆"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "放裙摊手耸肩",
-                      "direction": "in-place",
-                      "speed": "moderate",
-                      "beats": 10,
-                      "description": "双手沿裙身下滑放裙呼吸过渡，低位摊手耸肩掌心向上肘微弯歪头，交叉小步不停"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "深蓝夜色加暖黄灯笼光，湿地面倒影，面部柔光",
                       "colorTempK": 3800
@@ -313,7 +433,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "夜巷中双臂一高一低斜线展臂左右各一次：躯干随之侧倾拉长，侧腿伸直脚尖点地承重腿微弯，头转向高抬手一侧，动作慢展各停半拍，裙摆随重心轻摆",
+                  "action": "夜巷中一高一低斜线展臂顶点切入，左右各一次落拍定点停顿：躯干侧倾拉长，侧腿伸直脚尖点地，头转向高抬手一侧，裙摆随重心摆动",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -324,7 +444,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "夜巷中双臂一高一低斜线展臂左右各一次：躯干随之侧倾拉长，侧腿伸直脚尖点地承重腿微弯，头转向高抬手一侧，动作慢展各停半拍，裙摆随重心轻摆",
+                    "prompt": "夜巷中一高一低斜线展臂顶点切入，左右各一次落拍定点停顿：躯干侧倾拉长，侧腿伸直脚尖点地，头转向高抬手一侧，裙摆随重心摆动",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -332,20 +452,46 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "夜巷中双臂一高一低斜线展臂左右各一次：躯干随之侧倾拉长，侧腿伸直脚尖点地承重腿微弯，头转向高抬手一侧，动作慢展各停半拍，裙摆随重心轻摆"
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "斜线展臂换侧落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "head"
+                        ],
+                        "direction": "left",
+                        "description": "一高一低斜线展臂顶点切入、侧腿伸直脚尖点地，双臂换侧斜线流动、重心横移，反侧展臂落拍定点裙摆荡开"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "斜线呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "斜线展臂呼吸停顿：躯干侧倾拉长，肩头微沉，浅笑看向高抬手一侧，裙摆回落"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "一高一低斜线展臂",
-                      "direction": "in-place",
-                      "speed": "slow",
-                      "beats": 10,
-                      "description": "左右各一次斜线展臂慢展停半拍，躯干侧倾拉长，侧腿伸直脚尖点地绷脚背"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "深蓝夜色加暖黄灯笼光，湿地面倒影，面部柔光",
                       "colorTempK": 3800
@@ -396,7 +542,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "场景切东京塔下塔身虚化在背景上方，她双手收回轻捏裙侧缝提裙起旋，脚尖立起pivot转身一圈，裙摆先行旋开成伞形最大摆幅，头最后转回锁定镜头浅笑",
+                  "action": "收臂提裙起旋顶点切入东京塔下塔身虚化背景上方，她双手收回捏裙侧缝提裙，脚尖立起pivot转身一圈裙摆旋开伞形，转回正面重音定点视线锁定镜头浅笑",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -407,7 +553,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "场景切东京塔下塔身虚化在背景上方，她双手收回轻捏裙侧缝提裙起旋，脚尖立起pivot转身一圈，裙摆先行旋开成伞形最大摆幅，头最后转回锁定镜头浅笑",
+                    "prompt": "收臂提裙起旋顶点切入东京塔下塔身虚化背景上方，她双手收回捏裙侧缝提裙，脚尖立起pivot转身一圈裙摆旋开伞形，转回正面重音定点视线锁定镜头浅笑",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -415,20 +561,45 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "场景切东京塔下塔身虚化在背景上方，她双手收回轻捏裙侧缝提裙起旋，脚尖立起pivot转身一圈，裙摆先行旋开成伞形最大摆幅，头最后转回锁定镜头浅笑"
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "提裙pivot转身落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "spin",
+                        "description": "双手收回轻捏裙侧缝提裙起旋顶点切入，脚尖立起pivot转身一圈裙摆旋开伞形，转回正面落拍定点视线锁定镜头"
+                      }
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "裙摆未落呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "skirt",
+                          "shoulders",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "裙摆伞形未落呼吸停顿：脚尖立起肩头微沉，裙摆缓慢沉降"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "提裙转身一圈",
-                      "direction": "spin",
-                      "speed": "moderate",
-                      "beats": 10,
-                      "description": "双手指尖捏裙侧缝提裙，脚尖pivot转身一圈，裙摆旋开伞形，定点转头锁镜头"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "深蓝夜幕加暖橙塔光虚化背景，面部柔光",
                       "colorTempK": 3800
@@ -479,7 +650,7 @@
                     "speed": "normal",
                     "amplitudePermille": 0
                   },
-                  "action": "转回正面瞬间场景回暗调室内聚光，裙摆落定后两个小幅提裙晃步收束，双手沿裙身下滑放裙呼吸过渡，双臂低位弧线打开，微微屈膝行礼点头后直起，浅笑直视镜头定格",
+                  "action": "转回正面裙摆未落重音切回暗调室内聚光，两个小幅提裙晃步收束，放裙屈膝行礼点头落拍，低位弧线双臂浅笑直视镜头定格",
                   "cast": [
                     {
                       "characterId": "mio",
@@ -490,7 +661,7 @@
                   "propIds": [],
                   "visual": {
                     "kind": "generation",
-                    "prompt": "转回正面瞬间场景回暗调室内聚光，裙摆落定后两个小幅提裙晃步收束，双手沿裙身下滑放裙呼吸过渡，双臂低位弧线打开，微微屈膝行礼点头后直起，浅笑直视镜头定格",
+                    "prompt": "转回正面裙摆未落重音切回暗调室内聚光，两个小幅提裙晃步收束，放裙屈膝行礼点头落拍，低位弧线双臂浅笑直视镜头定格",
                     "mediaKind": "video",
                     "keyframe": true
                   },
@@ -498,21 +669,48 @@
                   "beats": [
                     {
                       "kind": "action",
-                      "text": "转回正面瞬间场景回暗调室内聚光，裙摆落定后两个小幅提裙晃步收束，双手沿裙身下滑放裙呼吸过渡，双臂低位弧线打开，微微屈膝行礼点头后直起，浅笑直视镜头定格",
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 6,
+                        "name": "晃步收束行礼落拍",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "left",
+                        "description": "转回正面裙摆未落瞬间重音切入，两个小幅提裙晃步收束，双手沿裙身下滑放裙、微微屈膝行礼点头落拍定点"
+                      },
                       "subtitle": "東京の夜に、踊る"
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 6,
+                        "beats": 4,
+                        "name": "行礼呼吸定格",
+                        "accent": "hold",
+                        "body": [
+                          "skirt",
+                          "arms",
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "直起身双臂低位弧线打开呼吸停顿：肩头微沉，浅笑直视镜头，裙摆落定"
+                      }
                     }
                   ],
                   "quality": {
-                    "movement": {
-                      "name": "晃步收束行礼定格",
-                      "direction": "in-place",
-                      "speed": "slow",
-                      "beats": 10,
-                      "description": "小幅提裙晃步收束，放裙呼吸过渡，低位弧线双臂，屈膝行礼浅笑定格"
-                    },
+                    "tempo": "held",
                     "tone": "elegant-demure",
                     "bodyFraming": "full-body",
-                    "subjectHeightPermille": 850,
+                    "subjectHeightPermille": 650,
                     "lighting": {
                       "description": "低调光单束顶光聚光，面部柔光",
                       "colorTempK": 3800

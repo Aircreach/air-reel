@@ -18,6 +18,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test chat-mediated" },
+      firstLastFrame: false,
   },
   capabilities: [],
   determinism: "generative",
@@ -33,6 +34,7 @@ const fakeAuto = (healthy: boolean): AutomaticProviderContract => ({
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1080,
     rights: "commercial-confirmed",
     license: { class: "permissive", note: "test automatic" },
+      firstLastFrame: false,
   },
   capabilities: [],
   determinism: "generative",
@@ -83,11 +85,15 @@ test("双假生成 Provider 契约：注册校验、履约过滤、权利过滤"
 
 test("降级执行：自动通道 down、聊天中介不进同步执行并留痕", async () => {
   const ticket: GenerationRequest = {
-    id: "gen-1", sceneId: "s1", stage: "visual", mediaKind: "generated-video",
+    id: "gen-1", sceneId: "s1", shotId: "s1", stage: "visual",
+    candidateIndex: 0, anchorRole: null, verification: false,
+    mediaKind: "generated-video",
     prompt: "p", negativePrompt: "",
     promptHash: hashBytes(new TextEncoder().encode("ph")),
+    cues: [], quality: null, beatMap: null, budget: null, idempotencyKey: "k1",
     durationTicks: 600000, width: 1280, height: 720, referenceAssets: [],
     characterIds: [], characterFingerprint: hashBytes(new TextEncoder().encode("fp")),
+    anchors: null, anchorMode: "none", degradationNote: null,
     seed: "seed-1", providerId: "fake-auto-gen", fulfillment: "automatic-api",
     estimate: { currencyMinor: 50, quotaUnits: 1, wallClockMs: 1000 },
     baseRevision: 1, createdAtMs: 0, expiresAtMs: 100000,

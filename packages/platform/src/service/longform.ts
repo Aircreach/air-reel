@@ -1,5 +1,6 @@
-// service/longform：长视频业务工具面（docs/10，ADR-018）——圣经注册表、
-// 剧本 IR 校验、镜头提示词编译、takes 候选、连续性 QA 记录。
+// service/longform：长视频业务工具面（docs/10，ADR-018/024/026）
+// ——圣经注册表、剧本 IR 校验、镜头提示词编译、takes 候选挑片门、
+// 连续性 QA 记录（takeId 绑定+逐项一致性）。
 // 写工具幂等 + 前置 revision 与既有口径一致；模型判定全在 domain
 // 纯函数，本模块只做 IO 编排（store/账本），不复制业务规则。
 import {
@@ -23,10 +24,17 @@ import {
   emptyTakeSet,
   flattenScript,
   isAssetRights,
+  judgeTakeSelection,
+  missingDynamicQualityItems,
   parseQualityItemStrings,
   parseScriptIr,
+  parseBeatMap,
   projectMusicClock,
+  projectScriptIrOpinion,
+  shotActionCues,
+  validateCuesAgainstBeatMap,
   ticksPerBeat,
+  validateContinuityVerdictConsistency,
   type AssetRights,
   type Command,
   parseSeriesBible,
@@ -35,6 +43,7 @@ import {
   sceneToOpinionJson,
   selectTake,
   selectedTake,
+  subjectHeightWarning,
   zeroCost,
   type ContinuityCheck,
   type Layer,
@@ -126,7 +135,21 @@ export class LongformModule {
     const script = parseScriptIr(input.script, bible.value ?? undefined);
     if (!script.ok) return script;
     const flat = flattenScript(script.value);
+    const beatMapDeclared = script.value.clock.kind === "music" &&
+      script.value.clock.beatMap !== undefined;
     return ok({
+      verificationShotId: script.value.verificationShotId ?? null,
+      takesPerShot: script.value.takesPerShot,
+      // 无 beatMap 回退均匀网格标注（ADR-027，不假装音乐先行）。
+      beatMap: script.value.clock.kind !== "music"
+        ? "not-applicable"
+        : beatMapDeclared ? "declared" : "uniform-grid-fallback",
+      ...(script.value.clock.kind === "music" && !beatMapDeclared
+        ? {
+            beatMapWarning:
+              "无 beatMap：cue 按均匀网格校验，未对齐乐句/重音/呼吸停顿；音乐先行建议补 clock.beatMap（音乐轨分析派生）",
+          }
+        : {}),
       episodes: script.value.episodes.length,
       shots: flat.length,
       beats: flat.reduce((n, f) => n + f.shot.beats.length, 0),
@@ -183,10 +206,7 @@ export class LongformModule {
   private async projectScript(id: ProjectId): Promise<Result<ScriptIr | null>> {
     const state = await this.ctx.bus.state(id);
     if (!state.ok) return state;
-    const raw = state.value.resolved["scriptIr"];
-    if (raw === undefined) return ok(null);
-    const parsed = parseScriptIr(raw);
-    return parsed.ok ? ok(parsed.value) : parsed;
+    return projectScriptIrOpinion(state.value);
   }
 
   async takeList(id: ProjectId, shotId?: string): Promise<Result<JsonValue>> {
@@ -198,6 +218,7 @@ export class LongformModule {
         shotId: s.shotId,
         selectedTakeId: s.selectedTakeId,
         selectedAssetHash: selectedTake(s)?.assetHash ?? null,
+        selection: s.selection ? { ...s.selection } : null,
         takes: asJson(s.takes),
       })),
     });
@@ -274,18 +295,45 @@ export class LongformModule {
     idempotencyKey: string,
     expectedRevision: number,
     author = "local-user",
+    reviewer?: string,
+    warningReason?: string,
   ): Promise<Result<JsonValue>> {
     return this.ctx.idempotent(
       id, idempotencyKey,
-      { tool: "take_select", shotId, takeId, expectedRevision, author },
+      {
+        tool: "take_select", shotId, takeId, expectedRevision, author,
+        reviewer: reviewer ?? null, warningReason: warningReason ?? null,
+      },
       async () => {
         const revision = await this.ctx.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
         const sets = await this.ctx.store.readTakeSets(id);
         if (!sets.ok) return sets;
         const set = sets.value.find((s) => s.shotId === shotId);
-        if (!set) return err({ kind: "not-found", message: `镜头 ${shotId} 无候选集（先 take_record）` });
-        const selected = selectTake(set, takeId);
+        if (!set) return err({ kind: "not-found", message: `镜头 ${shotId} 无候选集（visual 交付自动记 take，或 take_record 补记）` });
+        // 挑片门（ADR-024）：须有该 take 的 QA 记录（动态项覆盖）；
+        // 动态项未全 pass 带警告选，reviewer+理由必填落 selection。
+        const checks = await this.ctx.store.readContinuityChecks(id);
+        if (!checks.ok) return checks;
+        const judged = judgeTakeSelection(checks.value, shotId, takeId);
+        if (!judged.ok) return judged;
+        const selectionReviewer = reviewer ?? author;
+        if (judged.value.warning &&
+            (warningReason === undefined || warningReason.trim() === "")) {
+          return err({
+            kind: "validation",
+            message:
+              `take ${takeId} 最新 QA ${judged.value.check.id} 动态项未全 pass，带警告选须给 ` +
+              `warningReason 理由（reviewer=${selectionReviewer} 将落 selection 记录，ADR-024）`,
+          });
+        }
+        const selected = selectTake(set, takeId, {
+          takeId,
+          reviewer: selectionReviewer,
+          ...(warningReason !== undefined ? { reason: warningReason } : {}),
+          warning: judged.value.warning,
+          selectedAtMs: this.ctx.now(),
+        });
         if (!selected.ok) return selected;
         const written = await this.ctx.store.writeTakeSets(id, [
           ...sets.value.filter((s) => s.shotId !== shotId),
@@ -349,6 +397,9 @@ export class LongformModule {
         }
         return ok({
           shotId, selectedTakeId: takeId,
+          warning: judged.value.warning,
+          qaCheckId: judged.value.check.id,
+          selection: { ...selected.value.set.selection },
           changed: selected.value.changed,
           invalidatedShots: selected.value.changed ? [...invalidated] : [],
           proposal,
@@ -357,12 +408,29 @@ export class LongformModule {
     );
   }
 
+  /** 本镜 QA 风险标注（景别警告带）：剧本意见可查时派生，不落盘。 */
+  private async shotWarnings(id: ProjectId, shotId: string): Promise<Result<readonly string[]>> {
+    const script = await this.projectScript(id);
+    if (!script.ok) return script;
+    const flat = script.value
+      ? flattenScript(script.value).find((f) => f.shot.id === shotId)
+      : undefined;
+    const warning = flat?.shot.quality ? subjectHeightWarning(flat.shot.quality) : null;
+    return ok(warning ? [warning] : []);
+  }
+
   async continuityList(id: ProjectId, shotId?: string): Promise<Result<JsonValue>> {
     const checks = await this.ctx.store.readContinuityChecks(id);
     if (!checks.ok) return checks;
     const filtered = shotId ? checks.value.filter((c) => c.shotId === shotId) : checks.value;
+    const annotated = [];
+    for (const check of filtered) {
+      const warnings = await this.shotWarnings(id, check.shotId);
+      if (!warnings.ok) return warnings;
+      annotated.push({ ...check, warnings: warnings.value });
+    }
     return ok({
-      checks: asJson(filtered),
+      checks: asJson(annotated),
       needsRetake: filtered.filter(continuityNeedsRetake).map((c) => c.shotId),
     });
   }
@@ -372,6 +440,8 @@ export class LongformModule {
     input: {
       readonly checkId: string;
       readonly shotId: string;
+      /** 被查候选 take（挑片门/验证镜判定键，ADR-024）。 */
+      readonly takeId?: string;
       readonly referenceRole: ContinuityCheck["referenceRole"];
       readonly referenceAsset: string;
       readonly frameAsset: string;
@@ -396,6 +466,41 @@ export class LongformModule {
       async () => {
         const revision = await this.ctx.checkRevision(id, expectedRevision);
         if (!revision.ok) return revision;
+        // 动态五项覆盖（docs/11.2）：生成镜 QA 必须覆盖全部动态项，
+        // 缺项拒绝——不能只查静态项交差。剧本意见查不到本镜时按
+        // 生成镜口径（连续性 QA 本为生成内容而设，不给绕过口）。
+        const script = await this.projectScript(id);
+        if (!script.ok) return script;
+        const flat = script.value
+          ? flattenScript(script.value).find((f) => f.shot.id === input.shotId)
+          : undefined;
+        if (!flat || flat.shot.visual.kind === "generation") {
+          const missing = missingDynamicQualityItems(qualityItems.value);
+          if (missing.length > 0) {
+            return err({
+              kind: "validation",
+              message: `生成镜 ${input.shotId} continuity QA qualityItems 缺动态项: ${missing.join(", ")}（动态五项须全覆盖，docs/11.2）`,
+            });
+          }
+        }
+        // QA 逐项一致性（ADR-026）：总判定与逐项 verdict 矛盾拒绝。
+        const consistent = validateContinuityVerdictConsistency(
+          input.verdict, qualityItems.value,
+        );
+        if (!consistent.ok) return consistent;
+        if (input.takeId !== undefined) {
+          const sets = await this.ctx.store.readTakeSets(id);
+          if (!sets.ok) return sets;
+          const set = sets.value.find((s) => s.shotId === input.shotId);
+          if (!set?.takes.some((t) => t.id === input.takeId)) {
+            return err({
+              kind: "not-found",
+              message: `镜头 ${input.shotId} 无 take ${input.takeId}（QA takeId 须绑定真实候选，ADR-024）`,
+            });
+          }
+        }
+        const warnings = await this.shotWarnings(id, input.shotId);
+        if (!warnings.ok) return warnings;
         const checks = await this.ctx.store.readContinuityChecks(id);
         if (!checks.ok) return checks;
         if (checks.value.some((c) => c.id === input.checkId)) {
@@ -403,6 +508,7 @@ export class LongformModule {
         }
         const check: ContinuityCheck = {
           id: input.checkId, shotId: input.shotId,
+          ...(input.takeId !== undefined ? { takeId: input.takeId } : {}),
           referenceRole: input.referenceRole,
           referenceAsset: referenceAsset.value, frameAsset: frameAsset.value,
           verdict: input.verdict, qualityItems: qualityItems.value,
@@ -425,16 +531,20 @@ export class LongformModule {
           if (!ledger.ok) return ledger;
         }
         return ok({
-          checkId: input.checkId, shotId: input.shotId, verdict: input.verdict,
+          checkId: input.checkId, shotId: input.shotId,
+          takeId: input.takeId ?? null, verdict: input.verdict,
           needsRetake: continuityNeedsRetake(check),
+          warnings: warnings.value,
         });
       },
     );
   }
   /**
-   * 音乐轨交付（ADR-019）：字节登记为素材（出处/权利必填）+ musicTrack
-   * 意见层落项目。BPM 须与项目主时钟一致；换轨新层覆盖旧意见，
-   * concat 载荷含轨哈希故只失效 concat+qa。
+   * 音乐轨交付（ADR-019/027）：字节登记为素材（出处/权利必填）+
+   * musicTrack 意见层落项目。BPM 须与项目主时钟一致；带 beatMap
+   * 时校验 bpm 一致且脚本 cues 与乐句/重音/呼吸对齐，不对齐
+   * 拒绝交付（音乐先行，编舞与轨结构不脱节）。换轨新层覆盖旧
+   * 意见，concat 载荷含轨哈希故只失效 concat+qa。
    */
   async musicTrackPut(
     id: ProjectId,
@@ -448,6 +558,8 @@ export class LongformModule {
       readonly offsetTicks?: number;
       readonly gainPermille?: number;
       readonly deliveredBy: string;
+      /** 音乐结构分析（乐句/重音/呼吸拍）；声明时校验 cue 对齐。 */
+      readonly beatMap?: unknown;
     },
     idempotencyKey: string,
     expectedRevision: number,
@@ -467,13 +579,26 @@ export class LongformModule {
     if (bytes.length === 0) {
       return err({ kind: "validation", message: "bytesBase64 解码为空（音乐轨字节必填）" });
     }
+    let beatMap: ReturnType<typeof parseBeatMap> | null = null;
+    if (input.beatMap !== undefined) {
+      beatMap = parseBeatMap(input.beatMap, "music_track_put.beatMap");
+      if (!beatMap.ok) return beatMap;
+      if (beatMap.value.bpm !== input.bpm) {
+        return err({
+          kind: "validation",
+          message: `beatMap.bpm=${beatMap.value.bpm} 与轨 bpm=${input.bpm} 不一致`,
+        });
+      }
+    }
     return this.ctx.idempotent(
       id, idempotencyKey,
       {
         tool: "music_track_put", byteLength: bytes.length,
         mediaType: input.mediaType, source: input.source, license: input.license,
         rights: input.rights, bpm: input.bpm, offsetTicks, gainPermille,
-        deliveredBy: input.deliveredBy, expectedRevision,
+        deliveredBy: input.deliveredBy,
+        beatMap: beatMap?.ok ? asJson(beatMap.value) : null,
+        expectedRevision,
       },
       async () => {
         const revision = await this.ctx.checkRevision(id, expectedRevision);
@@ -493,6 +618,19 @@ export class LongformModule {
             kind: "conflict",
             message: `音乐轨 BPM ${input.bpm} 与主时钟 ${clock.value.bpm} 不一致，拒绝交付`,
           });
+        }
+        if (beatMap?.ok) {
+          const script = projectScriptIrOpinion(state.value);
+          if (!script.ok) return script;
+          if (script.value && script.value.clock.kind === "music") {
+            for (const flat of flattenScript(script.value)) {
+              const aligned = validateCuesAgainstBeatMap(
+                beatMap.value, flat.index, script.value.clock.beatsPerShot,
+                shotActionCues(flat.shot), `镜头 ${flat.shot.id}`,
+              );
+              if (!aligned.ok) return aligned;
+            }
+          }
         }
         const hash = await this.ctx.store.putBlob(bytes);
         if (!hash.ok) return hash;
@@ -514,6 +652,7 @@ export class LongformModule {
           opinions: {
             musicTrack: {
               assetHash: hash.value, bpm: input.bpm, offsetTicks, gainPermille,
+              ...(beatMap?.ok ? { beatMap: asJson(beatMap.value) } : {}),
             },
           },
         };
@@ -537,6 +676,7 @@ export class LongformModule {
         if (!ledger.ok) return ledger;
         return ok({
           assetHash: hash.value, bpm: input.bpm, offsetTicks, gainPermille,
+          beatMap: beatMap?.ok ? asJson(beatMap.value) : null,
           revision: next.value.revision,
         });
       },

@@ -599,12 +599,14 @@ export const toolDefs: readonly ToolDef[] = [
       return service.fulfillments(id.value, status ?? null);
     }),
   defineTool("generation_request",
-    "发生成请求单（协商选 Provider、关键帧门、预算门；聊天中介挂起等交付）",
+    "发生成结构化请求单（协商选 Provider、双锚关键帧门、验证镜门、预算按 takesPerShot 预留；订单下发 cues/quality/首尾锚哈希/预算/幂等键/revision；聊天中介挂起等交付）",
     false,
     {
       projectId: projectField,
       sceneId: { type: "string", required: true, description: "场景 id（须有 generation 规格）" },
       stage: { type: "string", required: true, description: "keyframe | visual" },
+      candidateIndex: { type: "integer", required: false, description: "visual 候选位 0 起（< takesPerShot，默认 0；keyframe 禁止）" },
+      anchorRole: { type: "string", required: false, description: "keyframe 双单锚角色 first-frame|last-frame（stage=keyframe 必填，visual 禁止）" },
       providerId: { type: "string", required: false, description: "指定生成 Provider；省略=协商选择" },
       variant: { type: "string", required: false, description: "变体名（画幅），省略=基础规格" },
       ttlMs: { type: "integer", required: false, description: "履约有效期毫秒（默认 24h）" },
@@ -619,6 +621,10 @@ export const toolDefs: readonly ToolDef[] = [
       const stage = str(input, "stage");
       if (stage !== "keyframe" && stage !== "visual") {
         return err({ kind: "validation", message: `stage 不合法: ${stage}` });
+      }
+      const anchorRole = input["anchorRole"] as string | undefined;
+      if (anchorRole !== undefined && anchorRole !== "first-frame" && anchorRole !== "last-frame") {
+        return err({ kind: "validation", message: `anchorRole 必须是 first-frame|last-frame: ${anchorRole}` });
       }
       const rights = input["rightsRequirement"] as string | undefined;
       if (rights !== undefined && rights !== "any" && rights !== "commercial-confirmed") {
@@ -638,6 +644,9 @@ export const toolDefs: readonly ToolDef[] = [
         {
           sceneId: str(input, "sceneId"),
           stage,
+          ...(input["candidateIndex"] !== undefined
+            ? { candidateIndex: int(input, "candidateIndex") } : {}),
+          ...(anchorRole ? { anchorRole: anchorRole as "first-frame" | "last-frame" } : {}),
           ...((input["providerId"] as string | undefined)
             ? { providerId: input["providerId"] as string } : {}),
           variant: (input["variant"] as string | undefined) ?? null,
@@ -653,7 +662,7 @@ export const toolDefs: readonly ToolDef[] = [
       );
     }),
   defineTool("fulfillment_deliver",
-    "交付生成结果（字节 base64 或已登记素材哈希；冻结为内容寻址素材+出处+账本，幂等）",
+    "结构化回报交付生成结果（字节 base64 或已登记素材哈希；实际提示词/成本向量/生成参数/firstLastFrameUsed 结构化，note 自由文本；冻结素材+出处+账本，visual 自动记 take，幂等）",
     false,
     {
       projectId: projectField,
@@ -670,6 +679,10 @@ export const toolDefs: readonly ToolDef[] = [
       costCurrencyMinor: { type: "integer", required: false, description: "实际货币成本（最小单位，默认=预估）" },
       costQuotaUnits: { type: "integer", required: false, description: "实际配额（图片张数/视频段数，默认=预估）" },
       costWallClockMs: { type: "integer", required: false, description: "实际墙钟毫秒（默认=预估）" },
+      actualPrompt: { type: "string", required: false, description: "实际使用提示词（润色后用词必填回报；省略=订单提示词未润色）" },
+      params: { type: "string[]", required: false, description: "生成参数 key=value 数组（如 model=…/seed=…；系统字段不许覆盖）" },
+      firstLastFrameUsed: { type: "boolean", required: false, description: "是否实际使用尾帧锚（聊天中介双锚单必填如实声明）" },
+      note: { type: "string", required: false, description: "自由文本创作说明/自检叙述" },
       ...writeFields,
     },
     async (service, input) => {
@@ -688,6 +701,14 @@ export const toolDefs: readonly ToolDef[] = [
       if (input["costCurrencyMinor"] !== undefined) cost.currencyMinor = int(input, "costCurrencyMinor");
       if (input["costQuotaUnits"] !== undefined) cost.quotaUnits = int(input, "costQuotaUnits");
       if (input["costWallClockMs"] !== undefined) cost.wallClockMs = int(input, "costWallClockMs");
+      const params: Record<string, string> = {};
+      for (const entry of (input["params"] as readonly string[] | undefined) ?? []) {
+        const eq = entry.indexOf("=");
+        if (eq <= 0) {
+          return err({ kind: "validation", message: `params 项须为 key=value: ${entry}` });
+        }
+        params[entry.slice(0, eq)] = entry.slice(eq + 1);
+      }
       return service.deliverFulfillment(
         id.value,
         str(input, "fulfillmentId"),
@@ -702,6 +723,13 @@ export const toolDefs: readonly ToolDef[] = [
           rights,
           deliveredBy: str(input, "deliveredBy"),
           ...(Object.keys(cost).length > 0 ? { cost } : {}),
+          ...(Object.keys(params).length > 0 ? { params } : {}),
+          ...((input["actualPrompt"] as string | undefined)
+            ? { actualPrompt: input["actualPrompt"] as string } : {}),
+          ...(input["firstLastFrameUsed"] !== undefined
+            ? { firstLastFrameUsed: input["firstLastFrameUsed"] as boolean } : {}),
+          ...((input["note"] as string | undefined)
+            ? { note: input["note"] as string } : {}),
         },
         str(input, "idempotencyKey"),
         int(input, "expectedRevision"),
@@ -742,11 +770,12 @@ export const toolDefs: readonly ToolDef[] = [
       );
     }),
   defineTool("keyframe_propose",
-    "已交付关键帧做成提案待审批（approve 绑定哈希+审批人+时间，apply 后放行生成）",
+    "已交付首尾双锚关键帧成对做成提案待审批（双单同镜一首一尾；approve 绑定哈希+审批人+时间，apply 后放行 visual）",
     false,
     {
       projectId: projectField,
-      fulfillmentId: { type: "string", required: true, description: "已交付关键帧履约单 id" },
+      firstFulfillmentId: { type: "string", required: true, description: "已交付首帧锚关键帧履约单 id（anchorRole=first-frame）" },
+      lastFulfillmentId: { type: "string", required: true, description: "已交付尾帧锚关键帧履约单 id（anchorRole=last-frame）" },
       author: { type: "string", required: true, description: "提案作者" },
       ...writeFields,
     },
@@ -754,12 +783,12 @@ export const toolDefs: readonly ToolDef[] = [
       const id = parseProjectId(str(input, "projectId"));
       if (!id.ok) return id;
       return service.keyframePropose(
-        id.value, str(input, "fulfillmentId"), str(input, "author"),
-        str(input, "idempotencyKey"), int(input, "expectedRevision"),
+        id.value, str(input, "firstFulfillmentId"), str(input, "lastFulfillmentId"),
+        str(input, "author"), str(input, "idempotencyKey"), int(input, "expectedRevision"),
       );
     }),
   defineTool("comic_drama_recipe",
-    "漫剧配方：系列圣经+剧本 IR（集/幕/场/镜/节拍）→多音色配音主时钟→镜头规格编译→生成组关键帧先批→混排多规格→QA（创建新项目，expectedRevision=0；生成待履约/待审批时返回 awaiting，外部交付+审批后 generation_resume）",
+    "漫剧配方：系列圣经+剧本 IR（集/幕/场/镜/节拍）→多音色配音主时钟→镜头规格编译→生成组关键帧先批→混排多规格→QA（创建新项目，expectedRevision=0；生成待履约/待审批/待验证镜/待挑片时返回 awaiting-*，外部交付+审批+QA+挑片后 generation_resume）",
     false,
     {
       projectId: { type: "string", required: false, description: "项目 id（便捷路由注入，须与 script.projectId 一致）" },
@@ -818,7 +847,7 @@ export const toolDefs: readonly ToolDef[] = [
       );
     }),
   defineTool("generation_resume",
-    "生成闭环续跑：外部交付/审批后继续关键帧→生成→混排回填→多规格渲染→QA（漫剧/生成混排共用）",
+    "生成闭环续跑：外部交付/审批/QA/挑片后继续双锚关键帧→验证镜→多候选生成→挑片回填→多规格渲染→QA（漫剧/生成混排共用）",
     false,
     {
       projectId: projectField,
@@ -875,7 +904,7 @@ export const toolDefs: readonly ToolDef[] = [
     async (service, input) =>
       service.bibleGet(str(input, "bibleId"), input["version"] as number | undefined)),
   defineTool("script_validate",
-    "剧本 IR 校验（集/幕/场/镜/节拍 + 圣经引用 + 锚点边/morph 拒绝；纯查询）",
+    "剧本 IR 校验（集/幕/场/镜/节拍 + verificationShotId/takesPerShot + 圣经引用 + 锚点边/morph 拒绝；纯查询）",
     true,
     {
       projectId: { type: "string", required: false, description: "项目 id（便捷路由注入）" },
@@ -930,7 +959,7 @@ export const toolDefs: readonly ToolDef[] = [
       });
     }),
   defineTool("take_list",
-    "生成候选集列表（可选 shotId 过滤；选中 take 与素材哈希）",
+    "生成候选集列表（可选 shotId 过滤；选中 take/素材哈希/selection 挑片记录，未挑片 selectedTakeId=null）",
     true,
     {
       projectId: projectField,
@@ -942,7 +971,7 @@ export const toolDefs: readonly ToolDef[] = [
       return service.takeList(id.value, input["shotId"] as string | undefined);
     }),
   defineTool("take_record",
-    "记一条生成候选 take（成本进账本，首条自动选中；废片不免费）",
+    "手工补记一条生成候选 take（成本进账本，不自动选中；visual 交付已自动记 take，此为外部候选补记；废片不免费）",
     false,
     {
       projectId: projectField,
@@ -974,13 +1003,15 @@ export const toolDefs: readonly ToolDef[] = [
       }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
   defineTool("take_select",
-    "换选候选 take（返回失效范围：该镜 + tail-head 连续性链下游；选中素材经提案门进时间轴，审批应用后生效）",
+    "挑片/换选候选 take（须有该 take 的 QA 记录且动态项覆盖；动态项未全 pass 带警告选须 reviewer+warningReason；返回失效范围，选中素材经提案门进时间轴）",
     false,
     {
       projectId: projectField,
       shotId: { type: "string", required: true, description: "镜头 id" },
       takeId: { type: "string", required: true, description: "选中 take id" },
       author: { type: "string", required: false, description: "提案作者（默认 local-user）" },
+      reviewer: { type: "string", required: false, description: "挑片者（默认 author；带警告选落 selection 记录）" },
+      warningReason: { type: "string", required: false, description: "带警告选理由（动态项未全 pass 时必填）" },
       ...writeFields,
     },
     async (service, input) => {
@@ -990,6 +1021,8 @@ export const toolDefs: readonly ToolDef[] = [
         id.value, str(input, "shotId"), str(input, "takeId"),
         str(input, "idempotencyKey"), int(input, "expectedRevision"),
         input["author"] as string | undefined,
+        input["reviewer"] as string | undefined,
+        input["warningReason"] as string | undefined,
       );
     }),
   defineTool("continuity_list",
@@ -1005,17 +1038,18 @@ export const toolDefs: readonly ToolDef[] = [
       return service.continuityList(id.value, input["shotId"] as string | undefined);
     }),
   defineTool("continuity_record",
-    "记一条连续性 QA（参考 vs 抽帧，verdict pending|pass|drift|fail + 质感逐项 qualityItems；drift/fail 记账触发重抽）",
+    "记一条连续性 QA（参考 vs 抽帧，takeId 绑定候选，verdict + 质感逐项 qualityItems 须一致；生成镜须覆盖动态五项，缺项拒绝；drift/fail 记账触发重抽）",
     false,
     {
       projectId: projectField,
       checkId: { type: "string", required: true, description: "检查 id（不可改写）" },
       shotId: { type: "string", required: true, description: "镜头 id" },
+      takeId: { type: "string", required: false, description: "被查候选 take id（挑片门/验证镜判定须绑定）" },
       referenceRole: { type: "string", required: true, description: "character|location|style|prop" },
       referenceAsset: { type: "string", required: true, description: "圣经参考素材哈希" },
       frameAsset: { type: "string", required: true, description: "被查帧素材哈希" },
       verdict: { type: "string", required: true, description: "pending|pass|drift|fail" },
-      qualityItems: { type: "string[]", required: true, description: "质感逐项判定 item:verdict 数组（item 见检查表 docs/10.8）" },
+      qualityItems: { type: "string[]", required: true, description: "质感逐项判定 item:verdict 数组（item 见检查表 docs/10.8/11.2，生成镜动态五项必备）" },
       reviewerKind: { type: "string", required: true, description: "human|vision-provider" },
       reviewerId: { type: "string", required: true, description: "审查者标识" },
       note: { type: "string", required: true, description: "检查备注" },
@@ -1034,6 +1068,8 @@ export const toolDefs: readonly ToolDef[] = [
       }
       return service.continuityRecord(id.value, {
         checkId: str(input, "checkId"), shotId: str(input, "shotId"),
+        ...((input["takeId"] as string | undefined)
+          ? { takeId: input["takeId"] as string } : {}),
         referenceRole: role as "character" | "location" | "style" | "prop",
         referenceAsset: str(input, "referenceAsset"), frameAsset: str(input, "frameAsset"),
         verdict: verdict as "pending" | "pass" | "drift" | "fail",
@@ -1042,7 +1078,7 @@ export const toolDefs: readonly ToolDef[] = [
       }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
   defineTool("music_track_put",
-    "音乐轨交付（ADR-019）：字节登记素材（出处/权利必填）+ musicTrack 意见；BPM 须与主时钟一致，换轨只失效 concat+qa",
+    "音乐轨交付（ADR-019/027）：字节登记素材（出处/权利必填）+ musicTrack 意见；BPM 须与主时钟一致，可带 beatMap 乐句/重音/呼吸结构校验 cue 对齐，换轨只失效 concat+qa",
     false,
     {
       projectId: projectField,
@@ -1055,6 +1091,7 @@ export const toolDefs: readonly ToolDef[] = [
       offsetTicks: { type: "integer", required: false, description: "轨内对齐偏移 tick" },
       gainPermille: { type: "integer", required: false, description: "混音增益千分比 0..1000" },
       deliveredBy: { type: "string", required: true, description: "交付方标识" },
+      beatMap: { type: "script", required: false, description: "音乐结构 {bpm,phrases[{startBeat,beats,accentBeats,breathBeats}]}（声明时校验 cue 对齐）" },
       ...writeFields,
     },
     async (service, input) => {
@@ -1074,6 +1111,7 @@ export const toolDefs: readonly ToolDef[] = [
         ...(input["offsetTicks"] !== undefined ? { offsetTicks: int(input, "offsetTicks") } : {}),
         ...(input["gainPermille"] !== undefined ? { gainPermille: int(input, "gainPermille") } : {}),
         deliveredBy: str(input, "deliveredBy"),
+        ...(input["beatMap"] !== undefined ? { beatMap: input["beatMap"] } : {}),
       }, str(input, "idempotencyKey"), int(input, "expectedRevision"));
     }),
 ];

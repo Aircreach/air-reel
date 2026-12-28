@@ -523,7 +523,7 @@ async function main(argv: readonly string[]): Promise<void> {
         ? unwrap(parseSeriesBible(record["bible"]))
         : undefined;
       const script = unwrap(parseScriptIr(
-        { episodes: record["episodes"] }, bible,
+        { clock: record["clock"], episodes: record["episodes"] }, bible,
       ));
       if (command === "script-validate") {
         const flat = flattenScript(script);

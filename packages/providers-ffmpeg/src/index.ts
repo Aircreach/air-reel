@@ -37,6 +37,7 @@ export const ffmpegProvider: AutomaticProviderContract = {
     maxWidth: 7680,
     maxHeight: 4320,
     rights: "commercial-confirmed",
+    firstLastFrame: false,
     license: {
       class: "copyleft",
       note: "系统 FFmpeg 本机构建 --enable-gpl（GPL v2+，docs/04 登记）；子进程调用、不随仓分发，permissive-only 可过滤",

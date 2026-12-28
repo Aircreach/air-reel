@@ -1,5 +1,6 @@
-// generated 配方：脚本→配音主时钟→分镜+角色意见→关键帧请求→履约→
-// 关键帧提案审批→生成镜头+代码镜头混排→多规格→QA（ADR-015）。
+// generated 配方：脚本→配音主时钟→分镜+角色意见→整批双锚关键帧
+// →成对审批→验证镜多候选→QA/挑片放行→整批多候选→逐镜挑片→
+// 选中回填混排→多规格→QA（ADR-015/024/025）。
 // 配方是组合不是新原语：生成经 platform service 工具面（与 HTTP/MCP
 // 同一语义），Provider 以端口注入，配方不认识具体生成服务。
 // 聊天中介通道：有 fulfillmentDriver（适配层注入）则同步履约；无驱动
@@ -23,13 +24,21 @@ import {
   type Tick,
 } from "@aircreach/air-reel-core";
 import {
+  DEFAULT_TAKES_PER_SHOT,
   checkKeyframeGate,
   composeGenerationPrompt,
   generationGroups,
   isAssetRights,
+  parseActionCue,
+  parseBeatMap,
+  parseMasterClock,
+  type ActionCue,
   type AssetRights,
   listVariants,
   projectCharacters,
+  projectGenerationPlan,
+  selectedTake,
+  verificationPassed,
   proposalHash,
   type MusicClock,
   projectScenes,
@@ -86,6 +95,9 @@ export interface GeneratedCharacter {
 export interface GeneratedScene extends ExplainerScene {
   /** 音乐节拍主时钟定长（ADR-019）：给定时跳过配音，narration 可空。 */
   readonly durationTicks?: number;
+  /** 动作节拍表（ADR-023）：music 时钟生成场景必填（舞蹈镜强校验
+   * 经 IR 入口）；narration 时可选，与旁白节拍共存。 */
+  readonly actionCues?: readonly ActionCue[];
   readonly generation?: {
     readonly prompt: string;
     readonly kind: "image" | "video";
@@ -105,6 +117,10 @@ export interface GeneratedScene extends ExplainerScene {
 export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
   readonly characters?: readonly GeneratedCharacter[];
   readonly scenes: readonly GeneratedScene[];
+  /** 验证镜 sceneId（ADR-024）：music 脚本必填、其余可选。 */
+  readonly verificationShotId?: string;
+  /** 每镜 visual 候选数（默认 3，1–10）。 */
+  readonly takesPerShot?: number;
   /** 指定生成 Provider；省略=协商选择。 */
   readonly generationProviderId?: string;
   /** 音乐主时钟（ADR-019）：clock 意见 + 可选轨文件导入登记。 */
@@ -117,6 +133,7 @@ export interface GeneratedScript extends Omit<ExplainerScript, "scenes"> {
       readonly rights?: AssetRights;
       readonly offsetTicks?: number;
       readonly gainPermille?: number;
+      readonly beatMap?: import("@aircreach/air-reel-domain").BeatMap;
     };
   };
   /** 附加意见（长视频模型 scriptIr/seriesBible 引用，docs/10）：随配方落层。 */
@@ -187,6 +204,20 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
       },
     };
   }
+  for (const [i, scene] of scenes.entries()) {
+    const rawCues = rawScenes[i]?.["actionCues"];
+    if (rawCues === undefined) continue;
+    if (!Array.isArray(rawCues)) {
+      return err({ kind: "validation", message: `scenes[${i}].actionCues 必须是数组（动作节拍表）` });
+    }
+    const cues: ActionCue[] = [];
+    for (const [ci, rawCue] of rawCues.entries()) {
+      const cue = parseActionCue(rawCue, `scenes[${i}].actionCues[${ci}]`);
+      if (!cue.ok) return cue;
+      cues.push(cue.value);
+    }
+    scenes[i] = { ...scene, actionCues: cues };
+  }
   const characters: GeneratedCharacter[] = [];
   if (raw["characters"] !== undefined) {
     if (!Array.isArray(raw["characters"])) {
@@ -246,10 +277,74 @@ export function parseGeneratedScript(raw: unknown): Result<GeneratedScript> {
       }
     }
   }
+  let verificationShotId: string | undefined;
+  if (raw["verificationShotId"] !== undefined) {
+    if (typeof raw["verificationShotId"] !== "string" || raw["verificationShotId"] === "") {
+      return err({ kind: "validation", message: "script.verificationShotId 必须是非空字符串" });
+    }
+    verificationShotId = raw["verificationShotId"];
+    const known = scenes.some(
+      (scene) => scene.generation &&
+        (scene.id === verificationShotId || scene.generation.groupId === verificationShotId),
+    );
+    if (!known) {
+      return err({
+        kind: "validation",
+        message: `script.verificationShotId ${verificationShotId} 不是生成场景/生成组 id`,
+      });
+    }
+  }
+  let takesPerShot: number | undefined;
+  if (raw["takesPerShot"] !== undefined) {
+    const v = raw["takesPerShot"];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 10) {
+      return err({ kind: "validation", message: "script.takesPerShot 必须是 1..10 整数（默认 3）" });
+    }
+    takesPerShot = v;
+  }
+  let music: GeneratedScript["music"];
+  if (raw["music"] !== undefined) {
+    if (!isRecord(raw["music"])) {
+      return err({ kind: "validation", message: "script.music 必须是对象 {clock, trackFile?}" });
+    }
+    const clock = parseMasterClock(raw["music"]["clock"]);
+    if (!clock.ok) return clock;
+    if (clock.value.kind !== "music") {
+      return err({ kind: "validation", message: "script.music.clock.kind 必须是 music" });
+    }
+    let trackFile: NonNullable<GeneratedScript["music"]>["trackFile"];
+    const rawTrack = raw["music"]["trackFile"];
+    if (rawTrack !== undefined) {
+      if (!isRecord(rawTrack) || typeof rawTrack["file"] !== "string" ||
+          typeof rawTrack["source"] !== "string" || typeof rawTrack["license"] !== "string" ||
+          (rawTrack["rights"] !== undefined && !isAssetRights(rawTrack["rights"]))) {
+        return err({ kind: "validation", message: "script.music.trackFile 须含 file/source/license（出处即数据）" });
+      }
+      let beatMap: NonNullable<typeof trackFile>["beatMap"];
+      if (rawTrack["beatMap"] !== undefined) {
+        const parsed = parseBeatMap(rawTrack["beatMap"], "script.music.trackFile.beatMap");
+        if (!parsed.ok) return parsed;
+        beatMap = parsed.value;
+      }
+      trackFile = {
+        file: rawTrack["file"] as string,
+        source: rawTrack["source"] as string,
+        license: rawTrack["license"] as string,
+        ...(rawTrack["rights"] !== undefined ? { rights: rawTrack["rights"] as AssetRights } : {}),
+        ...(typeof rawTrack["offsetTicks"] === "number" ? { offsetTicks: rawTrack["offsetTicks"] } : {}),
+        ...(typeof rawTrack["gainPermille"] === "number" ? { gainPermille: rawTrack["gainPermille"] } : {}),
+        ...(beatMap ? { beatMap } : {}),
+      };
+    }
+    music = { clock: clock.value, ...(trackFile ? { trackFile } : {}) };
+  }
   return ok({
     ...base.value,
     scenes,
     ...(characters.length > 0 ? { characters } : {}),
+    ...(verificationShotId !== undefined ? { verificationShotId } : {}),
+    ...(takesPerShot !== undefined ? { takesPerShot } : {}),
+    ...(music ? { music } : {}),
     ...(typeof raw["generationProviderId"] === "string" && raw["generationProviderId"] !== ""
       ? { generationProviderId: raw["generationProviderId"] }
       : {}),
@@ -266,6 +361,11 @@ export type FulfillmentDriver = (request: GenerationRequest) => Promise<
     readonly rights: AssetRights;
     readonly deliveredBy: string;
     readonly cost?: CostVector;
+    /** 结构化回报（ADR-026）：实际用词/参数/尾锚使用/note。 */
+    readonly actualPrompt?: string;
+    readonly params?: Readonly<Record<string, string>>;
+    readonly firstLastFrameUsed?: boolean;
+    readonly note?: string;
   }>
 >;
 
@@ -283,7 +383,8 @@ export type GeneratedReport =
         readonly proposalId: string;
         readonly proposalHash: string;
         readonly sceneId: string;
-        readonly fulfillmentId: string;
+        readonly firstFulfillmentId: string;
+        readonly lastFulfillmentId: string;
         readonly author: string;
       }[];
       readonly detail: string;
@@ -295,9 +396,24 @@ export type GeneratedReport =
       readonly pending: readonly {
         readonly id: string;
         readonly sceneId: string;
+        readonly shotId: string;
         readonly stage: string;
+        readonly candidateIndex: number | null;
+        readonly anchorRole: string | null;
+        readonly verification: boolean;
         readonly providerId: string;
         readonly prompt: string;
+      }[];
+      readonly detail: string;
+    }
+  | {
+      readonly status: "awaiting-verification" | "awaiting-selection";
+      readonly project: string;
+      readonly revision: number;
+      readonly pending: readonly {
+        readonly shotId: string;
+        readonly takeIds: readonly string[];
+        readonly selectedTakeId: string | null;
       }[];
       readonly detail: string;
     }
@@ -590,14 +706,28 @@ export async function runGeneratedRecipe(
       configOpinions, "生成配方 runtime 锁定/预算意见");
     if (!r.ok) return r;
   }
-  if (script.extraOpinions && Object.keys(script.extraOpinions).length > 0) {
+  {
+    // scriptIr + generationPlan 意见恒落盘（ADR-024）：resume/发单门/
+    // 渲染门凭此判定验证镜与候选数，订单 cues/quality 由此派生。
+    // 漫剧 extraOpinions.scriptIr 为真 IR 优先；生成脚本用入口 IR。
+    const opinions: Record<string, JsonValue> = {
+      ...(script.extraOpinions ?? {}),
+      scriptIr: (script.extraOpinions?.["scriptIr"] ??
+        JSON.parse(JSON.stringify(ir.value)) as JsonValue),
+      generationPlan: {
+        ...(script.verificationShotId !== undefined
+          ? { verificationShotId: script.verificationShotId }
+          : {}),
+        takesPerShot: script.takesPerShot ?? DEFAULT_TAKES_PER_SHOT,
+      },
+    };
     const r = await dispatchLayer(bus, meta.id, "longform", 25, "longform", author,
-      script.extraOpinions, "长视频业务模型意见（剧本 IR/圣经引用）");
+      opinions, "长视频业务模型意见（剧本 IR/生成计划/圣经引用）");
     if (!r.ok) return r;
   }
   if (script.music) {
     const opinions: Record<string, JsonValue> = {
-      musicClock: { ...script.music.clock },
+      musicClock: JSON.parse(JSON.stringify(script.music.clock)) as JsonValue,
     };
     if (script.music.trackFile) {
       const track = script.music.trackFile;
@@ -619,6 +749,9 @@ export async function runGeneratedRecipe(
         assetHash: hash.value, bpm: script.music.clock.bpm,
         offsetTicks: track.offsetTicks ?? 0,
         gainPermille: track.gainPermille ?? 1000,
+        ...(track.beatMap
+          ? { beatMap: JSON.parse(JSON.stringify(track.beatMap)) as JsonValue }
+          : {}),
       };
     }
     const r = await dispatchLayer(bus, meta.id, "music", 26, "music", author,
@@ -661,8 +794,10 @@ export interface ContinueGeneratedOptions {
 }
 
 /**
- * 继续生成闭环（外部交付/审批后 resume 入口）：关键帧→审批→生成→
- * 混排回填→多规格渲染→QA。已完成的阶段凭状态跳过（幂等续跑）。
+ * 继续生成闭环（外部交付/审批/QA/挑片后 resume 入口）：整批双锚
+ * 关键帧→成对审批→验证镜→多候选→挑片→回填→多规格渲染→QA。
+ * 已完成的阶段凭状态跳过（幂等续跑）；停点 awaiting-fulfillment/
+ * awaiting-approval/awaiting-verification/awaiting-selection。
  */
 export async function continueGeneratedRecipe(
   store: FileStore,
@@ -702,6 +837,7 @@ export async function continueGeneratedRecipe(
       bytes: Uint8Array; mediaType: string; license: string;
       rights: AssetRights; deliveredBy: string; cost?: CostVector;
       params?: Readonly<Record<string, string>>;
+      actualPrompt?: string; firstLastFrameUsed?: boolean; note?: string;
     } | null = null;
     if (provider?.fulfillment === "automatic-api") {
       // 自动生成口即契约 execute 的 generation 变体（ADR-016）。
@@ -736,6 +872,10 @@ export async function continueGeneratedRecipe(
         deliveredBy: provider.id,
         cost: outcome.value.cost,
         ...(outcome.value.params ? { params: outcome.value.params } : {}),
+        ...(outcome.value.actualPrompt ? { actualPrompt: outcome.value.actualPrompt } : {}),
+        ...(outcome.value.firstLastFrameUsed !== undefined
+          ? { firstLastFrameUsed: outcome.value.firstLastFrameUsed } : {}),
+        ...(outcome.value.note ? { note: outcome.value.note } : {}),
       };
     } else if (ports.fulfillmentDriver) {
       const driven = await ports.fulfillmentDriver(record.request);
@@ -757,6 +897,10 @@ export async function continueGeneratedRecipe(
         deliveredBy: delivery.deliveredBy,
         ...(delivery.cost ? { cost: delivery.cost } : {}),
         ...(delivery.params ? { params: delivery.params } : {}),
+        ...(delivery.actualPrompt ? { actualPrompt: delivery.actualPrompt } : {}),
+        ...(delivery.firstLastFrameUsed !== undefined
+          ? { firstLastFrameUsed: delivery.firstLastFrameUsed } : {}),
+        ...(delivery.note ? { note: delivery.note } : {}),
       },
       `deliver-${record.request.id}`,
       rev.value,
@@ -783,12 +927,18 @@ export async function continueGeneratedRecipe(
   const requestAndFulfill = async (
     sceneId: string,
     stage: "keyframe" | "visual",
+    slot: {
+      readonly candidateIndex?: number;
+      readonly anchorRole?: "first-frame" | "last-frame";
+    } = {},
   ): Promise<Result<FulfillmentRecord | "awaiting">> => {
     const swept = await service.sweepFulfillments(projectId);
     if (!swept.ok) return swept;
     const records = swept.value;
     const prior = records.filter(
-      (r) => r.request.sceneId === sceneId && r.request.stage === stage,
+      (r) => r.request.sceneId === sceneId && r.request.stage === stage &&
+        r.request.candidateIndex === (slot.candidateIndex ?? null) &&
+        r.request.anchorRole === (slot.anchorRole ?? null),
     );
     const reusable = [...prior].reverse().find(
       (r) => r.status === "requested" || r.status === "fulfilled",
@@ -821,12 +971,15 @@ export async function continueGeneratedRecipe(
         projectId,
         {
           sceneId, stage,
+          ...(slot.candidateIndex !== undefined
+            ? { candidateIndex: slot.candidateIndex } : {}),
+          ...(slot.anchorRole ? { anchorRole: slot.anchorRole } : {}),
           ...((await generationProviderId())
             ? { providerId: (await generationProviderId()) as string } : {}),
           rightsRequirement: options.rightsRequirement ?? "any",
           licenseRequirement: options.licenseRequirement ?? "any",
         },
-        `gen-req-${sceneId}-${stage}-${prior.length}-${rev.value}`,
+        `gen-req-${sceneId}-${stage}-${slot.candidateIndex ?? slot.anchorRole ?? "x"}-${prior.length}-${rev.value}`,
         rev.value,
       );
       if (!requested.ok) return requested;
@@ -850,207 +1003,382 @@ export async function continueGeneratedRecipe(
       project: projectId,
       revision: rev.value,
       pending: pending.map((r) => ({
-        id: r.request.id, sceneId: r.request.sceneId, stage: r.request.stage,
+        id: r.request.id, sceneId: r.request.sceneId, shotId: r.request.shotId,
+        stage: r.request.stage, candidateIndex: r.request.candidateIndex,
+        anchorRole: r.request.anchorRole, verification: r.request.verification,
         providerId: r.request.providerId, prompt: r.request.prompt,
       })),
       detail,
     });
   };
 
-  // 关键帧整批发单（ADR-019）：聊天中介无驱动时先为全部待生成组
-  // 发关键帧单再挂起，履约方一次拿到整批，不逐镜往返。组代表 =
-  // 组内首个待生成场景（同组共享一单）。
-  if (!ports.fulfillmentDriver &&
-      ports.generationProviders.every((p) => p.fulfillment !== "automatic-api")) {
+  // 生成组清单（组代表=首成员，shotId=groupId??sceneId）：闭环
+  // 以镜（组）为单位推进，不逐句重复生成/挑片。
+  const generationGroupList = async (): Promise<Result<
+    readonly { shotId: string; representativeId: string; memberIds: readonly string[] }[]
+  >> => {
     const state = await bus.state(projectId);
     if (!state.ok) return state;
     const scenes = projectScenes(state.value);
     if (!scenes.ok) return scenes;
-    const characters = projectCharacters(state.value);
-    if (!characters.ok) return characters;
-    const seenGroups = new Set<string>();
-    for (const scene of scenes.value) {
-      if (!scene.generation?.keyframe || scene.visualAsset) continue;
-      const groupKey = scene.generation.groupId ?? scene.id;
-      if (seenGroups.has(groupKey)) continue;
-      seenGroups.add(groupKey);
-      const composed = composeGenerationPrompt(scene, characters.value);
-      if (!composed.ok) return composed;
-      if (checkKeyframeGate(state.value, scene, composed.value).ok) continue;
-      const issued = await requestAndFulfill(scene.id, "keyframe");
-      if (!issued.ok) return issued;
-    }
-  }
-
-  // 逐生成场景：关键帧（请求→履约→提案→审批→应用）→ 生成 → 收集成品。
-  const generatedAssets = new Map<string, { asset: string; kind: string; keyframe?: string }>();
-  for (;;) {
-    const state = await bus.state(projectId);
-    if (!state.ok) return state;
-    const scenes = projectScenes(state.value);
-    if (!scenes.ok) return scenes;
-    const pendingScenes = scenes.value.filter(
-      (s) => s.generation && !s.visualAsset && !generatedAssets.has(s.id),
-    );
-    if (pendingScenes.length === 0) break;
-    const scene = pendingScenes[0] as (typeof pendingScenes)[number];
-    // 生成组：同组场景共享本次履约（一镜头多句只生成一次），
-    // 组规格不一致在此拒绝，不进履约管线。
     const groups = generationGroups(scenes.value);
     if (!groups.ok) return groups;
-    const groupMembers = scene.generation?.groupId
-      ? (groups.value.get(scene.generation.groupId) ?? [scene])
-      : [scene];
-    if (options.signal?.aborted) {
-      return err({ kind: "capability", message: "配方运行已取消" });
+    const seen = new Set<string>();
+    const out: { shotId: string; representativeId: string; memberIds: readonly string[] }[] = [];
+    for (const scene of scenes.value) {
+      if (!scene.generation) continue;
+      const shotId = scene.generation.groupId ?? scene.id;
+      if (seen.has(shotId)) continue;
+      seen.add(shotId);
+      const members = groups.value.get(shotId) ?? [scene];
+      out.push({
+        shotId,
+        representativeId: (members[0] as (typeof members)[number]).id,
+        memberIds: members.map((m) => m.id),
+      });
     }
-    let keyframeAsset: string | undefined;
-    if (scene.generation?.keyframe) {
+    return ok(out);
+  };
+  const planOf = async () => {
+    const state = await bus.state(projectId);
+    if (!state.ok) return state;
+    return projectGenerationPlan(state.value);
+  };
+  const selectedTakeOf = async (shotId: string) => {
+    const sets = await store.readTakeSets(projectId);
+    if (!sets.ok) return sets;
+    const set = sets.value.find((s) => s.shotId === shotId) ?? null;
+    return ok({ set, selected: set ? selectedTake(set) : null });
+  };
+
+  // ---- 阶段 K1：整批关键帧双单发单/履约（ADR-019/025）----
+  // 聊天中介无驱动时先为全部待生成组发首尾双单再挂起，履约方
+  // 一次拿到整批；有驱动/自动通道同步履约。已批组跳过。
+  const groupListResult = await generationGroupList();
+  if (!groupListResult.ok) return groupListResult;
+  const groupList = groupListResult.value;
+  const keyframePairs = new Map<string, { firstId: string; lastId: string; firstAsset: string }>();
+  {
+    let awaiting = false;
+    for (const group of groupList) {
+      if (options.signal?.aborted) {
+        return err({ kind: "capability", message: "配方运行已取消" });
+      }
+      const state = await bus.state(projectId);
+      if (!state.ok) return state;
+      const scenes = projectScenes(state.value);
+      if (!scenes.ok) return scenes;
+      const scene = scenes.value.find((s) => s.id === group.representativeId);
+      if (!scene?.generation?.keyframe) continue;
       const characters = projectCharacters(state.value);
       if (!characters.ok) return characters;
       const composed = composeGenerationPrompt(scene, characters.value);
       if (!composed.ok) return composed;
       const gate = checkKeyframeGate(state.value, scene, composed.value);
-      if (!gate.ok) {
-        options.onStage?.("keyframe", `场景 ${scene.id} 关键帧请求`);
-        const keyframe = await requestAndFulfill(scene.id, "keyframe");
-        if (!keyframe.ok) return keyframe;
-        if (keyframe.value === "awaiting") {
-          const swept = await service.sweepFulfillments(projectId);
-          if (!swept.ok) return swept;
-          return awaitingReport(
-            swept.value.filter((r) => r.status === "requested"),
-            "关键帧待聊天中介履约：经 fulfillment_deliver 交付后 resume（审批仍走提案）",
-          );
-        }
-        if (keyframe.value.status !== "fulfilled") {
-          return err({ kind: "conflict", message: `关键帧履约单状态 ${keyframe.value.status}` });
-        }
-        // 提案 → 审批（哈希+审批人+时间）→ 应用，未批不放行。
-        // 默认不自批：无显式代批资格时停在 awaiting-approval，外部
-        // approve 后 resume 直接应用已批提案（不重复提案/审批）。
-        const fulfillmentId = keyframe.value.request.id;
-        const findProposal = async (): Promise<Result<Proposal | undefined>> => {
-          const proposals = await bus.proposals(projectId);
-          if (!proposals.ok) return proposals;
-          return ok(proposals.value.find((p) =>
-            p.commands.some((c) => {
-              if (c.body.kind !== "add-layer") return false;
-              const keyframes = c.body.layer.opinions["keyframes"];
-              if (!isRecord(keyframes)) return false;
-              const entry = keyframes[scene.id];
-              return isRecord(entry) && entry["requestId"] === fulfillmentId;
-            })));
-        };
-        let proposalResult = await findProposal();
-        if (!proposalResult.ok) return proposalResult;
-        if (!proposalResult.value) {
-          const rev = await revision();
-          if (!rev.ok) return rev;
-          const proposed = await service.keyframePropose(
-            projectId, fulfillmentId, author,
-            `keyframe-propose-${fulfillmentId}`, rev.value,
-          );
-          if (!proposed.ok) return proposed;
-          proposalResult = await findProposal();
-          if (!proposalResult.ok) return proposalResult;
-        }
-        const proposal = proposalResult.value;
-        if (!proposal) {
-          return err({ kind: "not-found", message: "关键帧提案落盘后消失" });
-        }
-        if (proposal.status === "rejected" || proposal.status === "invalidated") {
-          return err({
-            kind: "conflict",
-            message:
-              `关键帧提案 ${proposal.id} 已${proposal.status === "rejected" ? "被拒绝" : "失效"}：` +
-              `请改提示词后重新请求关键帧，或处理提案后 resume`,
-          });
-        }
-        if (proposal.status === "applied") {
-          return err({
-            kind: "conflict",
-            message:
-              `关键帧提案 ${proposal.id} 已应用但关键帧门未通过（提示词/角色已变化）：` +
-              `请重新请求关键帧并审批，或改回原提示词`,
-          });
-        }
-        if (proposal.status === "proposed") {
-          if (!canAutoApprove) {
-            const rev = await revision();
-            if (!rev.ok) return rev;
-            return ok({
-              status: "awaiting-approval",
-              project: projectId,
-              revision: rev.value,
-              pending: [{
-                proposalId: proposal.id,
-                proposalHash: proposalHash(proposal),
-                sceneId: scene.id,
-                fulfillmentId,
-                author: proposal.author,
-              }],
-              detail:
-                `关键帧提案 ${proposal.id} 待审批：外部 approve 后 resume 放行；` +
-                `或显式传入与作者不同的 approver / autoApprove 代批`,
-            });
-          }
-          options.onStage?.(
-            "keyframe-approve",
-            `场景 ${scene.id} 关键帧代批（approver=${approver}` +
-              `${options.autoApprove === true ? ", autoApprove" : ""}）`,
-          );
-          const rev = await revision();
-          if (!rev.ok) return rev;
-          const approved = await service.approve(
-            projectId, proposal.id, proposalHash(proposal),
-            `keyframe-approve-${fulfillmentId}-${approver}`, rev.value, approver,
-          );
-          if (!approved.ok) return approved;
-        }
-        // approved / partially-applied（外部已批或刚代批）：应用放行。
-        const rev = await revision();
-        if (!rev.ok) return rev;
-        const applied = await service.apply(
-          projectId, proposal.id, null,
-          `keyframe-apply-${fulfillmentId}`, rev.value,
-        );
-        if (!applied.ok) return applied;
-        keyframeAsset = keyframe.value.delivery.assetHash;
-      } else {
-        keyframeAsset = gate.value?.assetHash;
+      if (gate.ok && gate.value) {
+        keyframePairs.set(group.shotId, {
+          firstId: gate.value.first.requestId,
+          lastId: gate.value.last.requestId,
+          firstAsset: gate.value.first.assetHash,
+        });
+        continue;
       }
+      options.onStage?.("keyframe", `镜头 ${group.shotId} 首尾双锚关键帧请求`);
+      const first = await requestAndFulfill(scene.id, "keyframe", { anchorRole: "first-frame" });
+      if (!first.ok) return first;
+      const last = await requestAndFulfill(scene.id, "keyframe", { anchorRole: "last-frame" });
+      if (!last.ok) return last;
+      if (first.value === "awaiting" || last.value === "awaiting") {
+        awaiting = true;
+        continue;
+      }
+      if (first.value.status !== "fulfilled" || last.value.status !== "fulfilled") {
+        return err({
+          kind: "conflict",
+          message: `关键帧双单状态 ${first.value.status}/${last.value.status}（镜头 ${group.shotId}）`,
+        });
+      }
+      keyframePairs.set(group.shotId, {
+        firstId: first.value.request.id,
+        lastId: last.value.request.id,
+        firstAsset: first.value.delivery.assetHash,
+      });
     }
-    options.onStage?.("generation", `场景 ${scene.id} 生成请求`);
-    const visual = await requestAndFulfill(scene.id, "visual");
-    if (!visual.ok) return visual;
-    if (visual.value === "awaiting") {
+    if (awaiting) {
       const swept = await service.sweepFulfillments(projectId);
       if (!swept.ok) return swept;
       return awaitingReport(
         swept.value.filter((r) => r.status === "requested"),
-        "生成镜头待聊天中介履约：经 fulfillment_deliver 交付后 resume",
+        "关键帧双锚待聊天中介履约：经 fulfillment_deliver 交付首尾双单后 resume（成对审批仍走提案）",
       );
     }
-    if (visual.value.status !== "fulfilled") {
-      return err({ kind: "conflict", message: `生成履约单状态 ${visual.value.status}` });
+  }
+
+  // ---- 阶段 K2：关键帧双锚成对提案 → 审批 → 应用 ----
+  // 默认不自批：无显式代批资格时停在 awaiting-approval（整批
+  // 提案一并列出），外部 approve 后 resume 直接应用已批提案。
+  {
+    const pendingApprovals: {
+      proposalId: string; proposalHash: string; sceneId: string;
+      firstFulfillmentId: string; lastFulfillmentId: string; author: string;
+    }[] = [];
+    for (const group of groupList) {
+      const pair = keyframePairs.get(group.shotId);
+      if (!pair) continue;
+      const state = await bus.state(projectId);
+      if (!state.ok) return state;
+      const scenes = projectScenes(state.value);
+      if (!scenes.ok) return scenes;
+      const scene = scenes.value.find((s) => s.id === group.representativeId);
+      if (!scene?.generation?.keyframe) continue;
+      const characters = projectCharacters(state.value);
+      if (!characters.ok) return characters;
+      const composed = composeGenerationPrompt(scene, characters.value);
+      if (!composed.ok) return composed;
+      if (checkKeyframeGate(state.value, scene, composed.value).ok) continue;
+      const findProposal = async (): Promise<Result<Proposal | undefined>> => {
+        const proposals = await bus.proposals(projectId);
+        if (!proposals.ok) return proposals;
+        return ok(proposals.value.find((p) =>
+          p.commands.some((c) => {
+            if (c.body.kind !== "add-layer") return false;
+            const keyframes = c.body.layer.opinions["keyframes"];
+            if (!isRecord(keyframes)) return false;
+            const entry = keyframes[scene.id];
+            return isRecord(entry) && isRecord(entry["first"]) &&
+              entry["first"]["requestId"] === pair.firstId &&
+              isRecord(entry["last"]) && entry["last"]["requestId"] === pair.lastId;
+          })));
+      };
+      let proposalResult = await findProposal();
+      if (!proposalResult.ok) return proposalResult;
+      if (!proposalResult.value) {
+        const rev = await revision();
+        if (!rev.ok) return rev;
+        const proposed = await service.keyframePropose(
+          projectId, pair.firstId, pair.lastId, author,
+          `keyframe-propose-${pair.firstId}-${pair.lastId}`, rev.value,
+        );
+        if (!proposed.ok) return proposed;
+        proposalResult = await findProposal();
+        if (!proposalResult.ok) return proposalResult;
+      }
+      const proposal = proposalResult.value;
+      if (!proposal) return err({ kind: "not-found", message: "关键帧提案落盘后消失" });
+      if (proposal.status === "rejected" || proposal.status === "invalidated") {
+        return err({
+          kind: "conflict",
+          message:
+            `关键帧提案 ${proposal.id} 已${proposal.status === "rejected" ? "被拒绝" : "失效"}：` +
+            `请改提示词后重新请求关键帧双单，或处理提案后 resume`,
+        });
+      }
+      if (proposal.status === "applied") {
+        return err({
+          kind: "conflict",
+          message:
+            `关键帧提案 ${proposal.id} 已应用但双锚门未通过（提示词/角色已变化）：` +
+            `请重新请求关键帧双单并审批，或改回原提示词`,
+        });
+      }
+      if (proposal.status === "proposed") {
+        if (!canAutoApprove) {
+          pendingApprovals.push({
+            proposalId: proposal.id,
+            proposalHash: proposalHash(proposal),
+            sceneId: scene.id,
+            firstFulfillmentId: pair.firstId,
+            lastFulfillmentId: pair.lastId,
+            author: proposal.author,
+          });
+          continue;
+        }
+        options.onStage?.(
+          "keyframe-approve",
+          `镜头 ${group.shotId} 关键帧双锚代批（approver=${approver}` +
+            `${options.autoApprove === true ? ", autoApprove" : ""}）`,
+        );
+        const rev = await revision();
+        if (!rev.ok) return rev;
+        const approved = await service.approve(
+          projectId, proposal.id, proposalHash(proposal),
+          `keyframe-approve-${pair.firstId}-${approver}`, rev.value, approver,
+        );
+        if (!approved.ok) return approved;
+      }
+      // approved / partially-applied（外部已批或刚代批）：应用放行。
+      const rev = await revision();
+      if (!rev.ok) return rev;
+      const applied = await service.apply(
+        projectId, proposal.id, null,
+        `keyframe-apply-${pair.firstId}`, rev.value,
+      );
+      if (!applied.ok) return applied;
     }
-    for (const member of groupMembers) {
-      if (member.visualAsset) continue;
-      generatedAssets.set(member.id, {
-        asset: visual.value.delivery.assetHash,
-        kind: scene.generation?.kind ?? "image",
-        ...(keyframeAsset ? { keyframe: keyframeAsset } : {}),
+    if (pendingApprovals.length > 0) {
+      const rev = await revision();
+      if (!rev.ok) return rev;
+      return ok({
+        status: "awaiting-approval",
+        project: projectId,
+        revision: rev.value,
+        pending: pendingApprovals,
+        detail:
+          `关键帧双锚提案 ${pendingApprovals.map((p) => p.proposalId).join(", ")} 待成对审批：` +
+          `外部 approve 后 resume 放行；或显式传入与作者不同的 approver / autoApprove 代批`,
       });
     }
   }
 
-  // 混排回填：生成成品进场景意见（代码镜头不动），一层命令可回滚。
-  if (generatedAssets.size > 0) {
+  // ---- 阶段 V/A：visual 多候选（验证镜先行，ADR-024）----
+  const plan = await planOf();
+  if (!plan.ok) return plan;
+  const ensureVisualCandidates = async (
+    group: (typeof groupList)[number],
+  ): Promise<Result<"done" | "awaiting">> => {
+    const selected = await selectedTakeOf(group.shotId);
+    if (!selected.ok) return selected;
+    if (selected.value.selected) return ok("done");
+    let awaiting = false;
+    for (let candidateIndex = 0; candidateIndex < plan.value.takesPerShot; candidateIndex++) {
+      if (options.signal?.aborted) {
+        return err({ kind: "capability", message: "配方运行已取消" });
+      }
+      options.onStage?.(
+        "generation",
+        `镜头 ${group.shotId} visual 候选 ${candidateIndex + 1}/${plan.value.takesPerShot}`,
+      );
+      const visual = await requestAndFulfill(group.representativeId, "visual", { candidateIndex });
+      if (!visual.ok) return visual;
+      if (visual.value === "awaiting") {
+        awaiting = true;
+        continue;
+      }
+      if (visual.value.status !== "fulfilled") {
+        return err({ kind: "conflict", message: `生成履约单状态 ${visual.value.status}` });
+      }
+    }
+    return ok(awaiting ? "awaiting" : "done");
+  };
+  const awaitingFulfillmentNow = async (detail: string) => {
+    const swept = await service.sweepFulfillments(projectId);
+    if (!swept.ok) return swept;
+    return awaitingReport(swept.value.filter((r) => r.status === "requested"), detail);
+  };
+  if (plan.value.verificationShotId !== undefined) {
+    const verificationGroup = groupList.find(
+      (g) => g.shotId === plan.value.verificationShotId,
+    );
+    if (!verificationGroup) {
+      return err({
+        kind: "not-found",
+        message: `验证镜 ${plan.value.verificationShotId} 不在生成组清单（generationPlan 与场景不一致）`,
+      });
+    }
+    const ensured = await ensureVisualCandidates(verificationGroup);
+    if (!ensured.ok) return ensured;
+    if (ensured.value === "awaiting") {
+      return awaitingFulfillmentNow(
+        "验证镜 visual 候选待聊天中介履约：交付后 QA 动态项判定+挑片，再 resume 放行整批",
+      );
+    }
+    const sets = await store.readTakeSets(projectId);
+    if (!sets.ok) return sets;
+    const checks = await store.readContinuityChecks(projectId);
+    if (!checks.ok) return checks;
+    const verificationSet = sets.value.find(
+      (s) => s.shotId === plan.value.verificationShotId,
+    ) ?? null;
+    if (!verificationPassed(verificationSet, checks.value)) {
+      const rev = await revision();
+      if (!rev.ok) return rev;
+      return ok({
+        status: "awaiting-verification",
+        project: projectId,
+        revision: rev.value,
+        pending: [{
+          shotId: verificationGroup.shotId,
+          takeIds: verificationSet?.takes.map((t) => t.id) ?? [],
+          selectedTakeId: verificationSet?.selectedTakeId ?? null,
+        }],
+        detail:
+          `验证镜 ${verificationGroup.shotId} 未通过：continuity_record 带 takeId 逐项判定` +
+          `（动态五项覆盖）+ take_select 挑片，选中 take QA 总判定 pass 且动态项全 pass ` +
+          `后 resume 放行其余镜；不过则改 cues/提示词重抽验证镜，不整批陪葬`,
+      });
+    }
+  }
+  {
+    let awaiting = false;
+    for (const group of groupList) {
+      const ensured = await ensureVisualCandidates(group);
+      if (!ensured.ok) return ensured;
+      if (ensured.value === "awaiting") awaiting = true;
+    }
+    if (awaiting) {
+      return awaitingFulfillmentNow(
+        "生成镜头 visual 候选待聊天中介履约：经 fulfillment_deliver 交付（自动记 take）后 resume",
+      );
+    }
+  }
+
+  // ---- 阶段 S：逐镜挑片门（未挑片不回填、不渲染）----
+  const generatedAssets = new Map<string, { asset: string; kind: string; keyframe?: string }>();
+  {
+    const unselected: { shotId: string; takeIds: readonly string[]; selectedTakeId: null }[] = [];
     const state = await bus.state(projectId);
     if (!state.ok) return state;
     const scenes = projectScenes(state.value);
     if (!scenes.ok) return scenes;
+    for (const group of groupList) {
+      const selected = await selectedTakeOf(group.shotId);
+      if (!selected.ok) return selected;
+      if (!selected.value.selected) {
+        unselected.push({
+          shotId: group.shotId,
+          takeIds: selected.value.set?.takes.map((t) => t.id) ?? [],
+          selectedTakeId: null,
+        });
+        continue;
+      }
+      const representative = scenes.value.find((s) => s.id === group.representativeId);
+      for (const memberId of group.memberIds) {
+        generatedAssets.set(memberId, {
+          asset: selected.value.selected.assetHash,
+          kind: representative?.generation?.kind ?? selected.value.selected.mediaKind,
+          ...(keyframePairs.has(group.shotId)
+            ? { keyframe: (keyframePairs.get(group.shotId) as { firstAsset: string }).firstAsset }
+            : {}),
+        });
+      }
+    }
+    if (unselected.length > 0) {
+      const rev = await revision();
+      if (!rev.ok) return rev;
+      return ok({
+        status: "awaiting-selection",
+        project: projectId,
+        revision: rev.value,
+        pending: unselected,
+        detail:
+          `镜头 ${unselected.map((u) => u.shotId).join(", ")} 未挑片：continuity_record 带 takeId ` +
+          `判定（动态五项覆盖）+ take_select 选中后 resume；未挑片不静默用首条冒充成品`,
+      });
+    }
+  }
+
+  // 混排回填：选中 take 成品进场景意见（代码镜头不动），一层
+  // 命令可回滚；已回填同素材跳过（幂等续跑不重复落层）。
+  {
+    const state = await bus.state(projectId);
+    if (!state.ok) return state;
+    const scenes = projectScenes(state.value);
+    if (!scenes.ok) return scenes;
+    const needsBackfill = scenes.value.some((s) => {
+      const gen = generatedAssets.get(s.id);
+      return gen !== undefined && s.visualAsset !== gen.asset;
+    });
+    if (needsBackfill) {
     const nextScenes = scenes.value.map((s) => {
       const gen = generatedAssets.get(s.id);
       return gen
@@ -1061,9 +1389,10 @@ export async function continueGeneratedRecipe(
     const r = await dispatchLayer(
       bus, projectId, `generated-${state.value.revision}`, strength, "generation", author,
       { scenes: nextScenes.map(sceneToOpinionJson) },
-      "生成配方混排回填（生成镜头冻结素材进分镜）",
+      "生成配方混排回填（选中 take 冻结素材进分镜）",
     );
     if (!r.ok) return r;
+    }
   }
 
   const state = await bus.state(projectId);

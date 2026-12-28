@@ -16,11 +16,19 @@ import {
 import type { AssetRights } from "./asset.js";
 import { isAssetRights } from "./asset.js";
 import {
+  parseActionCue,
   parseShotQuality,
   qualityNegativeTerms,
   qualityPromptText,
+  subjectHeightWarning,
+  type ActionCue,
   type ShotQuality,
 } from "./quality.js";
+import {
+  parseMasterClock,
+  validateCuesAgainstBeatMap,
+  type MasterClock,
+} from "./music-clock.js";
 import {
   bibleChangedEntries,
   type BibleEntryKey,
@@ -114,7 +122,11 @@ export type ShotVisual =
 export type Beat =
   | { readonly kind: "dialogue"; readonly speaker: string; readonly text: string; readonly subtitle?: string }
   | { readonly kind: "narration"; readonly text: string; readonly subtitle?: string }
-  | { readonly kind: "action"; readonly text: string; readonly subtitle?: string };
+  /** 动作节拍点（docs/11.1，ADR-023）：结构化 cue，自由文本已删。 */
+  | { readonly kind: "action"; readonly cue: ActionCue; readonly subtitle?: string };
+/** 本镜动作节拍表（beats 中 action cue 按声明序；解析期已验升序不重叠）。 */
+export const shotActionCues = (shot: ShotSpec): readonly ActionCue[] =>
+  shot.beats.flatMap((beat) => (beat.kind === "action" ? [beat.cue] : []));
 export interface ShotSpec {
   readonly id: string;
   readonly title?: string;
@@ -161,8 +173,20 @@ export interface ScriptEpisode {
   readonly acts: readonly ScriptAct[];
 }
 export interface ScriptIr {
+  /** 主时钟（ADR-019/023）：music 时 cues 绑节拍网格、舞蹈镜强校验；
+   * narration 时 cue atBeat 为顺序位。缺省解析为 narration。 */
+  readonly clock: MasterClock;
+  /** 验证镜（docs/11.3，ADR-024）：music/舞蹈脚本必填、其余可选；
+   * 声明时必须存在且为 generation 镜。整批关键帧批准后先只发
+   * 验证镜 visual 多候选，QA 动态项全过+挑片才放行其余镜。 */
+  readonly verificationShotId?: string;
+  /** 每镜 visual 候选数（默认 3，1–10）：多候选挑片是常态，
+   * 显式声明 1 即单抽（预算门按此预留预估）。 */
+  readonly takesPerShot: number;
   readonly episodes: readonly ScriptEpisode[];
 }
+/** takesPerShot 缺省值（ADR-024：社区成品率约 1/4，默认 3 候选）。 */
+export const DEFAULT_TAKES_PER_SHOT = 3;
 /** 摊平镜头（带所属场/幕/集与全局序）：失效/锚点/编译的统一遍历口径。 */
 export interface FlatShot {
   readonly episodeId: string;
@@ -252,6 +276,8 @@ export interface CompiledShotPrompt {
   readonly negativePrompt: string;
   readonly referenceAssets: readonly AssetHash[];
   readonly dialect: PromptDialect;
+  /** 编译期风险标注（景别警告带等）：不硬拒，调用方/QA 须可见。 */
+  readonly warnings: readonly string[];
 }
 const FRAMING_ZH: Readonly<Record<Framing, string>> = {
   "extreme-wide": "大远景", wide: "远景", "medium-wide": "中远景",
@@ -267,7 +293,7 @@ const MOVE_ZH: Readonly<Record<CameraMove, string>> = {
   pan: "横摇", tilt: "纵摇", track: "跟随移动", crane: "升降镜头",
   orbit: "环绕镜头", handheld: "手持镜头",
 };
-const SPEED_ZH = { slow: "慢速", normal: "匀速", fast: "快速" } as const;
+const CAMERA_SPEED_ZH = { slow: "慢速", normal: "匀速", fast: "快速" } as const;
 const DIRECTION_ZH = { left: "向左", right: "向右", up: "向上", down: "向下" } as const;
 
 const applyTemplate = (template: string, prompt: string): string =>
@@ -344,9 +370,21 @@ export function compileShotPrompt(
   if (shot.danceMove) {
     subject = `${subject}。接缝舞步「${shot.danceMove.name}」跨切点连续完成：${shot.danceMove.description}，场景在舞步动作中瞬间切换、无额外转场特效、动作不断`;
   }
+  const cues = shotActionCues(shot);
+  const warnings: string[] = [];
   if (shot.quality) {
-    subject = `${subject}。${qualityPromptText(shot.quality)}`;
+    subject = `${subject}。${qualityPromptText(shot.quality, cues)}`;
     negatives.push(...qualityNegativeTerms(shot.quality));
+    const heightWarning = subjectHeightWarning(shot.quality);
+    if (heightWarning) warnings.push(heightWarning);
+  }
+  // 动态项 motion-apex-keyframe 编译注入（docs/11.2/11.4）：首尾
+  // 双锚关键帧均取动作顶点帧（首=entryPose/首 cue 顶点、尾=
+  // exitPose/末 cue 顶点，订单层按 anchorRole 细化），禁静态
+  // 摆拍（模型从静帧出发倾向慢动作）。
+  if (shot.visual.keyframe && cues.length > 0) {
+    subject = `${subject}。首尾双锚关键帧均取动作顶点帧（motion apex）：首帧=入姿态/首 cue 顶点、尾帧=出姿态/末 cue 顶点，裙摆发丝带明显动势与轻微运动模糊感，不是静态摆拍`;
+    negatives.push("静态摆拍", "standing still", "posing");
   }
   subject = applyTemplate(bible.style.prompt, subject);
   if (bible.style.negativePrompt) negatives.push(bible.style.negativePrompt);
@@ -357,7 +395,7 @@ export function compileShotPrompt(
     ANGLE_ZH[shot.angle],
     shot.camera.move === "static"
       ? MOVE_ZH.static
-      : `${SPEED_ZH[shot.camera.speed]}${MOVE_ZH[shot.camera.move]}` +
+      : `${CAMERA_SPEED_ZH[shot.camera.speed]}${MOVE_ZH[shot.camera.move]}` +
         (shot.camera.direction ? DIRECTION_ZH[shot.camera.direction] : "") +
         `（幅度 ${shot.camera.amplitudePermille}‰）`,
   ].join("，");
@@ -369,6 +407,7 @@ export function compileShotPrompt(
     negativePrompt: [...new Set(negatives)].join("，"),
     referenceAssets: [...new Set(refs)],
     dialect,
+    warnings,
   });
 }
 
@@ -538,6 +577,27 @@ function parseShotVisual(raw: unknown, where: string): Result<ShotVisual> {
  */
 export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptIr> {
   if (!isRecord(raw)) return bad("script 必须是对象");
+  const clock = parseMasterClock(raw["clock"]);
+  if (!clock.ok) return clock;
+  let takesPerShot = DEFAULT_TAKES_PER_SHOT;
+  if (raw["takesPerShot"] !== undefined) {
+    const v = raw["takesPerShot"];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 10) {
+      return bad("script.takesPerShot 必须是 1..10 整数（每镜 visual 候选数，默认 3）");
+    }
+    takesPerShot = v;
+  }
+  let verificationShotId: string | undefined;
+  if (raw["verificationShotId"] !== undefined) {
+    if (typeof raw["verificationShotId"] !== "string" || raw["verificationShotId"] === "") {
+      return bad("script.verificationShotId 必须是非空字符串（验证镜 shotId）");
+    }
+    verificationShotId = raw["verificationShotId"];
+  } else if (clock.value.kind === "music") {
+    return bad(
+      "script.verificationShotId music/舞蹈脚本必填（docs/11.3）：指定动作最具代表性的一镜先验证，QA 动态项全过才整批",
+    );
+  }
   if (!Array.isArray(raw["episodes"]) || raw["episodes"].length === 0) {
     return bad("script.episodes 必须是非空数组（集/幕/场/镜/节拍）");
   }
@@ -741,14 +801,14 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
           for (const [bi, beatRaw] of shotRaw["beats"].entries()) {
             const bWhere = `${where}.beats[${bi}]`;
             if (!isRecord(beatRaw)) return bad(`${bWhere} 必须是对象`);
-            const text = reqStr(beatRaw, "text", bWhere);
-            if (!text.ok) return text;
             const subtitle = optStr(beatRaw, "subtitle", bWhere);
             if (!subtitle.ok) return subtitle;
             switch (beatRaw["kind"]) {
               case "dialogue": {
                 const speaker = reqStr(beatRaw, "speaker", bWhere);
                 if (!speaker.ok) return speaker;
+                const text = reqStr(beatRaw, "text", bWhere);
+                if (!text.ok) return text;
                 if (bible && !characterIds.has(speaker.value)) {
                   return bad(`${bWhere} 未定义角色说台词: ${speaker.value}（先在圣经声明）`);
                 }
@@ -758,20 +818,60 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
                 });
                 break;
               }
-              case "narration":
+              case "narration": {
+                const text = reqStr(beatRaw, "text", bWhere);
+                if (!text.ok) return text;
                 beats.push({
                   kind: "narration", text: text.value,
                   ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
                 });
                 break;
-              case "action":
+              }
+              case "action": {
+                if (beatRaw["text"] !== undefined) {
+                  return bad(`${bWhere} action 自由文本已删除（零兼容，ADR-023）：改声明 cue{atBeat,beats,name,accent,body,direction,description} 动作节拍点`);
+                }
+                const cue = parseActionCue(beatRaw["cue"], bWhere);
+                if (!cue.ok) return cue;
                 beats.push({
-                  kind: "action", text: text.value,
+                  kind: "action", cue: cue.value,
                   ...(subtitle.value !== undefined ? { subtitle: subtitle.value } : {}),
                 });
                 break;
+              }
               default:
                 return bad(`${bWhere}.kind 必须是 dialogue|narration|action`);
+            }
+          }
+          // 动作节拍表序列校验（docs/11.1）：升序不重叠恒成立；music
+          // 时钟不超 beatsPerShot；舞蹈镜（music+generation）至少
+          // 2 cue、至少 1 accent、body 并集含 feet 之外至少一项——
+          // 「一镜一动作、上身冻结」解析期拒绝。narration 放宽为
+          // 升序不重叠（atBeat 顺序位，不假装节拍网格）。
+          const cues = beats.flatMap((beat) => (beat.kind === "action" ? [beat.cue] : []));
+          for (const [ci, cue] of cues.entries()) {
+            const prevCue = cues[ci - 1];
+            if (prevCue && cue.atBeat <= prevCue.atBeat) {
+              return bad(`${where} action cues atBeat 必须升序（第 ${ci + 1} 个 cue atBeat=${cue.atBeat} ≤ 前一 ${prevCue.atBeat}）`);
+            }
+            if (prevCue && cue.atBeat < prevCue.atBeat + prevCue.beats) {
+              return bad(`${where} action cues 不得重叠（「${prevCue.name}」占拍 ${prevCue.atBeat}–${prevCue.atBeat + prevCue.beats - 1}，「${cue.name}」atBeat=${cue.atBeat}）`);
+            }
+            if (clock.value.kind === "music" &&
+                cue.atBeat + cue.beats > clock.value.beatsPerShot) {
+              return bad(`${where} action cue「${cue.name}」atBeat+beats=${cue.atBeat + cue.beats} 超 beatsPerShot=${clock.value.beatsPerShot}（music 时钟节拍网格）`);
+            }
+          }
+          if (clock.value.kind === "music" && visual.value.kind === "generation") {
+            if (cues.length < 2) {
+              return bad(`${where} 舞蹈镜（clock=music 且 visual=generation）至少 2 个 action cue（当前 ${cues.length}）：一镜一动作摊满全拍只会匀速慢动作`);
+            }
+            if (!cues.some((cue) => cue.accent === "accent")) {
+              return bad(`${where} 舞蹈镜至少 1 个 accent 重音 cue（落拍定点，舞蹈的「点」不可缺）`);
+            }
+            const bodyUnion = new Set(cues.flatMap((cue) => cue.body));
+            if (![...bodyUnion].some((part) => part !== "feet")) {
+              return bad(`${where} 舞蹈镜 cues body 并集须含 feet 之外至少一项（skirt/arms/shoulders/head/gaze）：上身冻结解析期拒绝`);
             }
           }
           const shot: ShotSpec = {
@@ -809,6 +909,16 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
   // 锚点图跨镜校验：连续性边与锚点来源必须自洽，morph 误用拒绝。
   for (const [index, entry] of flat.entries()) {
     const { shot, where } = entry;
+    // beat map 对齐（ADR-027）：有 beatMap 时 accent/hold/乐句
+    // 边界按音乐结构校验；无 beatMap 回退均匀网格（标注在
+    // script_validate/订单层，不在此假装对齐）。
+    if (clock.value.kind === "music" && clock.value.beatMap) {
+      const aligned = validateCuesAgainstBeatMap(
+        clock.value.beatMap, index, clock.value.beatsPerShot,
+        shotActionCues(shot), where,
+      );
+      if (!aligned.ok) return aligned;
+    }
     const prev = flat[index - 1];
     if (index === 0 && shot.continuity !== undefined) {
       return bad(`${where} 全剧首镜不得声明 continuity（无上一镜；续集用 prior-episode-tail 锚点）`);
@@ -851,6 +961,17 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
       if (!shot.danceMove) {
         return bad(`${where} continuity=${shot.continuity} 必须声明 danceMove（接缝即舞步：转场与舞蹈动作融合，非额外特效）`);
       }
+      // cutBeat 对齐 accent cue（docs/11.1）：切点钉重音不只是节拍
+      // 顶点——入点 cue（atBeat=0）必须是 accent；music 时钟下
+      // cutBeat.beat 须等于本镜入点全局拍序（镜序×beatsPerShot）。
+      const entryCue = shotActionCues(shot)[0];
+      if (!entryCue || entryCue.atBeat !== 0 || entryCue.accent !== "accent") {
+        return bad(`${where} continuity=${shot.continuity} 入点 cue 须为 atBeat=0 的 accent 重音 cue（cutBeat 对齐重音，切点钉动作顶点）`);
+      }
+      if (clock.value.kind === "music" &&
+          shot.cutBeat.beat !== index * clock.value.beatsPerShot) {
+        return bad(`${where} cutBeat.beat=${shot.cutBeat.beat} 与本镜入点全局拍序 ${index * clock.value.beatsPerShot} 不对齐（镜序 ${index}×beatsPerShot ${clock.value.beatsPerShot}）`);
+      }
     } else {
       if (shot.entryPose) {
         return bad(`${where} entryPose 只许 match-action/occlusion-wipe 边声明（当前 ${shot.continuity ?? "首镜无边"}）`);
@@ -879,5 +1000,21 @@ export function parseScriptIr(raw: unknown, bible?: SeriesBible): Result<ScriptI
       return bad(`${where} 首尾双锚必须声明场 locationId（同场景锚定，防 morph）`);
     }
   }
-  return ok({ episodes });
+  if (verificationShotId !== undefined) {
+    const verification = flat.find((entry) => entry.shot.id === verificationShotId);
+    if (!verification) {
+      return bad(`script.verificationShotId 引用不存在的镜头: ${verificationShotId}`);
+    }
+    if (verification.shot.visual.kind !== "generation") {
+      return bad(
+        `script.verificationShotId ${verificationShotId} 必须是 generation 镜（当前 visual=${verification.shot.visual.kind}，验证镜要先抽生成候选验动作）`,
+      );
+    }
+  }
+  return ok({
+    clock: clock.value,
+    ...(verificationShotId !== undefined ? { verificationShotId } : {}),
+    takesPerShot,
+    episodes,
+  });
 }

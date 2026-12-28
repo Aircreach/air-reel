@@ -15,10 +15,10 @@ import {
 import {
   bibleHash,
   compileShotPrompt,
+  parseBeatMap,
   musicShotDurationTicks,
-  parseMasterClock,
-  type MasterClock,
   flattenScript,
+  shotActionCues,
   parseScriptIr,
   parseSeriesBible,
   type ScriptIr,
@@ -54,10 +54,9 @@ export interface ComicDramaScript {
   readonly characterReferenceFiles?: Readonly<
     Record<string, NonNullable<GeneratedCharacter["referenceFiles"]>>
   >;
-  /** 剧本 IR：集→幕→场→镜→节拍。 */
+  /** 剧本 IR：集→幕→场→镜→节拍，主时钟在 script.clock
+   * （ADR-019/023：narration 配音定长 | music 节拍定长）。 */
   readonly script: ScriptIr;
-  /** 主时钟（ADR-019）：narration 配音定长 | music 节拍定长。 */
-  readonly clock: MasterClock;
   /** 音乐轨文件（music 时钟可选导入；缺省后经 music_track_put 交付）。 */
   readonly musicTrackFile?: NonNullable<GeneratedScript["music"]>["trackFile"];
 }
@@ -145,13 +144,23 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
     characterReferenceFiles[item["id"] as string] = files;
   }
 
-  const script = parseScriptIr({ episodes: raw["episodes"] }, bible.value);
+  const script = parseScriptIr(
+    {
+      clock: raw["clock"], episodes: raw["episodes"],
+      ...(raw["verificationShotId"] !== undefined
+        ? { verificationShotId: raw["verificationShotId"] }
+        : {}),
+      ...(raw["takesPerShot"] !== undefined
+        ? { takesPerShot: raw["takesPerShot"] }
+        : {}),
+    },
+    bible.value,
+  );
   if (!script.ok) return script;
-  const clock = parseMasterClock(raw["clock"]);
-  if (!clock.ok) return clock;
+  const clock = script.value.clock;
   let musicTrackFile: ComicDramaScript["musicTrackFile"];
   if (raw["musicTrackFile"] !== undefined) {
-    if (clock.value.kind !== "music") {
+    if (clock.kind !== "music") {
       return bad("script.musicTrackFile 只许 clock.kind=music（配音主时钟无音乐轨）");
     }
     const t = raw["musicTrackFile"];
@@ -160,19 +169,26 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
         typeof t["license"] !== "string" || t["license"] === "") {
       return bad("script.musicTrackFile 须含 file/source/license（出处即数据）");
     }
+    let trackBeatMap: NonNullable<ComicDramaScript["musicTrackFile"]>["beatMap"];
+    if (t["beatMap"] !== undefined) {
+      const parsed = parseBeatMap(t["beatMap"], "script.musicTrackFile.beatMap");
+      if (!parsed.ok) return parsed;
+      trackBeatMap = parsed.value;
+    }
     musicTrackFile = {
       file: t["file"], source: t["source"], license: t["license"],
       ...(t["rights"] === "commercial-confirmed" || t["rights"] === "unconfirmed" || t["rights"] === "unknown"
         ? { rights: t["rights"] } : {}),
       ...(typeof t["offsetTicks"] === "number" ? { offsetTicks: t["offsetTicks"] } : {}),
       ...(typeof t["gainPermille"] === "number" ? { gainPermille: t["gainPermille"] } : {}),
+      ...(trackBeatMap ? { beatMap: trackBeatMap } : {}),
     };
   }
-  if (clock.value.kind === "music") {
+  if (clock.kind === "music") {
     const canvasSpec = canvas ?? { width: 720, height: 1280, fpsNum: 30, fpsDen: 1 };
     const rate = frameRate(canvasSpec.fpsNum, canvasSpec.fpsDen);
     if (!rate.ok) return rate;
-    const duration = musicShotDurationTicks(clock.value, rate.value);
+    const duration = musicShotDurationTicks(clock, rate.value);
     if (!duration.ok) return duration;
   }
 
@@ -180,10 +196,10 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
   let lineCount = 0;
   for (const flat of flattenScript(script.value)) {
     const spoken = flat.shot.beats.filter((b) => b.kind !== "action");
-    if (clock.value.kind === "music" && spoken.length > 0) {
+    if (clock.kind === "music" && spoken.length > 0) {
       return bad(`镜头 ${flat.shot.id} 音乐主时钟下不得有对白/旁白节拍（无配音通道；改 action 节拍或换 narration 时钟）`);
     }
-    if (clock.value.kind === "narration" && spoken.length === 0) {
+    if (clock.kind === "narration" && spoken.length === 0) {
       return bad(`镜头 ${flat.shot.id} 无对白/旁白节拍：纯动作静默镜无配音主时钟（舞蹈/无对白片用 clock.kind=music 节拍主时钟，ADR-019）`);
     }
     for (const beat of flat.shot.beats) {
@@ -217,7 +233,6 @@ export function parseComicDramaScript(raw: unknown): Result<ComicDramaScript> {
     ...(shared.value.variants ? { variants: shared.value.variants } : {}),
     ...(shared.value.budget ? { budget: shared.value.budget } : {}),
     bible: bible.value,
-    clock: clock.value,
     ...(musicTrackFile ? { musicTrackFile } : {}),
     ...(Object.keys(characterReferenceFiles).length > 0 ? { characterReferenceFiles } : {}),
     script: script.value,
@@ -270,12 +285,12 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
       if (!compiled.ok) return compiled;
       compiledPrompt = compiled.value.prompt;
     }
-    if (script.clock.kind === "music") {
+    if (script.script.clock.kind === "music") {
       // 节拍主时钟：一镜一场景，时长 BPM 网格，字幕只烧声明字幕。
       const canvasSpec = script.canvas ?? { width: 720, height: 1280, fpsNum: 30, fpsDen: 1 };
       const rate = frameRate(canvasSpec.fpsNum, canvasSpec.fpsDen);
       if (!rate.ok) return rate;
-      const duration = musicShotDurationTicks(script.clock, rate.value);
+      const duration = musicShotDurationTicks(script.script.clock, rate.value);
       if (!duration.ok) return duration;
       scenes.push({
         id: shot.id,
@@ -283,6 +298,8 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
         subtitle: shot.beats.map((b) => b.subtitle ?? "").filter(Boolean).join(" "),
         narration: "",
         durationTicks: duration.value,
+        // 动作节拍表随场景进生成配方 IR 入口复验（不丢编排真相）。
+        actionCues: shotActionCues(shot),
         ...(shot.visual.kind === "generation"
           ? {
               generation: {
@@ -366,6 +383,10 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
       ...(script.generationProviderId ? { generationProviderId: script.generationProviderId } : {}),
       ...(script.variants ? { variants: script.variants } : {}),
       ...(script.budget ? { budget: script.budget } : {}),
+      ...(script.script.verificationShotId !== undefined
+        ? { verificationShotId: script.script.verificationShotId }
+        : {}),
+      takesPerShot: script.script.takesPerShot,
       characters: script.bible.characters.map((c) => ({
         id: c.id, name: c.name,
         ...(c.voice ? { voice: c.voice } : {}),
@@ -379,10 +400,10 @@ export function flattenComicDramaScript(script: ComicDramaScript): Result<{
           : {}),
       })),
       scenes,
-      ...(script.clock.kind === "music"
+      ...(script.script.clock.kind === "music"
         ? {
             music: {
-              clock: script.clock,
+              clock: script.script.clock,
               ...(script.musicTrackFile ? { trackFile: script.musicTrackFile } : {}),
             },
           }

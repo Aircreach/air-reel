@@ -39,6 +39,9 @@ export function validateProviderContract(raw: unknown): Result<ProviderContract>
     return bad("caps.maxWidth/maxHeight（正有限数；无画布通道声明 1）");
   }
   if (!RIGHTS.includes(caps["rights"] as string)) return bad("caps.rights");
+  if (typeof caps["firstLastFrame"] !== "boolean") {
+    return bad("caps.firstLastFrame（首尾帧能力必填布尔声明，ADR-025）");
+  }
   const license = caps["license"] as Record<string, unknown> | undefined;
   if (
     !license ||

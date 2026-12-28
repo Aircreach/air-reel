@@ -1,4 +1,5 @@
-// generation：生成请求单、履约状态机、角色一致性、关键帧门（ADR-015）。
+// generation：生成请求单、履约状态机、角色一致性、关键帧双锚门
+// （ADR-015/025）、结构化订单/回报（ADR-026）。
 // 确定性分级 generative：生成不可复现，结果冻结为内容寻址素材靠哈希
 // 引用；请求单是生产状态不是项目真相，不进意见层。领域零 IO、零墙钟：
 // 时刻一律调用方注入（毫秒整数）。
@@ -14,13 +15,37 @@ import {
   type Result,
 } from "@aircreach/air-reel-core";
 import { isAssetRights, type CostVector, type Provenance } from "./asset.js";
+import {
+  parseActionCue,
+  parseShotQuality,
+  type ActionCue,
+  type ShotQuality,
+} from "./quality.js";
 import type { ProjectState } from "./command.js";
-import { projectMusicTrack } from "./music-clock.js";
+import { parseBeatMap, projectMusicTrack, type BeatMap } from "./music-clock.js";
+import {
+  DEFAULT_TAKES_PER_SHOT,
+  flattenScript,
+  parseScriptIr,
+  type FlatShot,
+  type ScriptIr,
+} from "./script-ir.js";
 import { projectScenes, type Scene } from "./projection.js";
 
 export type GenerationStage = "keyframe" | "visual";
 export type GenerationMediaKind = "image" | "generated-video";
 export type FulfillmentKind = "automatic-api" | "chat-mediated" | "manual-upload";
+/** 关键帧锚角色（ADR-025）：每镜首/尾双单，成对审批。 */
+export type KeyframeAnchorRole = "first-frame" | "last-frame";
+/** 订单参考素材角色：普通参考（角色/风格）或首尾锚帧。 */
+export type ReferenceAssetRole = "reference" | KeyframeAnchorRole;
+export interface RoleReferenceAsset {
+  readonly hash: AssetHash;
+  readonly role: ReferenceAssetRole;
+}
+/** visual 订单锚模式：双锚插值 / 降级首帧（通道不支持首尾帧）/
+ * 无锚（未声明关键帧）。降级必须明示，不假装（ADR-025）。 */
+export type AnchorMode = "first-last" | "first-only-degraded" | "none";
 
 /** 角色/风格参考（意见层 `characters` 实体）：参考素材 + 模板 + 负面约束。 */
 export interface CharacterProfile {
@@ -230,6 +255,7 @@ export function generationActionKeys(
         canvas: { width: state.meta.canvas.width, height: state.meta.canvas.height },
         providerId,
         keyframeAsset: scene.keyframeAsset ?? null,
+        lastKeyframeAsset: scene.lastKeyframeAsset ?? null,
         seed: state.meta.seed,
       }),
     );
@@ -241,7 +267,7 @@ export function generationActionKeys(
 export interface AssetReference {
   readonly hash: AssetHash;
   readonly sceneId: string;
-  readonly role: "visual" | "narration" | "keyframe" | "character-reference" | "music";
+  readonly role: "visual" | "narration" | "keyframe" | "last-keyframe" | "character-reference" | "music";
 }
 
 /**
@@ -269,6 +295,7 @@ export function collectReferencedAssets(
     if (scene.visualAsset) push(scene.visualAsset, scene.id, "visual");
     if (scene.narrationAsset) push(scene.narrationAsset, scene.id, "narration");
     if (scene.keyframeAsset) push(scene.keyframeAsset, scene.id, "keyframe");
+    if (scene.lastKeyframeAsset) push(scene.lastKeyframeAsset, scene.id, "last-keyframe");
     for (const characterId of scene.generation?.characterIds ?? []) {
       const character = byId.get(characterId);
       if (!character) {
@@ -288,50 +315,71 @@ export function collectReferencedAssets(
   return ok(out);
 }
 
-/** 已审批关键帧意见（`keyframes` 意见，经提案审批+应用后才出现）。 */
-export interface ApprovedKeyframe {
-  readonly sceneId: string;
+/** 已审批关键帧锚（首/尾之一）：素材+来源单+绑定提示词哈希。 */
+export interface ApprovedKeyframeAnchor {
   readonly assetHash: AssetHash;
   readonly requestId: string;
   readonly promptHash: AssetHash;
 }
+/** 已审批关键帧双锚（`keyframes` 意见，ADR-025）：首尾成对，
+ * 经提案审批+应用后才出现；单张旧形解析期拒绝。 */
+export interface ApprovedKeyframePair {
+  readonly sceneId: string;
+  readonly first: ApprovedKeyframeAnchor;
+  readonly last: ApprovedKeyframeAnchor;
+}
 export function projectKeyframes(
   state: ProjectState,
-): Result<ReadonlyMap<string, ApprovedKeyframe>> {
+): Result<ReadonlyMap<string, ApprovedKeyframePair>> {
   const raw = state.resolved["keyframes"];
   if (raw === undefined) return ok(new Map());
   const record = asRecord(raw);
   if (!record) return err({ kind: "validation", message: "keyframes 意见必须是对象" });
-  const out = new Map<string, ApprovedKeyframe>();
-  for (const [sceneId, item] of Object.entries(record)) {
+  const parseAnchor = (
+    item: JsonValue | undefined, where: string,
+  ): Result<ApprovedKeyframeAnchor> => {
     const r = asRecord(item);
-    if (!r || typeof r["requestId"] !== "string") {
-      return err({ kind: "validation", message: `keyframes.${sceneId} 形状不合法` });
+    if (!r || typeof r["requestId"] !== "string" || r["requestId"] === "") {
+      return err({
+        kind: "validation",
+        message: `${where} 形状不合法（首尾双锚 {first,last}，单张关键帧旧形已删除，ADR-025）`,
+      });
     }
     const assetHash = parseAssetHash(r["assetHash"]);
     if (!assetHash.ok) return assetHash;
     const promptHash = parseAssetHash(r["promptHash"]);
     if (!promptHash.ok) return promptHash;
-    out.set(sceneId, {
-      sceneId,
+    return ok({
       assetHash: assetHash.value,
       requestId: r["requestId"] as string,
       promptHash: promptHash.value,
     });
+  };
+  const out = new Map<string, ApprovedKeyframePair>();
+  for (const [sceneId, item] of Object.entries(record)) {
+    const r = asRecord(item);
+    if (!r) {
+      return err({ kind: "validation", message: `keyframes.${sceneId} 形状不合法` });
+    }
+    const first = parseAnchor(r["first"], `keyframes.${sceneId}.first`);
+    if (!first.ok) return first;
+    const last = parseAnchor(r["last"], `keyframes.${sceneId}.last`);
+    if (!last.ok) return last;
+    out.set(sceneId, { sceneId, first: first.value, last: last.value });
   }
   return ok(out);
 }
 
 /**
- * 关键帧门：scene.generation.keyframe=true 时，visual 请求必须有与
- * 当前合成提示词哈希匹配的已审批关键帧。未批/提示词已变 → 冲突拒绝
- * 并给出路，不静默放行。
+ * 关键帧双锚门（ADR-025）：scene.generation.keyframe=true 时，
+ * visual 请求必须有首尾双锚齐全、且与当前合成提示词哈希匹配的
+ * 已审批关键帧对。未批/缺锚/提示词已变 → 冲突拒绝并给出路。
  */
 export function checkKeyframeGate(
   state: ProjectState,
   scene: Scene,
   composed: ComposedPrompt,
-): Result<ApprovedKeyframe | null> {
+): Result<ApprovedKeyframePair | null> {
   if (!scene.generation?.keyframe) return ok(null);
   const keyframes = projectKeyframes(state);
   if (!keyframes.ok) return keyframes;
@@ -345,7 +393,9 @@ export function checkKeyframeGate(
     if (!groups.ok) return groups;
     for (const member of groups.value.get(scene.generation.groupId) ?? []) {
       const candidate = keyframes.value.get(member.id);
-      if (candidate && candidate.promptHash === generationPromptHash(composed)) {
+      if (candidate &&
+          candidate.first.promptHash === generationPromptHash(composed) &&
+          candidate.last.promptHash === generationPromptHash(composed)) {
         approved = candidate;
         break;
       }
@@ -355,11 +405,13 @@ export function checkKeyframeGate(
     return err({
       kind: "conflict",
       message:
-        `场景 ${scene.id} 关键帧未审批：先 generation_request(stage=keyframe) 履约，` +
-        `再 keyframe_propose → approve → apply 后才放行生成请求`,
+        `场景 ${scene.id} 关键帧双锚未审批：先 generation_request(stage=keyframe, ` +
+        `anchorRole=first-frame 与 last-frame 双单) 履约，再 keyframe_propose 双单成对 ` +
+        `→ approve → apply 后才放行生成请求`,
     });
   }
-  if (approved.promptHash !== generationPromptHash(composed)) {
+  if (approved.first.promptHash !== generationPromptHash(composed) ||
+      approved.last.promptHash !== generationPromptHash(composed)) {
     return err({
       kind: "conflict",
       message:
@@ -374,19 +426,47 @@ export function checkKeyframeGate(
 export interface GenerationRequest {
   readonly id: string;
   readonly sceneId: string;
+  /** 镜头 id（生成组 id 或场景 id）：takes/QA/验证镜判定键。 */
+  readonly shotId: string;
   readonly stage: GenerationStage;
+  /** visual 候选位（0 起，< takesPerShot）；keyframe 为 null。 */
+  readonly candidateIndex: number | null;
+  /** keyframe 双单锚角色；visual 为 null。 */
+  readonly anchorRole: KeyframeAnchorRole | null;
+  /** 本单是否为验证镜 visual（ADR-024 放行判定）。 */
+  readonly verification: boolean;
   readonly mediaKind: GenerationMediaKind;
   readonly prompt: string;
   readonly negativePrompt: string;
   readonly promptHash: AssetHash;
+  /** 结构化订单（ADR-026）：动作节拍表（无 cues 为空表）。 */
+  readonly cues: readonly ActionCue[];
+  /** 结构化订单：质感规格（剧本意见查不到本镜时 null，不编造）。 */
+  readonly quality: ShotQuality | null;
+  /** 结构化订单：音乐 beat map（ADR-027；null=无 beatMap 回退
+   * 均匀网格，未对齐乐句/重音，明示不假装）。 */
+  readonly beatMap: BeatMap | null;
+  /** 结构化订单：项目预算快照（无预算意见时 null）。 */
+  readonly budget: CostVector | null;
+  /** 结构化订单：发单幂等键（与工具面 idempotencyKey 同值）。 */
+  readonly idempotencyKey: string;
   readonly durationTicks: number;
   readonly width: number;
   readonly height: number;
-  readonly referenceAssets: readonly AssetHash[];
+  /** 角色化参考素材：普通参考 + 首尾锚（降级时尾锚不在此表，
+   * 哈希仍在 anchors 留痕）。 */
+  readonly referenceAssets: readonly RoleReferenceAsset[];
   readonly characterIds: readonly string[];
   readonly characterFingerprint: AssetHash;
-  /** 已审批关键帧（visual 阶段携带，生成以它为首帧参考）。 */
-  readonly keyframeAsset?: AssetHash;
+  /** 已审批首尾双锚哈希（visual 且 keyframe=true 时非 null）。 */
+  readonly anchors: {
+    readonly first: AssetHash;
+    readonly last: AssetHash;
+  } | null;
+  readonly anchorMode: AnchorMode;
+  /** 降级/能力未声明说明（anchorMode 非 first-last 或聊天中介
+   * 未声明能力时明示；无降级为 null）。 */
+  readonly degradationNote: string | null;
   /** 种子尽力而为：生成 Provider 可忽略，结果靠哈希冻结。 */
   readonly seed: string;
   readonly providerId: string;
@@ -401,6 +481,13 @@ export interface GenerationDelivery {
   readonly assetHash: AssetHash;
   readonly mediaType: string;
   readonly byteLength: number;
+  /** 结构化回报（ADR-026）：实际使用提示词（润色后用词，
+   * provenance.prompt 同值；订单提示词以 promptHash 留痕）。 */
+  readonly actualPrompt: string;
+  /** 回报：是否实际使用尾帧锚（降级/未用如实 false）。 */
+  readonly firstLastFrameUsed: boolean;
+  /** 自由文本创作说明/自检叙述（不进模型判定）。 */
+  readonly note?: string;
   readonly provenance: Provenance;
   readonly deliveredBy: string;
   readonly deliveredAtMs: number;
@@ -513,8 +600,8 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
   }
   const r = raw as Record<string, unknown>;
   const bad = (f: string): Result<GenerationRequest> =>
-    err({ kind: "validation", message: `生成请求单字段不合法: ${f}` });
-  for (const f of ["id", "sceneId", "prompt", "seed", "providerId"] as const) {
+    err({ kind: "validation", message: `生成请求单字段不合法: ${f}（结构化订单形，旧单作废重建，ADR-026）` });
+  for (const f of ["id", "sceneId", "shotId", "prompt", "seed", "providerId", "idempotencyKey"] as const) {
     if (typeof r[f] !== "string" || r[f] === "") return bad(f);
   }
   if (r["stage"] !== "keyframe" && r["stage"] !== "visual") return bad("stage");
@@ -523,17 +610,56 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
     return bad("fulfillment");
   }
   if (typeof r["negativePrompt"] !== "string") return bad("negativePrompt");
+  if (typeof r["verification"] !== "boolean") return bad("verification");
+  // candidateIndex/anchorRole 与 stage 互斥口径（非法组合不可表示）。
+  if (r["stage"] === "visual") {
+    if (!isInt(r["candidateIndex"]) || (r["candidateIndex"] as number) < 0) {
+      return bad("candidateIndex（visual 须为非负整数候选位）");
+    }
+    if (r["anchorRole"] !== null) return bad("anchorRole（visual 必须为 null）");
+  } else {
+    if (r["candidateIndex"] !== null) return bad("candidateIndex（keyframe 必须为 null）");
+    if (r["anchorRole"] !== "first-frame" && r["anchorRole"] !== "last-frame") {
+      return bad("anchorRole（keyframe 须为 first-frame|last-frame 双单之一）");
+    }
+    if (r["verification"] !== false) return bad("verification（keyframe 不为验证镜单）");
+  }
   for (const f of ["durationTicks", "width", "height", "baseRevision", "createdAtMs", "expiresAtMs"] as const) {
     if (!isInt(r[f])) return bad(f);
   }
+  if (!Array.isArray(r["cues"])) return bad("cues（动作节拍表数组）");
+  const cues: ActionCue[] = [];
+  for (const [i, rawCue] of (r["cues"] as unknown[]).entries()) {
+    const cue = parseActionCue(rawCue, `request.cues[${i}]`);
+    if (!cue.ok) return cue;
+    cues.push(cue.value);
+  }
+  let quality: ShotQuality | null = null;
+  if (r["quality"] !== null) {
+    const parsedQuality = parseShotQuality(r["quality"], "request");
+    if (!parsedQuality.ok) return parsedQuality;
+    quality = parsedQuality.value;
+  }
+  let beatMap: BeatMap | null = null;
+  if (r["beatMap"] !== null) {
+    const parsedBeatMap = parseBeatMap(r["beatMap"], "request.beatMap");
+    if (!parsedBeatMap.ok) return parsedBeatMap;
+    beatMap = parsedBeatMap.value;
+  }
+  if (r["budget"] !== null && !isCost(r["budget"])) return bad("budget");
   if (!Array.isArray(r["referenceAssets"]) || !Array.isArray(r["characterIds"])) {
     return bad("referenceAssets/characterIds");
   }
-  const refs: AssetHash[] = [];
+  const refs: RoleReferenceAsset[] = [];
   for (const ref of r["referenceAssets"] as unknown[]) {
-    const hash = parseAssetHash(ref);
-    if (!hash.ok) return hash;
-    refs.push(hash.value);
+    if (typeof ref !== "object" || ref === null) return bad("referenceAssets（角色化 {hash,role}）");
+    const entry = ref as Record<string, unknown>;
+    const hash = parseAssetHash(entry["hash"]);
+    if (!hash.ok) return bad("referenceAssets.hash");
+    if (!["reference", "first-frame", "last-frame"].includes(entry["role"] as string)) {
+      return bad("referenceAssets.role");
+    }
+    refs.push({ hash: hash.value, role: entry["role"] as ReferenceAssetRole });
   }
   if (!(r["characterIds"] as unknown[]).every((c) => typeof c === "string")) {
     return bad("characterIds");
@@ -543,27 +669,55 @@ function parseRequest(raw: unknown): Result<GenerationRequest> {
   const fingerprint = parseAssetHash(r["characterFingerprint"]);
   if (!fingerprint.ok) return fingerprint;
   if (!isCost(r["estimate"])) return bad("estimate");
-  let keyframeAsset: AssetHash | undefined;
-  if (r["keyframeAsset"] !== undefined) {
-    const hash = parseAssetHash(r["keyframeAsset"]);
-    if (!hash.ok) return hash;
-    keyframeAsset = hash.value;
+  let anchors: GenerationRequest["anchors"] = null;
+  if (r["anchors"] !== null) {
+    if (typeof r["anchors"] !== "object" || r["anchors"] === null) return bad("anchors");
+    const a = r["anchors"] as Record<string, unknown>;
+    const first = parseAssetHash(a["first"]);
+    if (!first.ok) return bad("anchors.first");
+    const last = parseAssetHash(a["last"]);
+    if (!last.ok) return bad("anchors.last");
+    anchors = { first: first.value, last: last.value };
+  }
+  if (!["first-last", "first-only-degraded", "none"].includes(r["anchorMode"] as string)) {
+    return bad("anchorMode");
+  }
+  if ((anchors === null) !== (r["anchorMode"] === "none")) {
+    return bad("anchors/anchorMode 不一致（有双锚 anchorMode 不得为 none，无锚必须为 none）");
+  }
+  if (r["degradationNote"] !== null &&
+      (typeof r["degradationNote"] !== "string" || r["degradationNote"] === "")) {
+    return bad("degradationNote");
+  }
+  if (r["anchorMode"] === "first-only-degraded" && r["degradationNote"] === null) {
+    return bad("degradationNote（降级必须明示说明，不假装）");
   }
   return ok({
     id: r["id"] as string,
     sceneId: r["sceneId"] as string,
+    shotId: r["shotId"] as string,
     stage: r["stage"] as GenerationStage,
+    candidateIndex: r["candidateIndex"] as number | null,
+    anchorRole: r["anchorRole"] as KeyframeAnchorRole | null,
+    verification: r["verification"] as boolean,
     mediaKind: r["mediaKind"] as GenerationMediaKind,
     prompt: r["prompt"] as string,
     negativePrompt: r["negativePrompt"] as string,
     promptHash: promptHash.value,
+    cues,
+    quality,
+    beatMap,
+    budget: r["budget"] as CostVector | null,
+    idempotencyKey: r["idempotencyKey"] as string,
     durationTicks: r["durationTicks"] as number,
     width: r["width"] as number,
     height: r["height"] as number,
     referenceAssets: refs,
     characterIds: [...(r["characterIds"] as string[])],
     characterFingerprint: fingerprint.value,
-    ...(keyframeAsset ? { keyframeAsset } : {}),
+    anchors,
+    anchorMode: r["anchorMode"] as AnchorMode,
+    degradationNote: r["degradationNote"] as string | null,
     seed: r["seed"] as string,
     providerId: r["providerId"] as string,
     fulfillment: r["fulfillment"] as FulfillmentKind,
@@ -610,11 +764,14 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
       const d = r["delivery"] as Record<string, unknown> | undefined;
       if (
         !d || typeof d["mediaType"] !== "string" || !isInt(d["byteLength"]) ||
+        typeof d["actualPrompt"] !== "string" || d["actualPrompt"] === "" ||
+        typeof d["firstLastFrameUsed"] !== "boolean" ||
+        (d["note"] !== undefined && typeof d["note"] !== "string") ||
         typeof d["deliveredBy"] !== "string" || !isInt(d["deliveredAtMs"]) ||
         typeof d["idempotencyKey"] !== "string" ||
         typeof d["provenance"] !== "object" || d["provenance"] === null
       ) {
-        return bad("delivery");
+        return bad("delivery（结构化回报形，旧交付作废重建，ADR-026）");
       }
       const assetHash = parseAssetHash(d["assetHash"]);
       if (!assetHash.ok) return assetHash;
@@ -633,6 +790,9 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
           assetHash: assetHash.value,
           mediaType: d["mediaType"] as string,
           byteLength: d["byteLength"] as number,
+          actualPrompt: d["actualPrompt"] as string,
+          firstLastFrameUsed: d["firstLastFrameUsed"] as boolean,
+          ...(d["note"] !== undefined ? { note: d["note"] as string } : {}),
           provenance,
           deliveredBy: d["deliveredBy"] as string,
           deliveredAtMs: d["deliveredAtMs"] as number,
@@ -643,4 +803,51 @@ export function parseFulfillmentRecord(raw: unknown): Result<FulfillmentRecord> 
     default:
       return bad("status");
   }
+}
+
+// ---- 生成计划意见（ADR-024）：验证镜/takesPerShot 随项目落盘，
+// resume/渲染门/发单门凭此判定，不靠配方内存。scriptIr 意见为
+// 镜头结构真相（cues/quality/姿态），订单结构化字段由此派生。
+export interface GenerationPlan {
+  readonly verificationShotId?: string;
+  readonly takesPerShot: number;
+}
+export function projectGenerationPlan(
+  state: ProjectState,
+): Result<GenerationPlan> {
+  const raw = state.resolved["generationPlan"];
+  if (raw === undefined) {
+    // 无计划意见的旧/手工项目：默认候选数、无验证镜（不编造）。
+    return ok({ takesPerShot: DEFAULT_TAKES_PER_SHOT });
+  }
+  const r = asRecord(raw);
+  if (!r || !isInt(r["takesPerShot"]) ||
+      (r["takesPerShot"] as number) < 1 || (r["takesPerShot"] as number) > 10 ||
+      (r["verificationShotId"] !== undefined &&
+        (typeof r["verificationShotId"] !== "string" || r["verificationShotId"] === ""))) {
+    return err({ kind: "validation", message: "generationPlan 意见形状不合法" });
+  }
+  return ok({
+    ...(r["verificationShotId"] !== undefined
+      ? { verificationShotId: r["verificationShotId"] as string }
+      : {}),
+    takesPerShot: r["takesPerShot"] as number,
+  });
+}
+/** 项目意见 scriptIr → ScriptIr（无意见 null；形状坏报错不忽略）。 */
+export function projectScriptIrOpinion(
+  state: ProjectState,
+): Result<ScriptIr | null> {
+  const raw = state.resolved["scriptIr"];
+  if (raw === undefined) return ok(null);
+  const parsed = parseScriptIr(raw);
+  return parsed.ok ? ok(parsed.value) : parsed;
+}
+/** 按 shotId 查扁平镜头（订单 cues/quality/姿态派生源）。 */
+export function findFlatShot(
+  script: ScriptIr | null,
+  shotId: string,
+): FlatShot | null {
+  if (!script) return null;
+  return flattenScript(script).find((f) => f.shot.id === shotId) ?? null;
 }

@@ -62,6 +62,12 @@ export interface ProviderCaps {
   readonly maxHeight: number;
   readonly rights: RightsStatus;
   readonly license: LicenseTerms;
+  /**
+   * 首尾帧生成能力（ADR-025，必填显式声明不许缺省）：true=通道
+   * 接受首+尾双锚插值；false=只接受首帧参考，visual 订单降级
+   * 首帧+尾姿态提示词并明示。非生成通道声明 false。
+   */
+  readonly firstLastFrame: boolean;
 }
 
 /**
@@ -172,6 +178,11 @@ export type ProviderExecutionOutput =
       readonly rights: AssetRights;
       readonly cost: CostVector;
       readonly params?: Readonly<Record<string, string>>;
+      /** 实际使用提示词（润色后用词，ADR-026）；省略=订单提示词。 */
+      readonly actualPrompt?: string;
+      /** 是否实际使用尾帧锚；省略按 caps/anchorMode 推定并留痕。 */
+      readonly firstLastFrameUsed?: boolean;
+      readonly note?: string;
     };
 
 /**

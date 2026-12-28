@@ -22,6 +22,7 @@ export const hyperframesProvider: AutomaticProviderContract = {
     maxWidth: 3840,
     maxHeight: 2160,
     rights: "commercial-confirmed",
+    firstLastFrame: false,
     license: { class: "permissive", note: "HyperFrames Apache-2.0（docs/04 登记）" },
   },
   capabilities: ["process", "fs-read", "fs-write"],

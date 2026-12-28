@@ -36,6 +36,7 @@ const fakeChat: SuspendedProviderContract = {
     maxHeight: 1080,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
+      firstLastFrame: false,
   },
   capabilities: [],
   determinism: "generative",

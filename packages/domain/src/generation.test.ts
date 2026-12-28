@@ -47,10 +47,15 @@ const stateOf = (extra: Layer[] = []) => {
 };
 
 const request: GenerationRequest = {
-  id: "gen-1", sceneId: "s1", stage: "keyframe", mediaKind: "image",
+  id: "gen-1", sceneId: "s1", shotId: "s1", stage: "keyframe",
+  candidateIndex: null, anchorRole: "first-frame", verification: false,
+  mediaKind: "image",
   prompt: "p", negativePrompt: "", promptHash: hashBytes(new TextEncoder().encode("ph")),
-  durationTicks: 600000, width: 1280, height: 720, referenceAssets: [refHash],
+  cues: [], quality: null, beatMap: null, budget: null, idempotencyKey: "k1",
+  durationTicks: 600000, width: 1280, height: 720,
+  referenceAssets: [{ hash: refHash, role: "reference" }],
   characterIds: ["hero"], characterFingerprint: hashBytes(new TextEncoder().encode("fp")),
+  anchors: null, anchorMode: "none", degradationNote: null,
   seed: "seed-1", providerId: "fake-chat", fulfillment: "chat-mediated",
   estimate: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 },
   baseRevision: 2, createdAtMs: 1000, expiresAtMs: 2000,
@@ -58,6 +63,7 @@ const request: GenerationRequest = {
 const delivery: GenerationDelivery = {
   assetHash: hashBytes(new TextEncoder().encode("img")),
   mediaType: "image/png", byteLength: 3,
+  actualPrompt: "p", firstLastFrameUsed: false,
   provenance: { source: "fake-chat", license: "test", rights: "unconfirmed", prompt: "p",
     cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 5 } },
   deliveredBy: "tester", deliveredAtMs: 1500, idempotencyKey: "d1",
@@ -124,25 +130,37 @@ test("关键帧门：未批拒绝、审批后放行、提示词变化旧审批�
   const composed = composeGenerationPrompt(scene, chars.value); assert.ok(composed.ok);
   const denied = checkKeyframeGate(state, scene, composed.value);
   assert.equal(denied.ok, false);
-  if (!denied.ok) assert.match(denied.error.message, /关键帧未审批/);
+  if (!denied.ok) assert.match(denied.error.message, /关键帧双锚未审批/);
 
   const approved = stateOf([layer("keyframes", 40, {
     keyframes: {
       s1: {
-        assetHash: delivery.assetHash, requestId: "gen-1",
-        promptHash: generationPromptHash(composed.value),
+        first: {
+          assetHash: delivery.assetHash, requestId: "gen-1",
+          promptHash: generationPromptHash(composed.value),
+        },
+        last: {
+          assetHash: delivery.assetHash, requestId: "gen-2",
+          promptHash: generationPromptHash(composed.value),
+        },
       },
     },
   })]);
   const gate = checkKeyframeGate(approved, scene, composed.value);
-  assert.ok(gate.ok && gate.value?.assetHash === delivery.assetHash);
+  assert.ok(gate.ok && gate.value?.first.assetHash === delivery.assetHash && gate.value?.last.requestId === "gen-2");
 
   const promptChanged = stateOf([
     layer("keyframes", 40, {
       keyframes: {
         s1: {
-          assetHash: delivery.assetHash, requestId: "gen-1",
-          promptHash: generationPromptHash(composed.value),
+          first: {
+            assetHash: delivery.assetHash, requestId: "gen-1",
+            promptHash: generationPromptHash(composed.value),
+          },
+          last: {
+            assetHash: delivery.assetHash, requestId: "gen-2",
+            promptHash: generationPromptHash(composed.value),
+          },
         },
       },
     }),

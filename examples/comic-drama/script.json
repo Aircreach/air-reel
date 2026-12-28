@@ -3,70 +3,224 @@
   "title": "雨巷漫剧演示",
   "seed": "air-reel-comic",
   "generationProviderId": "chat-mediated-external",
-  "budget": { "quotaUnits": 1000 },
+  "budget": {
+    "quotaUnits": 1000
+  },
+  "clock": {
+    "kind": "narration"
+  },
   "variants": [
-    { "name": "square", "width": 1080, "height": 1080,
-      "subtitle": { "bottomPermille": 120, "sidePermille": 80, "fontPermille": 30 } }
+    {
+      "name": "square",
+      "width": 1080,
+      "height": 1080,
+      "subtitle": {
+        "bottomPermille": 120,
+        "sidePermille": 80,
+        "fontPermille": 30
+      }
+    }
   ],
   "bible": {
-    "id": "rain-alley", "version": 1, "title": "雨巷圣经",
+    "id": "rain-alley",
+    "version": 1,
+    "title": "雨巷圣经",
     "characters": [
-      { "id": "lin", "name": "小林", "voice": "zh-CN-XiaoxiaoNeural",
+      {
+        "id": "lin",
+        "name": "小林",
+        "voice": "zh-CN-XiaoxiaoNeural",
         "promptTemplate": "水彩漫剧风，短发少女红色围巾，{prompt}",
-        "negativePrompt": "多余手指，文字水印", "referenceAssets": [], "outfits": [] },
-      { "id": "zhou", "name": "老周", "voice": "zh-CN-YunxiNeural", "rate": "-5%",
+        "negativePrompt": "多余手指，文字水印",
+        "referenceAssets": [],
+        "outfits": []
+      },
+      {
+        "id": "zhou",
+        "name": "老周",
+        "voice": "zh-CN-YunxiNeural",
+        "rate": "-5%",
         "promptTemplate": "水彩漫剧风，灰发老者深蓝外套，{prompt}",
-        "negativePrompt": "年轻化，文字水印", "referenceAssets": [], "outfits": [] }
+        "negativePrompt": "年轻化，文字水印",
+        "referenceAssets": [],
+        "outfits": []
+      }
     ],
     "locations": [
-      { "id": "alley", "name": "雨巷", "promptTemplate": "雨夜小巷，霓虹倒影，{prompt}",
-        "negativePrompt": "白天，晴天", "referenceAssets": [] }
+      {
+        "id": "alley",
+        "name": "雨巷",
+        "promptTemplate": "雨夜小巷，霓虹倒影，{prompt}",
+        "negativePrompt": "白天，晴天",
+        "referenceAssets": []
+      }
     ],
     "props": [
-      { "id": "umbrella", "name": "红伞", "promptTemplate": "红色雨伞，{prompt}", "referenceAssets": [] }
+      {
+        "id": "umbrella",
+        "name": "红伞",
+        "promptTemplate": "红色雨伞，{prompt}",
+        "referenceAssets": []
+      }
     ],
-    "style": { "prompt": "水彩漫剧，{prompt}", "negativePrompt": "写实照片", "referenceAssets": [] }
+    "style": {
+      "prompt": "水彩漫剧，{prompt}",
+      "negativePrompt": "写实照片",
+      "referenceAssets": []
+    }
   },
   "episodes": [
-    { "id": "ep1", "title": "第一集",
+    {
+      "id": "ep1",
+      "title": "第一集",
       "acts": [
-        { "id": "act1", "title": "雨巷相遇",
+        {
+          "id": "act1",
+          "title": "雨巷相遇",
           "scenes": [
-            { "id": "scene1", "title": "雨巷", "locationId": "alley",
+            {
+              "id": "scene1",
+              "title": "雨巷",
+              "locationId": "alley",
               "shots": [
-                { "id": "shot1", "title": "雨巷", "framing": "wide", "angle": "eye-level",
-                  "camera": { "move": "push-in", "speed": "slow", "amplitudePermille": 400 },
+                {
+                  "id": "shot1",
+                  "title": "雨巷",
+                  "framing": "wide",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "push-in",
+                    "speed": "slow",
+                    "amplitudePermille": 400
+                  },
                   "action": "小林撑伞走进雨巷，老周在巷口等她",
-                  "cast": [{ "characterId": "lin", "blocking": "画面左侧撑伞走近" }, { "characterId": "zhou", "blocking": "巷口右侧站立" }],
-                  "propIds": ["umbrella"],
-                  "visual": { "kind": "generation",
+                  "cast": [
+                    {
+                      "characterId": "lin",
+                      "blocking": "画面左侧撑伞走近"
+                    },
+                    {
+                      "characterId": "zhou",
+                      "blocking": "巷口右侧站立"
+                    }
+                  ],
+                  "propIds": [
+                    "umbrella"
+                  ],
+                  "visual": {
+                    "kind": "generation",
                     "prompt": "小林撑伞走进雨巷，老周在巷口等她，霓虹倒影",
-                    "mediaKind": "video", "keyframe": true },
-                  "quality": { "movement": { "name": "原地动作", "direction": "in-place", "speed": "moderate", "beats": 4, "description": "主体原地自然动作" },
-                    "tone": "neutral", "bodyFraming": "upper-body", "subjectHeightPermille": 700,
-                    "lighting": { "description": "均匀柔光", "colorTempK": 4500 }, "negativeTerms": [] },
+                    "mediaKind": "video",
+                    "keyframe": true
+                  },
+                  "quality": {
+                    "tempo": "flowing",
+                    "tone": "neutral",
+                    "bodyFraming": "upper-body",
+                    "subjectHeightPermille": 700,
+                    "lighting": {
+                      "description": "均匀柔光",
+                      "colorTempK": 4500
+                    },
+                    "negativeTerms": []
+                  },
                   "anchors": [],
                   "beats": [
-                    { "kind": "dialogue", "speaker": "lin", "text": "周伯，你怎么在这里？" },
-                    { "kind": "dialogue", "speaker": "zhou", "text": "等你很久了，伞拿好，别淋湿。" }
-                  ] },
-                { "id": "shot2", "title": "特写", "framing": "close-up", "angle": "eye-level",
-                  "camera": { "move": "static", "speed": "normal", "amplitudePermille": 0 },
+                    {
+                      "kind": "dialogue",
+                      "speaker": "lin",
+                      "text": "周伯，你怎么在这里？"
+                    },
+                    {
+                      "kind": "dialogue",
+                      "speaker": "zhou",
+                      "text": "等你很久了，伞拿好，别淋湿。"
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 2,
+                        "name": "撑伞走近",
+                        "accent": "accent",
+                        "body": [
+                          "feet",
+                          "arms",
+                          "gaze"
+                        ],
+                        "direction": "forward",
+                        "description": "撑伞小步走近巷口，落拍停步抬眼"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "shot2",
+                  "title": "特写",
+                  "framing": "close-up",
+                  "angle": "eye-level",
+                  "camera": {
+                    "move": "static",
+                    "speed": "normal",
+                    "amplitudePermille": 0
+                  },
                   "action": "小林回头，雨滴滑落伞沿",
-                  "cast": [{ "characterId": "lin" }],
-                  "propIds": ["umbrella"],
-                  "visual": { "kind": "generation",
+                  "cast": [
+                    {
+                      "characterId": "lin"
+                    }
+                  ],
+                  "propIds": [
+                    "umbrella"
+                  ],
+                  "visual": {
+                    "kind": "generation",
                     "prompt": "小林回头特写，雨滴滑落伞沿",
-                    "mediaKind": "image", "keyframe": false },
-                  "quality": { "movement": { "name": "原地动作", "direction": "in-place", "speed": "moderate", "beats": 4, "description": "主体原地自然动作" },
-                    "tone": "neutral", "bodyFraming": "close-up", "subjectHeightPermille": 700,
-                    "lighting": { "description": "均匀柔光", "colorTempK": 4500 }, "negativeTerms": [] },
-                  "anchors": [], "continuity": "cut",
+                    "mediaKind": "image",
+                    "keyframe": false
+                  },
+                  "quality": {
+                    "tempo": "flowing",
+                    "tone": "neutral",
+                    "bodyFraming": "close-up",
+                    "subjectHeightPermille": 700,
+                    "lighting": {
+                      "description": "均匀柔光",
+                      "colorTempK": 4500
+                    },
+                    "negativeTerms": []
+                  },
+                  "anchors": [],
+                  "continuity": "cut",
                   "beats": [
-                    { "kind": "dialogue", "speaker": "lin", "text": "那我们走吧，前面就是车站。" }
-                  ] }
-              ] }
-          ] }
-      ] }
+                    {
+                      "kind": "dialogue",
+                      "speaker": "lin",
+                      "text": "那我们走吧，前面就是车站。"
+                    },
+                    {
+                      "kind": "action",
+                      "cue": {
+                        "atBeat": 0,
+                        "beats": 2,
+                        "name": "回头定点",
+                        "accent": "accent",
+                        "body": [
+                          "shoulders",
+                          "head",
+                          "gaze"
+                        ],
+                        "direction": "in-place",
+                        "description": "回头重音定点，雨滴滑落伞沿，眼神锁定镜头"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
   ]
 }

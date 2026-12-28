@@ -9,8 +9,9 @@ import {
   defaultMapError,
   type SuspendedProviderContract,
 } from "@aircreach/air-reel-engine";
-import { CommandBus, FileStore } from "@aircreach/air-reel-platform";
+import { AirReelService, CommandBus, FileStore } from "@aircreach/air-reel-platform";
 import {
+  continueGeneratedRecipe,
   flattenComicDramaScript,
   parseComicDramaScript,
   runComicDramaRecipe,
@@ -19,12 +20,45 @@ import {
 } from "./index.js";
 
 const QUALITY = {
-  movement: { name: "原地动作", direction: "in-place", speed: "moderate", beats: 4, description: "主体原地自然动作" },
+  tempo: "flowing",
   tone: "neutral", bodyFraming: "upper-body", subjectHeightPermille: 700,
   lighting: { description: "均匀柔光", colorTempK: 4500 }, negativeTerms: [],
 } as const;
 const clone = (v: unknown): Record<string, unknown> =>
   JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
+
+
+// QA 动态五项全过 + 挑片（ADR-024：配方不代 QA/不代选，测试扮演评审）
+const qaAndSelectAll = async (
+  service: AirReelService, projectId: never, revision: number,
+): Promise<void> => {
+  const list = await service.takeList(projectId);
+  assert.ok(list.ok, list.ok ? "" : list.error.message);
+  const sets = (list.value as { takeSets: {
+    shotId: string; selectedTakeId: string | null;
+    takes: { id: string; assetHash: string }[];
+  }[] }).takeSets;
+  for (const set of sets) {
+    if (set.selectedTakeId !== null) continue;
+    const take = set.takes[0];
+    assert.ok(take, set.shotId);
+    const check = await service.continuityRecord(projectId, {
+      checkId: `chk-${set.shotId}-${take.id}`, shotId: set.shotId,
+      takeId: take.id, referenceRole: "style",
+      referenceAsset: take.assetHash, frameAsset: take.assetHash,
+      verdict: "pass",
+      qualityItems: ["action-density", "beat-accent", "upper-body",
+        "cloth-physics", "motion-apex-keyframe"]
+        .map((item) => `${item}:pass`),
+      reviewerKind: "human", reviewerId: "reviewer", note: "动态项全过",
+    } as never, `chk-${set.shotId}`, revision);
+    assert.ok(check.ok, check.ok ? "" : check.error.message);
+    const selected = await service.takeSelect(
+      projectId, set.shotId, take.id, `sel-${set.shotId}`, revision,
+      undefined, "reviewer");
+    assert.ok(selected.ok, selected.ok ? "" : selected.error.message);
+  }
+};
 
 const script = (projectId: string): ComicDramaScript => ({
   projectId,
@@ -35,7 +69,6 @@ const script = (projectId: string): ComicDramaScript => ({
     subtitle: { bottomPermille: 120, sidePermille: 80, fontPermille: 30 },
   }],
   budget: { quotaUnits: 100 },
-  clock: { kind: "narration" },
   bible: {
     id: "rain-alley", version: 1, title: "雨巷圣经",
     characters: [
@@ -58,6 +91,8 @@ const script = (projectId: string): ComicDramaScript => ({
     style: { prompt: "水彩漫剧，{prompt}", negativePrompt: "写实照片", referenceAssets: [] },
   },
   script: {
+    clock: { kind: "narration" },
+    takesPerShot: 3,
     episodes: [{
       id: "ep1", title: "第一集",
       acts: [{
@@ -106,6 +141,7 @@ const fakeChat: SuspendedProviderContract = {
     mediaKinds: ["image", "generated-video"], maxWidth: 1920, maxHeight: 1920,
     rights: "commercial-unconfirmed",
     license: { class: "proprietary", note: "test" },
+          firstLastFrame: false,
   },
   capabilities: [], determinism: "generative", fulfillment: "chat-mediated",
   estimateCost: () => ({ currencyMinor: 0, quotaUnits: 1, wallClockMs: 0 }),
@@ -114,8 +150,8 @@ const fakeChat: SuspendedProviderContract = {
 };
 
 test("漫剧剧本校验：未定义角色说台词/出镜、缺音色、重复 id、空镜头拒绝", () => {
-  assert.ok(parseComicDramaScript(clone({ ...script("demo"), episodes: script("demo").script.episodes })).ok);
-  const ghost = clone({ ...script("demo"), episodes: script("demo").script.episodes });
+  assert.ok(parseComicDramaScript(clone({ ...script("demo"), clock: script("demo").script.clock, episodes: script("demo").script.episodes })).ok);
+  const ghost = clone({ ...script("demo"), clock: script("demo").script.clock, episodes: script("demo").script.episodes });
   const episodes = ghost["episodes"] as Record<string, unknown>[];
   const acts = (episodes[0] as Record<string, unknown>)["acts"] as Record<string, unknown>[];
   const scenes0 = (acts[0] as Record<string, unknown>)["scenes"] as Record<string, unknown>[];
@@ -125,16 +161,16 @@ test("漫剧剧本校验：未定义角色说台词/出镜、缺音色、重复 
   assert.equal(ghostResult.ok, false);
   if (!ghostResult.ok) assert.match(ghostResult.error.message, /未定义角色说台词/);
 
-  const noVoice = clone({ ...script("demo"), episodes: script("demo").script.episodes });
+  const noVoice = clone({ ...script("demo"), clock: script("demo").script.clock, episodes: script("demo").script.episodes });
   delete (((noVoice["bible"] as Record<string, unknown>)["characters"] as Record<string, unknown>[])[0] as Record<string, unknown>)["voice"];
   assert.equal(parseComicDramaScript(noVoice).ok, false);
 
-  const dup = clone({ ...script("demo"), episodes: script("demo").script.episodes });
+  const dup = clone({ ...script("demo"), clock: script("demo").script.clock, episodes: script("demo").script.episodes });
   const dupChars = (dup["bible"] as Record<string, unknown>)["characters"] as unknown[];
   dupChars.push(dupChars[0]);
   assert.equal(parseComicDramaScript(dup).ok, false);
 
-  const emptyShot = clone({ ...script("demo"), episodes: script("demo").script.episodes });
+  const emptyShot = clone({ ...script("demo"), clock: script("demo").script.clock, episodes: script("demo").script.episodes });
   const eActs = ((emptyShot["episodes"] as Record<string, unknown>[])[0] as Record<string, unknown>)["acts"] as Record<string, unknown>[];
   const eScenes = (eActs[0] as Record<string, unknown>)["scenes"] as Record<string, unknown>[];
   ((eScenes[0] as Record<string, unknown>)["shots"] as Record<string, unknown>[])[0] = {
@@ -162,7 +198,7 @@ test("摊平：每句一场景、镜头生成组、说话人字幕、竖屏缺�
   );
 });
 
-test("漫剧端到端（假端口）：多音色配音、生成组单履约、关键帧先批、双规格", async () => {
+test("漫剧端到端（假端口）：多音色配音、生成组双锚+多候选、QA挑片、双规格", async () => {
   const root = await mkdtemp(join(tmpdir(), "air-reel-comic-"));
   try {
     const store = new FileStore(root);
@@ -176,6 +212,7 @@ test("漫剧端到端（假端口）：多音色配音、生成组单履约、�
           mediaKinds: ["narration"], maxWidth: 1, maxHeight: 1,
           rights: "commercial-confirmed",
           license: { class: "permissive", note: "test" },
+          firstLastFrame: false,
         },
         capabilities: [], determinism: "seeded", fulfillment: "automatic-api",
         estimateCost: () => ({ currencyMinor: 0, quotaUnits: 10, wallClockMs: 100 }),
@@ -212,9 +249,10 @@ test("漫剧端到端（假端口）：多音色配音、生成组单履约、�
       probeDurationSeconds: async () => ok(4),
       generationProviders: [fakeChat],
       fulfillmentDriver: async (request) => {
-        driven.push(`${request.sceneId}:${request.stage}:${request.durationTicks}`);
+        driven.push(`${request.sceneId}:${request.stage}:${request.anchorRole ?? request.candidateIndex}:${request.durationTicks}`);
         return ok({
-          bytes: new TextEncoder().encode(`gen:${request.sceneId}:${request.stage}`),
+          bytes: new TextEncoder().encode(
+            `gen:${request.sceneId}:${request.stage}:${request.anchorRole ?? request.candidateIndex}`),
           mediaType: request.mediaKind === "image" ? "image/png" : "video/mp4",
           license: "test-license", rights: "unconfirmed" as const, deliveredBy: "fake-driver",
           cost: { currencyMinor: 0, quotaUnits: 1, wallClockMs: 500 },
@@ -225,20 +263,28 @@ test("漫剧端到端（假端口）：多音色配音、生成组单履约、�
     const report = await runComicDramaRecipe(
       store, bus, script("comic-demo"), ports, { author: "air", approver: "reviewer" });
     assert.ok(report.ok, report.ok ? "" : report.error.message);
-    assert.equal(report.value.result.status, "completed");
-    if (report.value.result.status !== "completed") return;
+    assert.equal(report.value.result.status, "awaiting-selection");
+    const comicId = parseProjectId("comic-demo"); assert.ok(comicId.ok);
+    const service = new AirReelService(store, bus, { now: () => 3_000_000 });
+    await qaAndSelectAll(service, comicId.value as never, report.value.result.revision);
+    const done = await continueGeneratedRecipe(store, bus, ports,
+      { projectId: comicId.value, author: "air", approver: "reviewer" });
+    assert.ok(done.ok, done.ok ? "" : done.error.message);
+    assert.equal(done.value.status, "completed");
+    if (done.value.status !== "completed") return;
     // 多音色：每句按角色音色合成（小林/老周/小林）
     assert.deepEqual(voices, [
       "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural",
     ]);
-    // 生成组单履约：shot1 两句只发 keyframe+visual 各一单，时长=组总时长
+    // 生成组履约：shot1 双锚+3 候选、shot2 3 候选，时长=组总时长
     // （每句 4s 量化+1帧=484000 tick，两句组=968000）
     assert.deepEqual(driven, [
-      "shot1.1:keyframe:968000",
-      "shot1.1:visual:968000",
-      "shot2.1:visual:484000",
+      "shot1.1:keyframe:first-frame:968000",
+      "shot1.1:keyframe:last-frame:968000",
+      "shot1.1:visual:0:968000", "shot1.1:visual:1:968000", "shot1.1:visual:2:968000",
+      "shot2.1:visual:0:484000", "shot2.1:visual:1:484000", "shot2.1:visual:2:484000",
     ]);
-    assert.deepEqual(report.value.result.renders.map((r) => r.variant), [null, "square"]);
+    assert.deepEqual(done.value.renders.map((r) => r.variant), [null, "square"]);
     const projectId = parseProjectId("comic-demo");
     assert.ok(projectId.ok);
     const state = await bus.state(projectId.value);
@@ -255,7 +301,7 @@ test("漫剧端到端（假端口）：多音色配音、生成组单履约、�
     assert.ok(ledger.ok);
     assert.equal(ledger.value.filter((e) => e.actionKind === "narration").length, 3);
     assert.equal(
-      ledger.value.filter((e) => e.actionKind.startsWith("generation-")).length, 3);
+      ledger.value.filter((e) => e.actionKind.startsWith("generation-")).length, 8);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -267,6 +313,7 @@ test("音乐主时钟：动作镜合法、对白拒绝、摊平一镜一场景�
   const parsedBase = parseComicDramaScript({
     projectId: "dance-demo", title: "舞", seed: "s",
     clock: { kind: "music", bpm: 100, beatsPerShot: 10, musicPrompt: "city-pop" },
+    verificationShotId: "shot1",
     bible: (script("x").bible as unknown),
     episodes: [{
       id: "ep1", title: "一", acts: [{ id: "act1", title: "幕", scenes: [{
@@ -275,9 +322,17 @@ test("音乐主时钟：动作镜合法、对白拒绝、摊平一镜一场景�
           id: "shot1", title: "回眸", framing: "wide", angle: "eye-level",
           camera: { move: "push-in", speed: "slow", amplitudePermille: 400 },
           action: "转身回眸", cast: [{ characterId: "lin" }], propIds: [],
-          visual: { kind: "generation", prompt: "天台回眸", mediaKind: "video", keyframe: true }, quality: QUALITY,
+          visual: { kind: "generation", prompt: "天台回眸", mediaKind: "video", keyframe: true },
+          quality: { ...QUALITY, tempo: "crisp", bodyFraming: "full-body", subjectHeightPermille: 650 },
           anchors: [],
-          beats: [{ kind: "action", text: "转身回眸", subtitle: "東京の夜" }],
+          beats: [
+            { kind: "action", subtitle: "東京の夜", cue: { atBeat: 0, beats: 2, name: "转身落拍", accent: "accent",
+              body: ["feet", "skirt", "arms"], direction: "spin", description: "转身顶点落拍定点" } },
+            { kind: "action", cue: { atBeat: 2, beats: 4, name: "晃步回眸", accent: "flow",
+              body: ["feet", "shoulders", "head", "gaze"], direction: "left", description: "晃步中头肩参与、眼神调度" } },
+            { kind: "action", cue: { atBeat: 8, beats: 2, name: "定格", accent: "hold",
+              body: ["skirt", "gaze"], direction: "in-place", description: "裙摆顶点停顿定格" } },
+          ],
         }],
       }] }],
     }],
@@ -290,5 +345,7 @@ test("音乐主时钟：动作镜合法、对白拒绝、摊平一镜一场景�
   assert.equal(flattened.value.generated.scenes[0]?.narration, "");
   assert.equal(flattened.value.generated.scenes[0]?.subtitle, "東京の夜");
   assert.equal(flattened.value.generated.music?.clock.bpm, 100);
+  assert.equal(flattened.value.generated.scenes[0]?.actionCues?.length, 3);
+  assert.match(flattened.value.generated.scenes[0]?.generation?.prompt ?? "", /动作节拍表/);
   void raw;
 });
